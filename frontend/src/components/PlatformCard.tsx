@@ -1,4 +1,5 @@
 import React from 'react';
+import { ShieldCheck, ShieldAlert } from 'lucide-react';
 import { PlatformCardData, PlatformType } from '../types';
 import { PlatformIcon } from './PlatformIcon';
 
@@ -92,32 +93,38 @@ export const PlatformCard: React.FC<PlatformCardProps> = ({
           <div
             className="flex items-center gap-1.5 shrink-0"
             role="status"
-            aria-label={`Status: ${data.connection_status === 'error' ? 'Needs attention' : isConnected ? 'Connected' : 'Not connected'}`}
+            aria-label={`Status: ${data.connection_status === 'error' ? 'Needs attention' : isConnected ? (data.is_verified ? 'Verified' : 'Unverified') : 'Not connected'}`}
           >
-            <span
-              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                data.connection_status === 'error'
-                  ? 'bg-[var(--danger)]'
-                  : isConnected
-                  ? 'bg-[var(--accent)]'
-                  : 'bg-[var(--muted)]/40'
-              }`}
-            />
-            <span
-              className={`text-[10px] font-mono font-medium ${
-                data.connection_status === 'error'
-                  ? 'text-[var(--danger)]'
-                  : isConnected
-                  ? 'text-[var(--accent)]'
-                  : 'text-[var(--muted)]'
-              }`}
-            >
-              {data.connection_status === 'error'
-                ? 'Needs attention'
-                : isConnected
-                ? 'Connected'
-                : 'Not connected'}
-            </span>
+            {isConnected && data.is_verified ? (
+              <span className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--accent)]/15 border border-[var(--accent)]/30 text-[10px] font-mono font-bold text-[var(--accent)]">
+                <ShieldCheck className="w-3 h-3 text-[var(--accent)]" />
+                <span>Verified</span>
+              </span>
+            ) : isConnected && !data.is_verified ? (
+              <span className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--warm)]/15 border border-[var(--warm)]/30 text-[10px] font-mono font-bold text-[var(--warm)]">
+                <ShieldAlert className="w-3 h-3 text-[var(--warm)]" />
+                <span>Unverified</span>
+              </span>
+            ) : (
+              <>
+                <span
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    data.connection_status === 'error'
+                      ? 'bg-[var(--danger)]'
+                      : 'bg-[var(--muted)]/40'
+                  }`}
+                />
+                <span
+                  className={`text-[10px] font-mono font-medium ${
+                    data.connection_status === 'error'
+                      ? 'text-[var(--danger)]'
+                      : 'text-[var(--muted)]'
+                  }`}
+                >
+                  {data.connection_status === 'error' ? 'Needs attention' : 'Not connected'}
+                </span>
+              </>
+            )}
           </div>
         </div>
 
@@ -162,13 +169,22 @@ export const PlatformCard: React.FC<PlatformCardProps> = ({
 
       {/* Action Button */}
       <div className="pt-2">
-        {isConnected ? (
+        {isConnected && data.is_verified ? (
           <button
             onClick={() => onManage(data.platform)}
             aria-label={`Manage ${config.name} account`}
             className="w-full h-8 sm:h-9 px-3 rounded-lg text-xs font-semibold bg-[var(--surface)] hover:bg-[var(--border)] text-[var(--text)] border border-[var(--border)] transition-all flex items-center justify-center active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
           >
             <span>Manage Account →</span>
+          </button>
+        ) : isConnected && !data.is_verified ? (
+          <button
+            onClick={() => onConnect(data.platform)}
+            aria-label={`Verify ownership for ${config.name}`}
+            className="w-full h-8 sm:h-9 px-3 rounded-lg text-xs font-bold bg-[var(--accent)]/15 hover:bg-[var(--accent)]/25 text-[var(--accent)] border border-[var(--accent)]/40 transition-all flex items-center justify-center gap-1.5 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+          >
+            <ShieldAlert className="w-3.5 h-3.5" />
+            <span>Verify Ownership →</span>
           </button>
         ) : (
           <button

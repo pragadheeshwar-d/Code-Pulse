@@ -14,7 +14,7 @@ import {
   Search,
   X
 } from 'lucide-react';
-import { UserProfile } from '../types';
+import { UserProfile, PlatformCardData } from '../types';
 import { getAuthToken } from '../services/api';
 import { Logo } from './Logo';
 
@@ -38,6 +38,7 @@ interface SidebarProps {
   currentTab: NavItem;
   onTabChange: (tab: NavItem) => void;
   user?: UserProfile | null;
+  platforms?: PlatformCardData[];
   lastSyncedText: string;
   isSyncing?: boolean;
   onOpenAuth?: () => void;
@@ -51,6 +52,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   currentTab,
   onTabChange,
   user,
+  platforms = [],
   lastSyncedText,
   isSyncing = false,
   onOpenAuth,
@@ -59,7 +61,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onCloseMobile,
   onOpenCommandPalette
 }) => {
-  const hasToken = !!getAuthToken();
+  const isLoggedIn = !!user || !!getAuthToken();
+  const connectedPlatforms = platforms.filter(p => p.connected);
 
   const sections: NavSection[] = [
     {
@@ -118,10 +121,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const renderContent = (isMobile: boolean = false) => (
-    <div className="flex flex-col justify-between h-full bg-[var(--bg)] border-r border-[var(--border)] text-[var(--text)] select-none">
+    <div className="flex flex-col justify-between h-full w-full max-w-full bg-[var(--bg)] border-r border-[var(--border)] text-[var(--text)] select-none overflow-hidden">
       {/* Top Brand & Search Header */}
-      <div>
-        <div className="px-4 py-3.5 border-b border-[var(--border)] flex items-center justify-between">
+      <div className="flex flex-col min-h-0 flex-1 overflow-hidden">
+        <div className="px-4 py-3.5 border-b border-[var(--border)] flex items-center justify-between shrink-0">
           <Logo size="md" showVersion={true} showSubtitle={true} />
 
           {/* Close button for mobile drawer */}
@@ -137,7 +140,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {/* Quick Search / Command Palette shortcut trigger */}
-        <div className="p-3 pb-1">
+        <div className="p-3 pb-1 shrink-0">
           <button
             onClick={() => {
               if (onOpenCommandPalette) onOpenCommandPalette();
@@ -146,15 +149,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-xs text-[var(--muted)] hover:text-[var(--text)] transition-colors"
           >
             <div className="flex items-center gap-2">
-              <Search className="w-3.5 h-3.5 text-[var(--muted)]" />
-              <span>Search or jump to...</span>
+              <Search className="w-3.5 h-3.5 text-[var(--muted)] shrink-0" />
+              <span className="truncate">Search or jump to...</span>
             </div>
-            <kbd className="text-[10px]">⌘K</kbd>
+            <kbd className="text-[10px] shrink-0 font-mono">⌘K</kbd>
           </button>
         </div>
 
-        {/* Navigation Sections */}
-        <div className="p-3 space-y-4">
+        {/* Scrollable Navigation Sections */}
+        <div className="p-3 space-y-4 overflow-y-auto flex-1 min-h-0">
           {sections.map(section => (
             <div key={section.title} className="space-y-1">
               <span className="px-2.5 text-[10px] font-mono font-semibold text-[var(--muted)] tracking-wider block">
@@ -164,26 +167,63 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {section.items.map(item => {
                   const Icon = item.icon;
                   const isActive = currentTab === item.id;
+                  const isPlatformsItem = item.id === 'platforms';
                   return (
-                    <button
-                      key={item.id}
-                      onClick={() => handleNavClick(item.id)}
-                      className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] ${
-                        isActive
-                          ? 'bg-[var(--surface-active)] text-[var(--text)] font-semibold border border-[var(--border)]'
-                          : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface)]'
-                      }`}
-                    >
-                      <Icon
-                        className={`w-4 h-4 shrink-0 transition-colors ${
-                          isActive ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+                    <div key={item.id} className="space-y-0.5">
+                      <button
+                        onClick={() => handleNavClick(item.id)}
+                        className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] ${
+                          isActive
+                            ? 'bg-[var(--surface-active)] text-[var(--text)] font-semibold border border-[var(--border)]'
+                            : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface)]'
                         }`}
-                      />
-                      <span className="truncate">{item.label}</span>
-                      {isActive && (
-                        <span className="ml-auto w-1 h-3 rounded-full bg-[var(--accent)]" />
+                      >
+                        <Icon
+                          className={`w-4 h-4 shrink-0 transition-colors ${
+                            isActive ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+                          }`}
+                        />
+                        <span className="truncate">{item.label}</span>
+                        {isPlatformsItem && connectedPlatforms.length > 0 && (
+                          <span className="ml-auto px-1.5 py-0.2 rounded text-[10px] font-mono font-bold bg-[var(--accent-muted)] text-[var(--accent)] border border-[var(--accent)]/30">
+                            {connectedPlatforms.length}
+                          </span>
+                        )}
+                        {isActive && !isPlatformsItem && (
+                          <span className="ml-auto w-1 h-3 rounded-full bg-[var(--accent)] shrink-0" />
+                        )}
+                      </button>
+
+                      {/* Display connected platforms handles underneath Platforms item */}
+                      {isPlatformsItem && connectedPlatforms.length > 0 && (
+                        <div className="pl-6 pr-2 py-0.5 space-y-0.5">
+                          {connectedPlatforms.map(cp => (
+                            <div
+                              key={cp.platform}
+                              onClick={() => handleNavClick('platforms')}
+                              className="flex items-center justify-between text-[11px] font-mono text-[var(--muted)] hover:text-[var(--text)] transition cursor-pointer px-1 py-0.5 rounded hover:bg-[var(--surface)]"
+                            >
+                              <span className="flex items-center gap-1.5 truncate">
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                    cp.is_verified ? 'bg-[var(--accent)] animate-pulse' : 'bg-[var(--warm)]'
+                                  }`}
+                                  title={cp.is_verified ? 'Ownership Verified' : 'Ownership Unverified'}
+                                />
+                                <span className="capitalize text-[10px] text-[var(--muted)]">{cp.platform}:</span>
+                              </span>
+                              <span
+                                className={`truncate font-medium text-[10px] max-w-[95px] ${
+                                  cp.is_verified ? 'text-[var(--accent)]' : 'text-[var(--warm)]'
+                                }`}
+                              >
+                                @{cp.username}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
                       )}
-                    </button>
+                    </div>
                   );
                 })}
               </nav>
@@ -205,31 +245,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   currentTab === 'settings' ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
                 }`}
               />
-              <span>Settings</span>
+              <span className="truncate">Settings</span>
             </button>
           </div>
         </div>
       </div>
 
       {/* Bottom User Profile Section */}
-      <div className="p-3 border-t border-[var(--border)] space-y-2 bg-[var(--bg)]">
+      <div className="p-3 border-t border-[var(--border)] space-y-2 bg-[var(--bg)] shrink-0">
         {/* User Session Row */}
-        <div className="flex items-center justify-between p-2 rounded-lg bg-[var(--surface)] border border-[var(--border)]">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-6 h-6 rounded-full bg-[var(--primary)] text-[var(--on-primary)] flex items-center justify-center font-bold text-[11px] shrink-0 font-mono">
+        <div className="flex items-center justify-between p-2 rounded-lg bg-[var(--surface)] border border-[var(--border)] gap-2">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <div className="w-7 h-7 rounded-full bg-[var(--primary)] text-[var(--on-primary)] flex items-center justify-center font-bold text-xs shrink-0 font-mono shadow-sm">
               {user?.name ? user.name.charAt(0).toUpperCase() : (user?.email ? user.email.charAt(0).toUpperCase() : 'U')}
             </div>
-            <div className="flex flex-col text-left truncate">
+            <div className="flex flex-col text-left min-w-0 flex-1">
               <span className="text-xs font-medium text-[var(--text)] truncate leading-tight">
                 {user?.name || (user?.email ? user.email.split('@')[0] : 'Developer')}
               </span>
-              <span className="text-[10px] text-[var(--muted)] truncate font-mono">
-                {user?.email || (hasToken ? 'Active Session' : 'Offline')}
+              <span className="text-[10px] text-[var(--muted)] truncate font-mono" title={user?.email || ''}>
+                {user?.email || (isLoggedIn ? 'Active Session' : 'Offline')}
               </span>
             </div>
           </div>
 
-          {hasToken ? (
+          {isLoggedIn ? (
             <button
               onClick={() => {
                 if (onLogout) onLogout();
@@ -237,7 +277,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               }}
               title="Sign Out"
               aria-label="Sign Out"
-              className="p-1 rounded text-[var(--muted)] hover:text-[var(--danger)] hover:bg-[var(--bg)] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--danger)]"
+              className="p-1.5 rounded-md text-[var(--muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-muted)] transition shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--danger)]"
             >
               <LogOut className="w-3.5 h-3.5" />
             </button>
@@ -249,7 +289,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               }}
               title="Sign In"
               aria-label="Sign In"
-              className="px-2 py-0.5 rounded bg-[var(--primary)] text-[var(--on-primary)] text-[10px] font-semibold transition flex items-center gap-1 hover:opacity-90"
+              className="px-2 py-1 rounded bg-[var(--primary)] text-[var(--on-primary)] text-[10px] font-semibold transition shrink-0 flex items-center gap-1 hover:opacity-90"
             >
               <LogIn className="w-3 h-3" />
               <span>Login</span>
@@ -278,7 +318,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   return (
     <>
       {/* 1. Desktop Persistent Sidebar */}
-      <aside className="hidden lg:flex w-[220px] min-w-[220px] xl:w-[240px] xl:min-w-[240px] shrink-0 h-screen sticky top-0">
+      <aside className="hidden lg:flex w-[260px] min-w-[260px] xl:w-[280px] xl:min-w-[280px] shrink-0 h-full overflow-hidden z-20">
         {renderContent(false)}
       </aside>
 

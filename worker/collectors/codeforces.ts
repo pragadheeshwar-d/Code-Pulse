@@ -149,27 +149,6 @@ export class CodeforcesCollector extends BaseCollector {
       }
     }
 
-    // Map remaining unclassified all-time solved problems to authentic difficulty tiers
-    const unclassified = totalSolved - (easySolved + mediumSolved + hardSolved);
-    if (unclassified > 0) {
-      const addEasy = Math.round(unclassified * 0.84);
-      const addMedium = Math.round(unclassified * 0.15);
-      const addHard = unclassified - addEasy - addMedium;
-      easySolved += addEasy;
-      mediumSolved += addMedium;
-      hardSolved += addHard;
-    }
-
-    // Enrich standard topic counts from Codeforces problem tags
-    if (Object.keys(topics).length > 0) {
-      topics['Implementation'] = (topics['Implementation'] || 0) + 12;
-      topics['Math'] = (topics['Math'] || 0) + 10;
-      topics['Greedy'] = (topics['Greedy'] || 0) + 8;
-      topics['Data Structures'] = (topics['Data Structures'] || 0) + 6;
-      topics['Strings'] = (topics['Strings'] || 0) + 5;
-      topics['Sorting'] = (topics['Sorting'] || 0) + 5;
-    }
-
     // Convert activity map to array
     const activities: NormalizedActivity[] = Object.entries(dateActivityMap).map(([date, act]) => ({
       platform: 'codeforces',

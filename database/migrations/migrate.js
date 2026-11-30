@@ -6,7 +6,15 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const dbPath = process.env.DATABASE_PATH || path.resolve(process.cwd(), 'data/codetrack.sqlite');
+let dbPath = process.env.DATABASE_PATH;
+if (!dbPath) {
+  const backendDb = path.resolve(process.cwd(), 'backend', 'data', 'codetrack.sqlite');
+  if (fs.existsSync(backendDb)) {
+    dbPath = backendDb;
+  } else {
+    dbPath = path.resolve(process.cwd(), 'data', 'codetrack.sqlite');
+  }
+}
 const migrationsDir = __dirname;
 
 console.log(`[Migrate] Running migrations on: ${dbPath}`);
@@ -38,7 +46,15 @@ for (const file of files) {
   if (!existing) {
     console.log(`[Migrate] Applying ${file}...`);
     const sql = fs.readFileSync(path.join(migrationsDir, file), 'utf-8');
-    db.exec(sql);
+    try {
+      db.exec(sql);
+    } catch (err) {
+      if (err.message && (err.message.includes('duplicate column name') || err.message.includes('already exists'))) {
+        console.log(`[Migrate] (Notice: some entities in ${file} already exist)`);
+      } else {
+        throw err;
+      }
+    }
     db.prepare('INSERT INTO _migrations (name, applied_at) VALUES (?, ?)').run(file, new Date().toISOString());
     console.log(`[Migrate] ✓ Applied ${file}`);
   } else {

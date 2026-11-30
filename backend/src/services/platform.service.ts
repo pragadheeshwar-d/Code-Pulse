@@ -113,6 +113,17 @@ export class PlatformService {
       SELECT * FROM platform_accounts WHERE user_id = ? AND platform = ?
     `).get(userId, platform) as PlatformAccount | undefined;
 
+    // Security Rule: Require ownership verification before linking or modifying external accounts
+    const isAlreadyVerified = Boolean(
+      existing &&
+      existing.is_verified === 1 &&
+      existing.username.toLowerCase() === trimmedUsername.toLowerCase()
+    );
+
+    if (!isAlreadyVerified) {
+      throw new Error(`Profile ownership verification is required for ${platform} profile '@${trimmedUsername}'. Please complete the verification challenge.`);
+    }
+
     let accountId: string;
     const profileUrl = getCanonicalProfileUrl(platform, trimmedUsername);
 
@@ -145,6 +156,12 @@ export class PlatformService {
 
   async disconnectPlatform(userId: string, platform: PlatformType): Promise<boolean> {
     const db = getDb();
+
+    // Invalidate any pending verification challenges
+    db.prepare(`
+      DELETE FROM verification_challenges WHERE user_id = ? AND platform = ?
+    `).run(userId, platform);
+
     const account = db.prepare(`
       SELECT id FROM platform_accounts WHERE user_id = ? AND platform = ?
     `).get(userId, platform) as { id: string } | undefined;
@@ -197,6 +214,8 @@ export class PlatformService {
         return {
           platform,
           connected: false,
+          is_verified: false,
+          verified_at: null,
           username: null,
           profile_url: null,
           last_synced_at: null,
@@ -232,6 +251,8 @@ export class PlatformService {
         id: acc.id,
         platform,
         connected: acc.connection_status === 'connected',
+        is_verified: Boolean(acc.is_verified === 1),
+        verified_at: acc.verified_at || null,
         username: acc.username,
         profile_url: acc.profile_url,
         last_synced_at: acc.last_synced_at,

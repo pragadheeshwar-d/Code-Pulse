@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
 import { Sidebar, NavItem } from './components/Sidebar';
 import { Header } from './components/Header';
 import { ConnectModal } from './components/ConnectModal';
@@ -11,14 +11,26 @@ import { ToastProvider, useToast } from './components/Toast';
 
 // Pages
 import { DashboardPage } from './pages/DashboardPage';
-import { PlatformsPage } from './pages/PlatformsPage';
-import { ProblemsPage } from './pages/ProblemsPage';
-import { AnalyticsPage } from './pages/AnalyticsPage';
-import { GoalsPage } from './pages/GoalsPage';
-import { ContestsPage } from './pages/ContestsPage';
-import { ActivityPage } from './pages/ActivityPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { GitHubPage } from './pages/GitHubPage';
+const PlatformsPage = lazy(() => import('./pages/PlatformsPage').then(m => ({ default: m.PlatformsPage })));
+const ProblemsPage = lazy(() => import('./pages/ProblemsPage').then(m => ({ default: m.ProblemsPage })));
+const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage').then(m => ({ default: m.AnalyticsPage })));
+const GoalsPage = lazy(() => import('./pages/GoalsPage').then(m => ({ default: m.GoalsPage })));
+const ContestsPage = lazy(() => import('./pages/ContestsPage').then(m => ({ default: m.ContestsPage })));
+const ActivityPage = lazy(() => import('./pages/ActivityPage').then(m => ({ default: m.ActivityPage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then(m => ({ default: m.SettingsPage })));
+const GitHubPage = lazy(() => import('./pages/GitHubPage').then(m => ({ default: m.GitHubPage })));
+
+const PageSkeleton: React.FC = () => (
+  <div className="space-y-4 animate-pulse">
+    <div className="h-10 bg-[var(--surface)] border border-[var(--border)] rounded-xl w-1/3"></div>
+    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="h-32 bg-[var(--surface)] border border-[var(--border)] rounded-xl"></div>
+      <div className="h-32 bg-[var(--surface)] border border-[var(--border)] rounded-xl"></div>
+      <div className="h-32 bg-[var(--surface)] border border-[var(--border)] rounded-xl"></div>
+    </div>
+    <div className="h-64 bg-[var(--surface)] border border-[var(--border)] rounded-xl"></div>
+  </div>
+);
 
 // API & Types
 import { api, getAuthToken, removeAuthToken } from './services/api';
@@ -38,10 +50,51 @@ import {
   PlatformType
 } from './types';
 
+const VALID_NAV_ITEMS: NavItem[] = [
+  'dashboard',
+  'platforms',
+  'problems',
+  'analytics',
+  'goals',
+  'contests',
+  'activity',
+  'github',
+  'settings'
+];
+
+const getTabFromPathname = (): NavItem => {
+  if (typeof window === 'undefined') return 'dashboard';
+  const path = window.location.pathname.replace(/^\/+|\/+$/g, '').toLowerCase();
+  if (VALID_NAV_ITEMS.includes(path as NavItem)) {
+    return path as NavItem;
+  }
+  return 'dashboard';
+};
+
 const MainAppContent: React.FC = () => {
   const { success: toastSuccess, error: toastError, info: toastInfo } = useToast();
-  const [currentTab, setCurrentTab] = useState<NavItem>('dashboard');
+  const [currentTab, setCurrentTab] = useState<NavItem>(getTabFromPathname);
   const [authStatus, setAuthStatus] = useState<'checking' | 'unauthenticated' | 'authenticated'>('checking');
+
+  const handleTabChange = useCallback((tab: NavItem) => {
+    setCurrentTab(tab);
+    setIsMobileMenuOpen(false);
+    if (typeof window !== 'undefined') {
+      const newPath = tab === 'dashboard' ? '/' : `/${tab}`;
+      if (window.location.pathname !== newPath) {
+        window.history.pushState({ tab }, '', newPath);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      const tab = getTabFromPathname();
+      setCurrentTab(tab);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
 
   // Application State
   const [user, setUser] = useState<UserProfile | null>(null);
@@ -156,7 +209,15 @@ const MainAppContent: React.FC = () => {
     let active = true;
 
     const restoreSession = async () => {
-      if (!getAuthToken()) {
+      // Check if user is accessing an explicit public auth deep-link
+      const path = typeof window !== 'undefined' ? window.location.pathname : '';
+      const search = typeof window !== 'undefined' ? window.location.search : '';
+      if (
+        path.includes('reset-password') ||
+        path.includes('verify-email') ||
+        search.includes('token=') ||
+        search.includes('status=')
+      ) {
         if (active) setAuthStatus('unauthenticated');
         return;
       }
@@ -164,13 +225,17 @@ const MainAppContent: React.FC = () => {
       try {
         const session = await api.getMe();
         if (!active) return;
-        setUser(session.user);
-        setSettings(session.settings);
-        setAuthStatus('authenticated');
+        if (session && session.user) {
+          setUser(session.user);
+          setSettings(session.settings);
+          setAuthStatus('authenticated');
+          return;
+        }
       } catch {
         removeAuthToken();
-        if (active) setAuthStatus('unauthenticated');
       }
+
+      if (active) setAuthStatus('unauthenticated');
     };
 
     restoreSession();
@@ -349,16 +414,14 @@ const MainAppContent: React.FC = () => {
   }
 
   return (
-    <div className="min-h-screen min-h-[100dvh] bg-[var(--bg)] text-[var(--text)]">
-      <div className="min-h-screen min-h-[100dvh] flex flex-col lg:grid lg:grid-cols-[220px_minmax(0,1fr)] xl:grid-cols-[240px_minmax(0,1fr)]">
+    <div className="h-screen h-[100dvh] overflow-hidden bg-[var(--bg)] text-[var(--text)] flex flex-col">
+      <div className="h-full w-full flex flex-col lg:grid lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)] overflow-hidden">
         {/* Sidebar: Desktop persistent + Mobile drawer */}
         <Sidebar
           currentTab={currentTab}
-          onTabChange={(tab) => {
-            setCurrentTab(tab);
-            setIsMobileMenuOpen(false);
-          }}
+          onTabChange={handleTabChange}
           user={user}
+          platforms={platforms}
           lastSyncedText={getLastSyncedText()}
           isSyncing={isSyncing}
           onOpenAuth={() => setIsAuthModalOpen(true)}
@@ -368,8 +431,8 @@ const MainAppContent: React.FC = () => {
           onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
         />
 
-        {/* Main Content Column */}
-        <div className="min-w-0 w-auto flex flex-col flex-1">
+        {/* Main Content Column: Independently scrollable right side */}
+        <div className="min-w-0 w-full flex flex-col flex-1 h-full overflow-y-auto overflow-x-hidden">
           {/* Top Header: Sticky compact on mobile */}
           <Header
             user={user}
@@ -378,10 +441,7 @@ const MainAppContent: React.FC = () => {
             syncError={syncError}
             onSync={handleSyncAll}
             onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
-            onOpenProfile={() => {
-              setCurrentTab('settings');
-              setIsMobileMenuOpen(false);
-            }}
+            onOpenProfile={() => handleTabChange('settings')}
             onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
             variant="mobile"
           />
@@ -394,9 +454,7 @@ const MainAppContent: React.FC = () => {
               isSyncing={isSyncing}
               syncError={syncError}
               onSync={handleSyncAll}
-              onOpenProfile={() => {
-                setCurrentTab('settings');
-              }}
+              onOpenProfile={() => handleTabChange('settings')}
               onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
               currentTab={currentTab}
               variant="desktop"
@@ -405,94 +463,100 @@ const MainAppContent: React.FC = () => {
             {/* Page Views */}
             {currentTab === 'dashboard' && (
               <DashboardPage
-                overview={overview}
-                platforms={platforms}
-                chartData={chartData}
-                period={chartPeriod}
-                onPeriodChange={setChartPeriod}
-                recentProblems={recentProblems}
-                insights={insights}
-                goals={goals}
-                onConnectPlatform={openConnectModal}
-                onViewAllProblems={() => setCurrentTab('problems')}
-                onCreateGoal={() => setIsGoalModalOpen(true)}
-                onViewAllGoals={() => setCurrentTab('goals')}
-                onDeleteGoal={handleDeleteGoal}
-              />
-            )}
-
-            {currentTab === 'platforms' && (
-              <PlatformsPage
-                platforms={platforms}
-                onConnect={openConnectModal}
-                onManage={openPlatformDetail}
-                onSyncAll={handleSyncAll}
-                isSyncing={isSyncing}
-              />
-            )}
-
-            {currentTab === 'problems' && (
-              <ProblemsPage
-                problems={recentProblems}
-                onConnectClick={() => openConnectModal('leetcode')}
-              />
-            )}
-
-            {currentTab === 'analytics' && (
-              <AnalyticsPage
-                chartData={chartData}
-                period={chartPeriod}
-                onPeriodChange={setChartPeriod}
-                difficultyData={difficultyData}
-                topicsData={topicsData}
-                insights={insights}
-                anyConnected={platforms.some(p => p.connected)}
-                onConnectClick={() => openConnectModal('leetcode')}
-              />
-            )}
-
-            {currentTab === 'goals' && (
-              <GoalsPage
-                goals={goals}
-                onCreateClick={() => setIsGoalModalOpen(true)}
-                onDeleteGoal={handleDeleteGoal}
-              />
-            )}
-
-            {currentTab === 'contests' && (
-              <ContestsPage
-                contests={contests}
-                onConnectClick={() => openConnectModal('codeforces')}
-              />
-            )}
-
-            {currentTab === 'activity' && (
-              <ActivityPage
-                activityData={activityData}
-                selectedPlatform={activityPlatform}
-                onSelectPlatform={setActivityPlatform}
-                overview={overview}
-                onConnectClick={() => openConnectModal('leetcode')}
-                recentProblems={recentProblems}
-              />
-            )}
-
-            {currentTab === 'github' && (
-              <GitHubPage user={user} />
-            )}
-
-            {currentTab === 'settings' && (
-              <SettingsPage
                 user={user}
-                settings={settings}
+                overview={overview}
                 platforms={platforms}
-                syncLogs={syncLogs}
-                onUpdateProfile={handleUpdateProfile}
-                onDisconnectPlatform={handleDisconnectPlatform}
+                chartData={chartData}
+                period={chartPeriod}
+                onPeriodChange={setChartPeriod}
+                recentProblems={recentProblems}
+                insights={insights}
+                goals={goals}
                 onConnectPlatform={openConnectModal}
-                onLogout={handleLogout}
+                onViewAllProblems={() => handleTabChange('problems')}
+                onCreateGoal={() => setIsGoalModalOpen(true)}
+                onViewAllGoals={() => handleTabChange('goals')}
+                onDeleteGoal={handleDeleteGoal}
               />
             )}
+
+            <Suspense fallback={<PageSkeleton />}>
+              {currentTab === 'platforms' && (
+                <PlatformsPage
+                  platforms={platforms}
+                  onConnect={openConnectModal}
+                  onManage={openPlatformDetail}
+                  onSyncAll={handleSyncAll}
+                  isSyncing={isSyncing}
+                />
+              )}
+
+              {currentTab === 'problems' && (
+                <ProblemsPage
+                  problems={recentProblems}
+                  platforms={platforms}
+                  onConnectClick={() => openConnectModal('leetcode')}
+                  onSync={handleSyncAll}
+                  isSyncing={isSyncing}
+                />
+              )}
+
+              {currentTab === 'analytics' && (
+                <AnalyticsPage
+                  chartData={chartData}
+                  period={chartPeriod}
+                  onPeriodChange={setChartPeriod}
+                  difficultyData={difficultyData}
+                  topicsData={topicsData}
+                  insights={insights}
+                  anyConnected={platforms.some(p => p.connected)}
+                  onConnectClick={() => openConnectModal('leetcode')}
+                />
+              )}
+
+              {currentTab === 'goals' && (
+                <GoalsPage
+                  goals={goals}
+                  onCreateClick={() => setIsGoalModalOpen(true)}
+                  onDeleteGoal={handleDeleteGoal}
+                />
+              )}
+
+              {currentTab === 'contests' && (
+                <ContestsPage
+                  contests={contests}
+                  onConnectClick={() => openConnectModal('codeforces')}
+                />
+              )}
+
+              {currentTab === 'activity' && (
+                <ActivityPage
+                  activityData={activityData}
+                  selectedPlatform={activityPlatform}
+                  onSelectPlatform={setActivityPlatform}
+                  overview={overview}
+                  onConnectClick={() => openConnectModal('leetcode')}
+                  recentProblems={recentProblems}
+                />
+              )}
+
+              {currentTab === 'github' && (
+                <GitHubPage user={user} />
+              )}
+
+              {currentTab === 'settings' && (
+                <SettingsPage
+                  user={user}
+                  settings={settings}
+                  platforms={platforms}
+                  syncLogs={syncLogs}
+                  onUpdateProfile={handleUpdateProfile}
+                  onDisconnectPlatform={handleDisconnectPlatform}
+                  onConnectPlatform={openConnectModal}
+                  onLogout={handleLogout}
+                />
+              )}
+            </Suspense>
           </main>
         </div>
       </div>
@@ -500,10 +564,7 @@ const MainAppContent: React.FC = () => {
       {/* Mobile Bottom Navigation Bar (< lg) */}
       <MobileBottomNav
         currentTab={currentTab}
-        onTabChange={(tab) => {
-          setCurrentTab(tab);
-          setIsMobileMenuOpen(false);
-        }}
+        onTabChange={handleTabChange}
         onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
       />
 
@@ -511,10 +572,7 @@ const MainAppContent: React.FC = () => {
       <CommandPalette
         isOpen={isCommandPaletteOpen}
         onClose={() => setIsCommandPaletteOpen(false)}
-        onNavigate={(tab) => {
-          setCurrentTab(tab);
-          setIsMobileMenuOpen(false);
-        }}
+        onNavigate={handleTabChange}
         onSync={handleSyncAll}
         onCreateGoal={() => setIsGoalModalOpen(true)}
         onConnectPlatform={() => openConnectModal('leetcode')}
@@ -526,6 +584,7 @@ const MainAppContent: React.FC = () => {
         onClose={() => setIsConnectModalOpen(false)}
         defaultPlatform={connectDefaultPlatform}
         onConnect={handleConnectPlatform}
+        onSuccess={loadAllData}
       />
 
       <CreateGoalModal
@@ -540,6 +599,10 @@ const MainAppContent: React.FC = () => {
         platformData={selectedDetailPlatform}
         onSync={handleSyncPlatform}
         onDisconnect={handleDisconnectPlatform}
+        onVerify={(platform) => {
+          setIsPlatformDetailModalOpen(false);
+          openConnectModal(platform);
+        }}
       />
 
       <AuthModal

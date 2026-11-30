@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { X, RefreshCw, Trash2, ExternalLink, AlertCircle } from 'lucide-react';
-import { PlatformCardData } from '../types';
+import { X, RefreshCw, Trash2, ExternalLink, AlertCircle, ShieldCheck, ShieldAlert } from 'lucide-react';
+import { PlatformCardData, PlatformType } from '../types';
 import { PlatformIcon } from './PlatformIcon';
 
 interface PlatformDetailModalProps {
@@ -9,6 +9,7 @@ interface PlatformDetailModalProps {
   platformData: PlatformCardData | null;
   onSync: (platform: any) => Promise<void>;
   onDisconnect: (platform: any) => Promise<void>;
+  onVerify?: (platform: PlatformType) => void;
 }
 
 export const PlatformDetailModal: React.FC<PlatformDetailModalProps> = ({
@@ -16,7 +17,8 @@ export const PlatformDetailModal: React.FC<PlatformDetailModalProps> = ({
   onClose,
   platformData,
   onSync,
-  onDisconnect
+  onDisconnect,
+  onVerify
 }) => {
   const [syncing, setSyncing] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
@@ -97,6 +99,43 @@ export const PlatformDetailModal: React.FC<PlatformDetailModalProps> = ({
           </div>
         </div>
 
+        {/* Verification Status Banner */}
+        {platformData.is_verified ? (
+          <div className="mb-4 p-2.5 bg-[var(--accent)]/10 border border-[var(--accent)]/30 rounded-lg flex items-center justify-between text-xs text-[var(--accent)]">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 shrink-0" />
+              <span className="font-semibold">Ownership Cryptographically Verified</span>
+            </div>
+            {platformData.verified_at && (
+              <span className="text-[10px] text-[var(--muted)] font-mono">
+                {new Date(platformData.verified_at).toLocaleDateString()}
+              </span>
+            )}
+          </div>
+        ) : (
+          <div className="mb-4 p-3 bg-[var(--warm)]/10 border border-[var(--warm)]/30 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-[var(--warm)]">
+            <div className="flex items-start gap-2">
+              <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-semibold text-[var(--text)]">Ownership Verification Required</p>
+                <p className="text-[11px] text-[var(--muted)]">Telemetry and sync are restricted until you verify ownership of this handle.</p>
+              </div>
+            </div>
+            {onVerify && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onVerify(platformData.platform);
+                }}
+                className="px-3 py-1.5 rounded-lg bg-[var(--accent)] text-[var(--on-primary)] font-bold text-xs shrink-0 hover:opacity-90 transition-opacity"
+              >
+                Verify Now
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Error alert */}
         {error && (
           <div className="mb-4 p-3 bg-[var(--danger)]/10 border border-[var(--danger)]/30 rounded-lg flex items-center gap-2 text-xs text-[var(--danger)]">
@@ -167,8 +206,9 @@ export const PlatformDetailModal: React.FC<PlatformDetailModalProps> = ({
             </button>
             <button
               onClick={handleSync}
-              disabled={syncing || disconnecting}
-              className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-xs sm:text-sm font-bold bg-[var(--primary)] hover:opacity-90 text-[var(--on-primary)] transition-all shadow-sm min-h-[44px] active:scale-[0.98]"
+              disabled={syncing || disconnecting || !platformData.is_verified}
+              title={!platformData.is_verified ? 'Ownership verification required before synchronization' : undefined}
+              className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-xs sm:text-sm font-bold bg-[var(--primary)] hover:opacity-90 disabled:opacity-40 text-[var(--on-primary)] transition-all shadow-sm min-h-[44px] active:scale-[0.98]"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
               <span>{syncing ? 'Syncing...' : 'Sync Platform'}</span>

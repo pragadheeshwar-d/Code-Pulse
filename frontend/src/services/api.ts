@@ -11,10 +11,13 @@ import {
   SyncLog,
   UserProfile,
   UserSettings,
-  PlatformType
+  PlatformType,
+  VerificationChallengeData,
+  VerificationStatusData
 } from '../types';
 
-const API_BASE = import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL || '/api';
+const rawApiBase = import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL || '/api';
+const API_BASE = rawApiBase.replace(/\/+$/, '');
 const TOKEN_KEY = 'codepulse_session_token';
 const LEGACY_TOKEN_KEY = 'codepulse_token';
 
@@ -37,6 +40,8 @@ export function removeAuthToken(): void {
   localStorage.removeItem(LEGACY_TOKEN_KEY);
 }
 
+import { authClient } from '../lib/auth-client';
+
 async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
   const token = getAuthToken();
   const headers: Record<string, string> = {
@@ -47,36 +52,44 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
 
   const res = await fetch(`${API_BASE}${endpoint}`, {
     ...options,
+    credentials: 'include',
     headers
   });
 
+  if (res.status === 204) {
+    return {} as T;
+  }
+
+  const rawText = await res.text().catch(() => '');
   let json: any = null;
-  const contentType = res.headers.get('content-type') || '';
-  if (contentType.includes('application/json')) {
+  if (rawText) {
     try {
-      json = await res.json();
+      json = JSON.parse(rawText);
     } catch {
       json = null;
     }
   }
 
-  if (!json) {
-    const rawText = await res.text().catch(() => '');
-    const cleanMsg = rawText.includes('Internal Server Error')
-      ? 'Server encountered an issue connecting to this platform profile. Please verify the handle and ensure profile is public.'
-      : (rawText || `Request failed with status ${res.status}`);
-    throw new Error(cleanMsg);
-  }
-
-  if (!res.ok || json.success === false) {
-    let errMsg = json.error || `Request failed with status ${res.status}`;
+  if (!res.ok || (json && json.success === false)) {
+    let errMsg = json?.error || json?.message || '';
+    if (!errMsg) {
+      if (rawText.includes('Internal Server Error')) {
+        errMsg = 'Server encountered an issue connecting to this platform profile. Please verify the handle and ensure profile is public.';
+      } else {
+        errMsg = rawText.trim() || `Request failed with status ${res.status}`;
+      }
+    }
     if (errMsg.toLowerCase().includes('invalid username') || errMsg.toLowerCase().includes('not found')) {
       errMsg = `${errMsg}. Please ensure the handle is spelled correctly and public on the platform.`;
     }
     throw new Error(errMsg);
   }
 
-  return json.data !== undefined ? json.data : json;
+  if (json !== null) {
+    return json.data !== undefined ? json.data : json;
+  }
+
+  return rawText as unknown as T;
 }
 
 export const api = {
@@ -95,8 +108,11 @@ export const api = {
 
   getMe: () => request<{ user: UserProfile; settings: UserSettings }>('/auth/me'),
 
-  logout: () => {
+  logout: async () => {
     removeAuthToken();
+    try {
+      await authClient.signOut();
+    } catch {}
     return request<{ success: boolean; message: string }>('/auth/logout', { method: 'POST' }).catch(() => {});
   },
 
@@ -118,6 +134,30 @@ export const api = {
   disconnectPlatform: (platform: PlatformType) =>
     request<{ removed: boolean }>(`/platforms/${platform}`, {
       method: 'DELETE'
+    }),
+
+  // Ownership Verification Challenges
+  startVerification: (platform: PlatformType, username: string) =>
+    request<VerificationChallengeData>('/profiles/verification/start', {
+      method: 'POST',
+      body: JSON.stringify({ platform, username })
+    }),
+  confirmVerification: (platform: PlatformType, token?: string) =>
+    request<{ verified: boolean; message?: string; account?: any; stats?: any }>('/profiles/verification/confirm', {
+      method: 'POST',
+      body: JSON.stringify({ platform, token })
+    }),
+  getVerificationStatus: (platform: PlatformType) =>
+    request<VerificationStatusData>(`/profiles/verification/status?platform=${platform}`),
+  resendVerification: (platform: PlatformType) =>
+    request<VerificationChallengeData>('/profiles/verification/resend', {
+      method: 'POST',
+      body: JSON.stringify({ platform })
+    }),
+  cancelVerification: (platform: PlatformType) =>
+    request<{ cancelled: boolean }>('/profiles/verification/cancel', {
+      method: 'POST',
+      body: JSON.stringify({ platform })
     }),
 
   syncAll: () => request<Record<PlatformType, { success: boolean; error?: string }>>('/sync', { method: 'POST' }),
@@ -150,5 +190,14 @@ export const api = {
   getCodeChef: () => request<any>('/codechef'),
   getGFG: () => request<any>('/gfg'),
   getCodeforces: () => request<any>('/codeforces'),
-  getGitHub: (username?: string) => request<any>(`/github${username ? `?username=${username}` : ''}`)
+  getGitHub: (username?: string) => request<any>(`/github${username ? `?username=${username}` : ''}`),
+  connectGitHub: (username: string) =>
+    request<any>('/github/connect', {
+      method: 'POST',
+      body: JSON.stringify({ username })
+    }),
+  disconnectGitHub: () =>
+    request<{ disconnected: boolean }>('/github', {
+      method: 'DELETE'
+    })
 };

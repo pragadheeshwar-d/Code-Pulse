@@ -1,0 +1,19 @@
+# Cloudflare Workers Local Development Environment Template
+# Copy this file to .dev.vars and populate your secrets for local `wrangler dev`
+
+JWT_SECRET=your_super_secret_jwt_key_min_32_chars
+BETTER_AUTH_SECRET=your_super_secret_better_auth_key_min_32_chars
+SESSION_SECRET=your_super_secret_session_key
+
+# Google OAuth
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+
+# Resend Email Delivery
+RESEND_API_KEY=
+RESEND_FROM_EMAIL=CodePulse <onboarding@resend.dev>
+
+# Optional
+GITHUB_USERNAME=
+GITHUB_CLIENT_ID=
+GITHUB_CLIENT_SECRET=

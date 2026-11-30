@@ -42,6 +42,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [autoSync, setAutoSync] = useState(settings?.auto_sync_interval || '12h');
   const [saving, setSaving] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [showTechnicalDetails, setShowTechnicalDetails] = useState(false);
   const [selectedLogForDetails, setSelectedLogForDetails] = useState<string | null>(null);
 
@@ -60,19 +61,26 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSaving(true);
+    setSaveError(null);
     setSavedSuccess(false);
+
+    if (!name.trim()) {
+      setSaveError('Name cannot be empty');
+      return;
+    }
+
+    setSaving(true);
 
     try {
       await onUpdateProfile({
-        name,
-        email,
+        name: name.trim(),
+        email: email.trim(),
         auto_sync_interval: autoSync as any
       });
       setSavedSuccess(true);
       setTimeout(() => setSavedSuccess(false), 3000);
-    } catch {
-      // ignore
+    } catch (err: any) {
+      setSaveError(err?.message || 'Failed to update preferences. Please try again.');
     } finally {
       setSaving(false);
     }
@@ -135,6 +143,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <span className="text-xs font-mono text-[var(--accent)] flex items-center gap-1.5">
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 <span>Profile updated successfully</span>
+              </span>
+            ) : saveError ? (
+              <span className="text-xs font-mono text-[var(--danger)] flex items-center gap-1.5">
+                <AlertCircle className="w-3.5 h-3.5" />
+                <span>{saveError}</span>
               </span>
             ) : <span />}
 
@@ -249,7 +262,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               {hasSession ? 'Active Secure Session' : 'Offline Session'}
             </p>
             <p className="text-[var(--muted)] mt-0.5 font-mono text-[11px]">
-              Session token stored safely in browser session storage
+              Protected by Better Auth HTTP-only session cookies & Resend verified identity
             </p>
           </div>
 

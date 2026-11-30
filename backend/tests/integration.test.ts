@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterAll } from 'vitest';
 import { createApp } from '../src/app.js';
 import { initializeDatabase } from '../src/db/schema.js';
 import { closeDb, getDb } from '../src/db/database.js';
@@ -7,12 +7,13 @@ describe('Integration Tests: API Endpoints & State Integrity', () => {
   let app: any;
 
   const createSession = async (port: number) => {
+    const uniqueEmail = `dev_${Date.now()}_${Math.random().toString(36).slice(2)}@example.com`;
     const response = await fetch(`http://localhost:${port}/api/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         name: 'Test Developer',
-        email: 'developer@example.com',
+        email: uniqueEmail,
         password: 'secure-password'
       })
     });
@@ -24,10 +25,20 @@ describe('Integration Tests: API Endpoints & State Integrity', () => {
   beforeEach(() => {
     process.env.DATABASE_PATH = ':memory:';
     initializeDatabase();
+    const db = getDb();
+    try {
+      db.exec('PRAGMA foreign_keys = OFF;');
+      db.exec('DELETE FROM users WHERE id != "user_default";');
+      db.exec('DELETE FROM "user";');
+      db.exec('DELETE FROM "session";');
+      db.exec('DELETE FROM "account";');
+      db.exec('DELETE FROM "verification";');
+      db.exec('PRAGMA foreign_keys = ON;');
+    } catch {}
     app = createApp();
   });
 
-  afterEach(() => {
+  afterAll(() => {
     closeDb();
   });
 
@@ -126,4 +137,96 @@ describe('Integration Tests: API Endpoints & State Integrity', () => {
 
     server.close();
   });
+
+  it('enforces authentication on mutating endpoints', async () => {
+    const server = app.listen(0);
+    const port = server.address().port;
+
+    // Unauthenticated PATCH /api/profile
+    const patchProfile = await fetch(`http://localhost:${port}/api/profile`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ headline: 'Hacked' })
+    });
+    expect(patchProfile.status).toBe(401);
+
+    // Unauthenticated POST /api/platforms/connect
+    const postConnect = await fetch(`http://localhost:${port}/api/platforms/connect`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ platform: 'leetcode', username: 'anon' })
+    });
+    expect(postConnect.status).toBe(401);
+
+    // Unauthenticated POST /api/sync
+    const postSync = await fetch(`http://localhost:${port}/api/sync`, {
+      method: 'POST'
+    });
+    expect(postSync.status).toBe(401);
+
+    // Unauthenticated POST /api/goals
+    const postGoal = await fetch(`http://localhost:${port}/api/goals`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Anon Goal', goal_type: 'problems_solved', target: 10, start_date: '2026-01-01', end_date: '2026-02-01' })
+    });
+    expect(postGoal.status).toBe(401);
+
+    server.close();
+  });
+
+  it('persists GitHub handle via POST /api/github/connect and deletes via DELETE /api/github', async () => {
+    const server = app.listen(0);
+    const port = server.address().port;
+    const authorization = await createSession(port);
+
+    // Test connecting GitHub handle with invalid handle
+    const invalidRes = await fetch(`http://localhost:${port}/api/github/connect`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authorization },
+      body: JSON.stringify({ username: '   ' })
+    });
+    expect(invalidRes.status).toBe(400);
+
+    // Connect valid handle (torvalds)
+    const connectRes = await fetch(`http://localhost:${port}/api/github/connect`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authorization },
+      body: JSON.stringify({ username: 'torvalds' })
+    });
+    expect(connectRes.status).toBe(200);
+    const connectData = await connectRes.json();
+    expect(connectData.success).toBe(true);
+    expect(connectData.data.connected).toBe(true);
+    expect(connectData.data.username.toLowerCase()).toBe('torvalds');
+
+    // Query status without passing query param
+    const statusRes = await fetch(`http://localhost:${port}/api/github`, {
+      headers: authorization
+    });
+    expect(statusRes.status).toBe(200);
+    const statusData = await statusRes.json();
+    expect(statusData.success).toBe(true);
+    expect(statusData.data.connected).toBe(true);
+    expect(statusData.data.username.toLowerCase()).toBe('torvalds');
+
+    // Disconnect GitHub
+    const deleteRes = await fetch(`http://localhost:${port}/api/github`, {
+      method: 'DELETE',
+      headers: authorization
+    });
+    expect(deleteRes.status).toBe(200);
+    const deleteData = await deleteRes.json();
+    expect(deleteData.success).toBe(true);
+    expect(deleteData.data.disconnected).toBe(true);
+
+    // Query status again - should now be disconnected
+    const disconnectedStatus = await fetch(`http://localhost:${port}/api/github`, {
+      headers: authorization
+    });
+    const disconnData = await disconnectedStatus.json();
+    expect(disconnData.data.connected).toBe(false);
+
+    server.close();
+  }, 20000);
 });

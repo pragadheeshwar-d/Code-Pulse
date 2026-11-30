@@ -3,6 +3,7 @@ import { initializeDatabase } from '../src/db/schema.js';
 import { getDb, closeDb } from '../src/db/database.js';
 import { AnalyticsService } from '../src/services/analytics.service.js';
 import { GoalService } from '../src/services/goal.service.js';
+import { runDatabaseMaintenance } from '../src/db/maintenance.js';
 
 describe('Unit Tests: Core Algorithms and Logic', () => {
   beforeEach(() => {
@@ -108,13 +109,13 @@ describe('Unit Tests: Core Algorithms and Logic', () => {
 
     // Connect two accounts
     db.prepare(`
-      INSERT INTO platform_accounts (id, user_id, platform, username, profile_url, connection_status, created_at, updated_at)
-      VALUES ('acc_lc', ?, 'leetcode', 'user1', 'http://lc', 'connected', ?, ?)
+      INSERT INTO platform_accounts (id, user_id, platform, username, profile_url, connection_status, is_verified, created_at, updated_at)
+      VALUES ('acc_lc', ?, 'leetcode', 'user1', 'http://lc', 'connected', 1, ?, ?)
     `).run(userId, now, now);
 
     db.prepare(`
-      INSERT INTO platform_accounts (id, user_id, platform, username, profile_url, connection_status, created_at, updated_at)
-      VALUES ('acc_cf', ?, 'codeforces', 'user2', 'http://cf', 'connected', ?, ?)
+      INSERT INTO platform_accounts (id, user_id, platform, username, profile_url, connection_status, is_verified, created_at, updated_at)
+      VALUES ('acc_cf', ?, 'codeforces', 'user2', 'http://cf', 'connected', 1, ?, ?)
     `).run(userId, now, now);
 
     // Snapshots: LC (10 easy, 20 med, 10 hard = 40)
@@ -160,5 +161,71 @@ describe('Unit Tests: Core Algorithms and Logic', () => {
     expect(diff.total).toBe(0);
     expect(diff.easy.count).toBe(0);
     expect(diff.easy.percentage).toBe(0);
+  });
+
+  it('Topic Distribution: avoids double-counting platform_topics and user_problems', () => {
+    const db = getDb();
+    const analytics = new AnalyticsService();
+    const userId = 'user_default';
+    const now = new Date().toISOString();
+
+    // Insert platform account
+    db.prepare(`
+      INSERT INTO platform_accounts (id, user_id, platform, username, profile_url, connection_status, is_verified, created_at, updated_at)
+      VALUES ('acc_lc_topics', ?, 'leetcode', 'user_topics', 'http://lc', 'connected', 1, ?, ?)
+    `).run(userId, now, now);
+
+    // Insert platform_topics for LeetCode (e.g. Dynamic Programming = 10, Graphs = 5)
+    db.prepare(`
+      INSERT INTO platform_topics (id, user_id, platform, topic, problem_count, updated_at)
+      VALUES ('pt_1', ?, 'leetcode', 'Dynamic Programming', 10, ?)
+    `).run(userId, now);
+    db.prepare(`
+      INSERT INTO platform_topics (id, user_id, platform, topic, problem_count, updated_at)
+      VALUES ('pt_2', ?, 'leetcode', 'Graphs', 5, ?)
+    `).run(userId, now);
+
+    // Also insert user_problems on LeetCode for the same topic
+    db.prepare(`
+      INSERT INTO problems (id, platform, external_problem_id, title, difficulty, topic, created_at)
+      VALUES ('prob_1', 'leetcode', '198', 'House Robber', 'Medium', 'Dynamic Programming', ?)
+    `).run(now);
+    db.prepare(`
+      INSERT INTO user_problems (id, user_id, problem_id, solved_at, first_seen_at)
+      VALUES ('up_1', ?, 'prob_1', ?, ?)
+    `).run(userId, now, now);
+
+    const topics = analytics.getTopicDistribution(userId);
+    // Should NOT sum 10 + 1 for Dynamic Programming. It should prioritize platform_topics (10).
+    const dp = topics.find(t => t.name === 'Dynamic Programming');
+    expect(dp).toBeDefined();
+    expect(dp?.count).toBe(10);
+    expect(dp?.percentage).toBeGreaterThan(0);
+  });
+
+  it('Database Maintenance: prunes old sync logs and preserves recent logs', () => {
+    const db = getDb();
+    const userId = 'user_default';
+
+    // Insert an old sync log (>30 days ago) and a fresh sync log
+    const oldDate = new Date(Date.now() - 40 * 86400000).toISOString();
+    const freshDate = new Date().toISOString();
+
+    db.prepare(`
+      INSERT INTO sync_logs (id, user_id, platform, status, started_at)
+      VALUES ('log_old', ?, 'leetcode', 'success', ?)
+    `).run(userId, oldDate);
+
+    db.prepare(`
+      INSERT INTO sync_logs (id, user_id, platform, status, started_at)
+      VALUES ('log_fresh', ?, 'leetcode', 'success', ?)
+    `).run(userId, freshDate);
+
+    const report = runDatabaseMaintenance();
+    expect(report.prunedSyncLogs).toBeGreaterThanOrEqual(1);
+
+    const remainingLogs = db.prepare('SELECT id FROM sync_logs WHERE user_id = ?').all(userId) as any[];
+    expect(remainingLogs.some(l => l.id === 'log_old')).toBe(false);
+    expect(remainingLogs.some(l => l.id === 'log_fresh')).toBe(true);
   });
 });

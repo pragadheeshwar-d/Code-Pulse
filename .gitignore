@@ -22,6 +22,9 @@ out/
 .env.production.local
 .env.production
 .env.*
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
 *.pem
 *.key
 *.cert
@@ -51,6 +54,9 @@ Thumbs.db
 logs/
 .tmp/
 tmp/
+scratch/
+foodbridge_paragraphs_dump.txt
+.wrangler/
 coverage/
 .nyc_output/
 __pycache__/

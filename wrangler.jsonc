@@ -16,6 +16,13 @@
       "database_id": "43e1f4b1-a144-4a51-817d-eb8831e0b690"
     }
   ],
+  "vars": {
+    "NODE_ENV": "production",
+    "BETTER_AUTH_URL": "https://codepulse.praga.workers.dev",
+    "FRONTEND_URL": "https://codepulse.praga.workers.dev",
+    "BACKEND_URL": "https://codepulse.praga.workers.dev",
+    "RESEND_FROM_EMAIL": "CodePulse <onboarding@resend.dev>"
+  },
   "triggers": {
     "crons": ["0 */12 * * *"]
   }

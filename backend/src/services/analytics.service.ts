@@ -10,7 +10,7 @@ export class AnalyticsService {
 
     // Check connected accounts
     const accounts = db.prepare(`
-      SELECT id, platform FROM platform_accounts WHERE user_id = ? AND connection_status = 'connected'
+      SELECT id, platform FROM platform_accounts WHERE user_id = ? AND connection_status = 'connected' AND is_verified = 1
     `).all(userId) as { id: string; platform: PlatformType }[];
 
     if (accounts.length === 0) {
@@ -62,7 +62,7 @@ export class AnalyticsService {
     // Calculate active days and streaks from activity_records of connected platforms
     const dates = db.prepare(`
       SELECT DISTINCT ar.activity_date FROM activity_records ar
-      JOIN platform_accounts pa ON pa.user_id = ar.user_id AND pa.platform = ar.platform AND pa.connection_status = 'connected'
+      JOIN platform_accounts pa ON pa.user_id = ar.user_id AND pa.platform = ar.platform AND pa.connection_status = 'connected' AND pa.is_verified = 1
       WHERE ar.user_id = ? AND (ar.problems_solved > 0 OR ar.submissions > 0)
       ORDER BY ar.activity_date ASC
     `).all(userId) as { activity_date: string }[];
@@ -95,7 +95,7 @@ export class AnalyticsService {
 
     // 1. Get total solved problems across connected accounts
     const accounts = db.prepare(`
-      SELECT id FROM platform_accounts WHERE user_id = ? AND connection_status = 'connected'
+      SELECT id FROM platform_accounts WHERE user_id = ? AND connection_status = 'connected' AND is_verified = 1
     `).all(userId) as { id: string }[];
 
     if (accounts.length === 0) {
@@ -127,7 +127,7 @@ export class AnalyticsService {
       const earliest = db.prepare(`
         SELECT MIN(ar.activity_date) as first_date
         FROM activity_records ar
-        JOIN platform_accounts pa ON pa.user_id = ar.user_id AND pa.platform = ar.platform AND pa.connection_status = 'connected'
+        JOIN platform_accounts pa ON pa.user_id = ar.user_id AND pa.platform = ar.platform AND pa.connection_status = 'connected' AND pa.is_verified = 1
         WHERE ar.user_id = ?
       `).get(userId) as { first_date: string | null };
 
@@ -143,7 +143,7 @@ export class AnalyticsService {
     const rows = db.prepare(`
       SELECT ar.activity_date, SUM(ar.problems_solved) as daily_solved
       FROM activity_records ar
-      JOIN platform_accounts pa ON pa.user_id = ar.user_id AND pa.platform = ar.platform AND pa.connection_status = 'connected'
+      JOIN platform_accounts pa ON pa.user_id = ar.user_id AND pa.platform = ar.platform AND pa.connection_status = 'connected' AND pa.is_verified = 1
       WHERE ar.user_id = ? AND ar.activity_date >= ? AND ar.activity_date <= ?
       GROUP BY ar.activity_date
       ORDER BY ar.activity_date ASC
@@ -195,7 +195,7 @@ export class AnalyticsService {
     let query = `
       SELECT ar.activity_date, ar.platform, ar.problems_solved, ar.submissions
       FROM activity_records ar
-      JOIN platform_accounts pa ON pa.user_id = ar.user_id AND pa.platform = ar.platform AND pa.connection_status = 'connected'
+      JOIN platform_accounts pa ON pa.user_id = ar.user_id AND pa.platform = ar.platform AND pa.connection_status = 'connected' AND pa.is_verified = 1
       WHERE ar.user_id = ? AND ar.activity_date >= ?
     `;
     const params: any[] = [userId, oneYearAgoStr];
@@ -253,7 +253,7 @@ export class AnalyticsService {
   getDifficultyDistribution(userId: string) {
     const db = getDb();
     const accounts = db.prepare(`
-      SELECT id FROM platform_accounts WHERE user_id = ? AND connection_status = 'connected'
+      SELECT id FROM platform_accounts WHERE user_id = ? AND connection_status = 'connected' AND is_verified = 1
     `).all(userId) as { id: string }[];
 
     if (accounts.length === 0) {
@@ -322,31 +322,38 @@ export class AnalyticsService {
       'Bit Manipulation'
     ];
 
-    // Query platform_topics
-    const platformTopicRows = db.prepare(`
-      SELECT pt.topic, SUM(pt.problem_count) as total_count
-      FROM platform_topics pt
-      JOIN platform_accounts pa ON pa.user_id = pt.user_id AND pa.platform = pt.platform AND pa.connection_status = 'connected'
-      WHERE pt.user_id = ?
-      GROUP BY pt.topic
-    `).all(userId) as { topic: string; total_count: number }[];
-
-    // Query user_problems for individually tagged problems
-    const problemTopicRows = db.prepare(`
-      SELECT p.topic, COUNT(up.id) as count
-      FROM user_problems up
-      JOIN problems p ON up.problem_id = p.id
-      JOIN platform_accounts pa ON pa.user_id = up.user_id AND pa.platform = p.platform AND pa.connection_status = 'connected'
-      WHERE up.user_id = ? AND p.topic IS NOT NULL AND p.topic != ''
-      GROUP BY p.topic
-    `).all(userId) as { topic: string; count: number }[];
+    // Retrieve connected platform accounts
+    const connectedAccounts = db.prepare(`
+      SELECT platform FROM platform_accounts WHERE user_id = ? AND connection_status = 'connected' AND is_verified = 1
+    `).all(userId) as { platform: string }[];
 
     const rawTopicMap: Record<string, number> = {};
-    for (const r of platformTopicRows) {
-      rawTopicMap[r.topic] = (rawTopicMap[r.topic] || 0) + r.total_count;
-    }
-    for (const r of problemTopicRows) {
-      rawTopicMap[r.topic] = (rawTopicMap[r.topic] || 0) + r.count;
+
+    // For each platform, use platform_topics as primary source; fallback to distinct user_problems
+    // This strictly prevents double-counting between the two tables.
+    for (const acc of connectedAccounts) {
+      const platformTopicRows = db.prepare(`
+        SELECT topic, problem_count FROM platform_topics
+        WHERE user_id = ? AND platform = ? AND problem_count > 0
+      `).all(userId, acc.platform) as { topic: string; problem_count: number }[];
+
+      if (platformTopicRows.length > 0) {
+        for (const r of platformTopicRows) {
+          rawTopicMap[r.topic] = (rawTopicMap[r.topic] || 0) + r.problem_count;
+        }
+      } else {
+        const problemTopicRows = db.prepare(`
+          SELECT p.topic, COUNT(DISTINCT up.problem_id) as count
+          FROM user_problems up
+          JOIN problems p ON up.problem_id = p.id
+          WHERE up.user_id = ? AND p.platform = ? AND p.topic IS NOT NULL AND p.topic != ''
+          GROUP BY p.topic
+        `).all(userId, acc.platform) as { topic: string; count: number }[];
+
+        for (const r of problemTopicRows) {
+          rawTopicMap[r.topic] = (rawTopicMap[r.topic] || 0) + r.count;
+        }
+      }
     }
 
     // Mapping synonyms to standard DSA topics
@@ -415,10 +422,10 @@ export class AnalyticsService {
   getRecentActivity(userId: string, limit: number = 500) {
     const db = getDb();
     return db.prepare(`
-      SELECT p.platform, p.title, p.difficulty, up.solved_at as date, p.url
+      SELECT p.platform, p.title, p.difficulty, p.topic, up.solved_at as date, p.url
       FROM user_problems up
       JOIN problems p ON up.problem_id = p.id
-      JOIN platform_accounts pa ON pa.user_id = up.user_id AND pa.platform = p.platform AND pa.connection_status = 'connected'
+      JOIN platform_accounts pa ON pa.user_id = up.user_id AND pa.platform = p.platform AND pa.connection_status = 'connected' AND pa.is_verified = 1
       WHERE up.user_id = ?
       ORDER BY up.solved_at DESC
       LIMIT ?
@@ -426,6 +433,7 @@ export class AnalyticsService {
       platform: string;
       title: string;
       difficulty: string;
+      topic?: string;
       date: string;
       url?: string;
     }[];
@@ -441,7 +449,7 @@ export class AnalyticsService {
              cr.rank, cr.problems_solved, cr.rating_before, cr.rating_after, cr.rating_change
       FROM contest_results cr
       JOIN contests c ON cr.contest_id = c.id
-      JOIN platform_accounts pa ON pa.user_id = cr.user_id AND pa.platform = c.platform AND pa.connection_status = 'connected'
+      JOIN platform_accounts pa ON pa.user_id = cr.user_id AND pa.platform = c.platform AND pa.connection_status = 'connected' AND pa.is_verified = 1
       WHERE cr.user_id = ?
       ORDER BY c.contest_date DESC
       LIMIT ?
@@ -462,13 +470,13 @@ export class AnalyticsService {
 
     const thisWeek = db.prepare(`
       SELECT SUM(ar.problems_solved) as total FROM activity_records ar
-      JOIN platform_accounts pa ON pa.user_id = ar.user_id AND pa.platform = ar.platform AND pa.connection_status = 'connected'
+      JOIN platform_accounts pa ON pa.user_id = ar.user_id AND pa.platform = ar.platform AND pa.connection_status = 'connected' AND pa.is_verified = 1
       WHERE ar.user_id = ? AND ar.activity_date >= ?
     `).get(userId, weekAgo) as { total: number | null };
 
     const lastWeek = db.prepare(`
       SELECT SUM(ar.problems_solved) as total FROM activity_records ar
-      JOIN platform_accounts pa ON pa.user_id = ar.user_id AND pa.platform = ar.platform AND pa.connection_status = 'connected'
+      JOIN platform_accounts pa ON pa.user_id = ar.user_id AND pa.platform = ar.platform AND pa.connection_status = 'connected' AND pa.is_verified = 1
       WHERE ar.user_id = ? AND ar.activity_date >= ? AND ar.activity_date < ?
     `).get(userId, twoWeeksAgo, weekAgo) as { total: number | null };
 
@@ -486,7 +494,7 @@ export class AnalyticsService {
     const topPlatform = db.prepare(`
       SELECT ar.platform, SUM(ar.problems_solved) as solved, SUM(ar.submissions) as subs
       FROM activity_records ar
-      JOIN platform_accounts pa ON pa.user_id = ar.user_id AND pa.platform = ar.platform AND pa.connection_status = 'connected'
+      JOIN platform_accounts pa ON pa.user_id = ar.user_id AND pa.platform = ar.platform AND pa.connection_status = 'connected' AND pa.is_verified = 1
       WHERE ar.user_id = ? AND ar.activity_date >= ?
       GROUP BY ar.platform
       ORDER BY solved DESC, subs DESC
@@ -504,7 +512,7 @@ export class AnalyticsService {
     // 3. Active days in past week
     const activeDaysWeek = db.prepare(`
       SELECT COUNT(DISTINCT ar.activity_date) as cnt FROM activity_records ar
-      JOIN platform_accounts pa ON pa.user_id = ar.user_id AND pa.platform = ar.platform AND pa.connection_status = 'connected'
+      JOIN platform_accounts pa ON pa.user_id = ar.user_id AND pa.platform = ar.platform AND pa.connection_status = 'connected' AND pa.is_verified = 1
       WHERE ar.user_id = ? AND ar.activity_date >= ? AND (ar.problems_solved > 0 OR ar.submissions > 0)
     `).get(userId, weekAgo) as { cnt: number };
 

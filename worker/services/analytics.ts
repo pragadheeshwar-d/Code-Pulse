@@ -60,11 +60,11 @@ export class AnalyticsService {
     if (accounts.length === 0) {
       return {
         has_data: false,
-        total_problems: 0,
-        active_days: 0,
-        current_streak: 0,
-        longest_streak: 0,
-        total_submissions: 0,
+        total_problems: null,
+        active_days: null,
+        current_streak: null,
+        longest_streak: null,
+        total_submissions: null,
         last_synced_at: null
       };
     }
@@ -302,33 +302,38 @@ export class AnalyticsService {
 
     const topicCounts: Record<string, number> = {};
 
-    const { results: dbTopics } = await this.db.prepare(`
-      SELECT pt.topic, pt.problem_count
-      FROM platform_topics pt
-      JOIN platform_accounts pa ON pt.user_id = pa.user_id AND pt.platform = pa.platform AND pa.connection_status = 'connected'
-      WHERE pt.user_id = ?
-    `).bind(userId).all<{ topic: string; problem_count: number }>();
+    const { results: connectedAccounts } = await this.db.prepare(`
+      SELECT platform FROM platform_accounts WHERE user_id = ? AND connection_status = 'connected'
+    `).bind(userId).all<{ platform: string }>();
 
-    for (const t of dbTopics) {
-      const lowerTopic = t.topic.toLowerCase();
-      const standardTopic = aliasMap[lowerTopic] || t.topic;
-      topicCounts[standardTopic] = (topicCounts[standardTopic] || 0) + t.problem_count;
-    }
+    for (const acc of connectedAccounts) {
+      const { results: platformTopics } = await this.db.prepare(`
+        SELECT topic, problem_count FROM platform_topics
+        WHERE user_id = ? AND platform = ? AND problem_count > 0
+      `).bind(userId, acc.platform).all<{ topic: string; problem_count: number }>();
 
-    const { results: problemTopics } = await this.db.prepare(`
-      SELECT p.topic, COUNT(up.id) as count
-      FROM user_problems up
-      JOIN problems p ON up.problem_id = p.id
-      JOIN platform_accounts pa ON pa.user_id = up.user_id AND pa.platform = p.platform AND pa.connection_status = 'connected'
-      WHERE up.user_id = ? AND p.topic IS NOT NULL AND p.topic != ''
-      GROUP BY p.topic
-    `).bind(userId).all<{ topic: string; count: number }>();
+      if (platformTopics.length > 0) {
+        for (const t of platformTopics) {
+          const lowerTopic = t.topic.toLowerCase();
+          const standardTopic = aliasMap[lowerTopic] || t.topic;
+          topicCounts[standardTopic] = (topicCounts[standardTopic] || 0) + t.problem_count;
+        }
+      } else {
+        const { results: problemTopics } = await this.db.prepare(`
+          SELECT p.topic, COUNT(DISTINCT up.problem_id) as count
+          FROM user_problems up
+          JOIN problems p ON up.problem_id = p.id
+          WHERE up.user_id = ? AND p.platform = ? AND p.topic IS NOT NULL AND p.topic != ''
+          GROUP BY p.topic
+        `).bind(userId, acc.platform).all<{ topic: string; count: number }>();
 
-    for (const t of problemTopics) {
-      if (!t.topic) continue;
-      const lowerTopic = t.topic.toLowerCase();
-      const standardTopic = aliasMap[lowerTopic] || t.topic;
-      topicCounts[standardTopic] = (topicCounts[standardTopic] || 0) + t.count;
+        for (const t of problemTopics) {
+          if (!t.topic) continue;
+          const lowerTopic = t.topic.toLowerCase();
+          const standardTopic = aliasMap[lowerTopic] || t.topic;
+          topicCounts[standardTopic] = (topicCounts[standardTopic] || 0) + t.count;
+        }
+      }
     }
 
     let totalTopicSolved = 0;

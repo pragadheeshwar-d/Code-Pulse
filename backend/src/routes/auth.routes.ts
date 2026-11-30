@@ -1,12 +1,13 @@
-import { Router, Response } from 'express';
+import express, { Router, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import crypto from 'crypto';
 import { getDb } from '../db/database.js';
-import { AuthenticatedRequest, JWT_SECRET, requireAuth } from '../middleware/auth.middleware.js';
+import { AuthenticatedRequest, JWT_SECRET, requireAuth, resolveAuth } from '../middleware/auth.middleware.js';
 
 const router = Router();
+const jsonParser = express.json({ limit: '1mb' });
 
 const RegisterSchema = z.object({
   name: z.string().min(2, 'Name must be at least 2 characters').max(100),
@@ -21,14 +22,13 @@ const LoginSchema = z.object({
 });
 
 /**
- * POST /api/auth/register
+ * POST /api/auth/register (Backward-compatibility)
  */
-router.post('/register', async (req: AuthenticatedRequest, res: Response) => {
+router.post('/register', jsonParser, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const validated = RegisterSchema.parse(req.body);
     const db = getDb();
 
-    // Check if email already in use
     const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(validated.email);
     if (existing) {
       res.status(409).json({ success: false, error: 'An account with this email already exists' });
@@ -45,8 +45,15 @@ router.post('/register', async (req: AuthenticatedRequest, res: Response) => {
       VALUES (?, ?, ?, ?, ?, ?, ?)
     `).run(userId, validated.name, validated.email, passwordHash, validated.headline || '', now, now);
 
+    try {
+      db.prepare(`
+        INSERT OR IGNORE INTO "user" (id, name, email, "emailVerified", createdAt, updatedAt)
+        VALUES (?, ?, ?, 1, ?, ?)
+      `).run(userId, validated.name, validated.email, now, now);
+    } catch {}
+
     db.prepare(`
-      INSERT INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at)
+      INSERT OR IGNORE INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at)
       VALUES (?, ?, '12h', 'dark', 1, ?)
     `).run(`set_${userId}`, userId, now);
 
@@ -74,7 +81,7 @@ router.post('/register', async (req: AuthenticatedRequest, res: Response) => {
     });
   } catch (err: any) {
     if (err instanceof z.ZodError) {
-      res.status(400).json({ success: false, error: err.errors[0]?.message || 'Validation error' });
+      res.status(400).json({ success: false, error: err.issues?.[0]?.message || 'Validation error' });
       return;
     }
     console.error('[AuthRegisterError]', err);
@@ -83,9 +90,9 @@ router.post('/register', async (req: AuthenticatedRequest, res: Response) => {
 });
 
 /**
- * POST /api/auth/login
+ * POST /api/auth/login (Backward-compatibility)
  */
-router.post('/login', async (req: AuthenticatedRequest, res: Response) => {
+router.post('/login', jsonParser, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const validated = LoginSchema.parse(req.body);
     const db = getDb();
@@ -126,7 +133,7 @@ router.post('/login', async (req: AuthenticatedRequest, res: Response) => {
     });
   } catch (err: any) {
     if (err instanceof z.ZodError) {
-      res.status(400).json({ success: false, error: err.errors[0]?.message || 'Validation error' });
+      res.status(400).json({ success: false, error: err.issues?.[0]?.message || 'Validation error' });
       return;
     }
     console.error('[AuthLoginError]', err);
@@ -136,19 +143,60 @@ router.post('/login', async (req: AuthenticatedRequest, res: Response) => {
 
 /**
  * GET /api/auth/me
+ * Retrieves active session user and their profile settings.
  */
-router.get('/me', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+router.get('/me', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const userId = req.userId || '';
+    const userId = req.userId;
+    if (!userId) {
+      res.status(401).json({ success: false, error: 'Unauthorized' });
+      return;
+    }
+
     const db = getDb();
-    const user = db.prepare('SELECT id, name, email, headline, created_at, updated_at FROM users WHERE id = ?').get(userId) as any;
+    
+    // Check Better Auth user table first, fall back to users table
+    let user = db.prepare('SELECT id, name, email, "emailVerified", image, createdAt as created_at, updatedAt as updated_at FROM "user" WHERE id = ?').get(userId) as any;
+    if (!user) {
+      user = db.prepare('SELECT id, name, email, headline, created_at, updated_at FROM users WHERE id = ?').get(userId) as any;
+    }
+
     if (!user) {
       res.status(404).json({ success: false, error: 'User profile not found' });
       return;
     }
-    const settings = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId);
-    res.json({ success: true, data: { user, settings } });
+
+    // Clean user object (never return password hashes or sensitive fields)
+    const safeUser = {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      emailVerified: Boolean(user.emailVerified),
+      image: user.image || null,
+      headline: user.headline || '',
+      created_at: user.created_at,
+      updated_at: user.updated_at
+    };
+
+    let settings = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId) as any;
+    if (!settings) {
+      const now = new Date().toISOString();
+      db.prepare(`
+        INSERT INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at)
+        VALUES (?, ?, '12h', 'dark', 1, ?)
+      `).run(`set_${userId}`, userId, now);
+      settings = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId);
+    }
+
+    res.json({
+      success: true,
+      data: {
+        user: safeUser,
+        settings
+      }
+    });
   } catch (err: any) {
+    console.error('[AuthMeError]', err);
     res.status(500).json({ success: false, error: 'Failed to retrieve authenticated session' });
   }
 });

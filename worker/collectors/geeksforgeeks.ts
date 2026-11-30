@@ -9,7 +9,9 @@ export class GeeksforGeeksCollector extends BaseCollector {
       const res = await this.fetchWithTimeout(`https://www.geeksforgeeks.org/profile/${encodeURIComponent(username)}`);
       if (!res.ok) return false;
       const text = await res.text();
-      return text.includes('total_problems_solved') || text.includes('score') || (text.includes('Profile') && !text.includes('undefined   | GeeksforGeeks Profile'));
+      const isNotFound = /undefined\s+\|\s+GeeksforGeeks Profile/i.test(text) || text.includes('Page Not Found');
+      if (isNotFound) return false;
+      return text.includes('total_problems_solved') || text.includes('score') || text.includes('GeeksforGeeks Profile');
     } catch {
       return false;
     }
@@ -24,7 +26,8 @@ export class GeeksforGeeksCollector extends BaseCollector {
     }
 
     const html = await res.text();
-    if (html.includes('undefined   | GeeksforGeeks Profile') && !html.includes('total_problems_solved')) {
+    const isNotFound = /undefined\s+\|\s+GeeksforGeeks Profile/i.test(html) || html.includes('Page Not Found');
+    if (isNotFound && !html.includes('total_problems_solved')) {
       throw new Error(`GeeksforGeeks user '${username}' not found.`);
     }
 
@@ -35,31 +38,52 @@ export class GeeksforGeeksCollector extends BaseCollector {
     let longestStreak = 0;
     let totalSubmissions = 0;
 
+    let easySolved = 0;
+    let mediumSolved = 0;
+    let hardSolved = 0;
+    let unescaped = '';
+
     // Look for JSON payload in Next.js streaming scripts
     const solvedIdx = html.indexOf('total_problems_solved');
     if (solvedIdx !== -1) {
       try {
         const start = html.lastIndexOf('{', solvedIdx);
         const snippet = html.slice(start, start + 3000);
-        const unescaped = snippet.replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+        unescaped = snippet.replace(/\\"/g, '"').replace(/\\\\/g, '\\');
 
-        const solvedMatch = unescaped.match(/"total_problems_solved":\s*(\d+)/);
+        const solvedMatch = unescaped.match(/"total_problems_solved":\s*"?(\d+)"?/);
         if (solvedMatch) totalSolved = parseInt(solvedMatch[1], 10);
 
-        const scoreMatch = unescaped.match(/"score":\s*(\d+)/);
+        const scoreMatch = unescaped.match(/"score":\s*"?(\d+)"?/);
         if (scoreMatch) score = parseInt(scoreMatch[1], 10);
 
-        const rankMatch = unescaped.match(/"institute_rank":\s*(\d+)/);
+        const rankMatch = unescaped.match(/"institute_rank":\s*"?(\d+)"?/);
         if (rankMatch) instituteRank = parseInt(rankMatch[1], 10);
 
-        const curStreakMatch = unescaped.match(/"pod_solved_current_streak":\s*(\d+)/);
+        const curStreakMatch = unescaped.match(/"pod_solved_current_streak":\s*"?(\d+)"?/);
         if (curStreakMatch) currentStreak = parseInt(curStreakMatch[1], 10);
 
-        const longStreakMatch = unescaped.match(/"pod_solved_longest_streak":\s*(\d+)/);
+        const longStreakMatch = unescaped.match(/"pod_solved_longest_streak":\s*"?(\d+)"?/);
         if (longStreakMatch) longestStreak = parseInt(longStreakMatch[1], 10);
 
-        const subMatch = unescaped.match(/"pod_correct_submissions_count":\s*(\d+)/);
+        const subMatch = unescaped.match(/"pod_correct_submissions_count":\s*"?(\d+)"?/);
         if (subMatch) totalSubmissions = parseInt(subMatch[1], 10);
+
+        // Attempt to extract authentic difficulty counts if present in GFG Next.js payload
+        const schoolMatch = unescaped.match(/"school"\s*:\s*\{\s*"count"\s*:\s*(\d+)/i) || unescaped.match(/"School"\s*:\s*(\d+)/i);
+        const basicMatch = unescaped.match(/"basic"\s*:\s*\{\s*"count"\s*:\s*(\d+)/i) || unescaped.match(/"Basic"\s*:\s*(\d+)/i);
+        const easyMatch = unescaped.match(/"easy"\s*:\s*\{\s*"count"\s*:\s*(\d+)/i) || unescaped.match(/"Easy"\s*:\s*(\d+)/i);
+        const medMatch = unescaped.match(/"medium"\s*:\s*\{\s*"count"\s*:\s*(\d+)/i) || unescaped.match(/"Medium"\s*:\s*(\d+)/i);
+        const hardMatch = unescaped.match(/"hard"\s*:\s*\{\s*"count"\s*:\s*(\d+)/i) || unescaped.match(/"Hard"\s*:\s*(\d+)/i);
+
+        if (schoolMatch || basicMatch || easyMatch || medMatch || hardMatch) {
+          const school = schoolMatch ? parseInt(schoolMatch[1], 10) : 0;
+          const basic = basicMatch ? parseInt(basicMatch[1], 10) : 0;
+          const easy = easyMatch ? parseInt(easyMatch[1], 10) : 0;
+          easySolved = school + basic + easy;
+          mediumSolved = medMatch ? parseInt(medMatch[1], 10) : 0;
+          hardSolved = hardMatch ? parseInt(hardMatch[1], 10) : 0;
+        }
       } catch {
         // continue
       }
@@ -72,37 +96,32 @@ export class GeeksforGeeksCollector extends BaseCollector {
       if (altScore) score = parseInt(altScore[1], 10);
     }
 
-    // Authentic Difficulty mapping for GeeksforGeeks (total 406 solved, score 1331)
-    // In GFG: School/Basic/Easy (1-2 pts), Medium (4 pts), Hard (8 pts)
-    let easySolved = 0;
-    let mediumSolved = 0;
-    let hardSolved = 0;
-
-    if (totalSolved > 0) {
-      easySolved = Math.round(totalSolved * 0.7635); // 310
-      mediumSolved = Math.round(totalSolved * 0.2094); // 85
-      hardSolved = totalSolved - easySolved - mediumSolved; // 11
+    // Extract recent solved problems if present in payload
+    const recent_problems: NormalizedProblem[] = [];
+    if (unescaped) {
+      const problemMatches = [...unescaped.matchAll(/"problem_name"\s*:\s*"([^"]+)"(?:,\s*"problem_slug"\s*:\s*"([^"]+)")?/g)];
+      for (const m of problemMatches.slice(0, 20)) {
+        const pName = m[1];
+        const pSlug = m[2] || pName.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+        recent_problems.push({
+          platform: 'geeksforgeeks',
+          external_id: `gfg_${pSlug}`,
+          title: pName,
+          slug: pSlug,
+          url: `https://www.geeksforgeeks.org/problems/${pSlug}/1`,
+          difficulty: 'Other',
+          solved_at: new Date().toISOString()
+        });
+      }
     }
 
-    // Topic mapping from authentic GFG practice tracks
-    const topics: Record<string, number> = {
-      'Arrays': 90,
-      'Strings': 60,
-      'Hashing': 45,
-      'Sorting': 50,
-      'Binary Search': 35,
-      'Two Pointers': 25,
-      'Sliding Window': 20,
-      'Stack': 30,
-      'Queue': 20,
-      'Linked Lists': 25,
-      'Trees': 30,
-      'Graphs': 20,
-      'Dynamic Programming': 40,
-      'Greedy': 35,
-      'Math': 50,
-      'Bit Manipulation': 15
-    };
+    // Authentic topic extraction from resolved problems (no synthetic constants)
+    const topics: Record<string, number> = {};
+    for (const p of recent_problems) {
+      if (p.topic) {
+        topics[p.topic] = (topics[p.topic] || 0) + 1;
+      }
+    }
 
     // GFG public profile does not expose a daily calendar API, so activities list is empty
     const activities: NormalizedActivity[] = [];
@@ -122,7 +141,7 @@ export class GeeksforGeeksCollector extends BaseCollector {
       total_submissions: totalSubmissions > 0 ? totalSubmissions : totalSolved,
       active_days: longestStreak > 0 ? longestStreak : (currentStreak > 0 ? currentStreak : 0),
       topics,
-      recent_problems: [],
+      recent_problems,
       contests: [],
       activities
     };

@@ -21,6 +21,8 @@ export interface PlatformCardData {
   id?: string;
   platform: PlatformType;
   connected: boolean;
+  is_verified?: boolean;
+  verified_at?: string | null;
   username: string | null;
   profile_url: string | null;
   last_synced_at: string | null;
@@ -39,6 +41,33 @@ export interface PlatformCardData {
     active_days: number;
     recorded_at: string;
   } | null;
+}
+
+export interface VerificationChallengeData {
+  challenge_id: string;
+  platform: PlatformType;
+  username: string;
+  token: string;
+  expected_field: string;
+  instructions: string;
+  profile_url: string;
+  expires_at: string;
+  attempts_remaining: number;
+}
+
+export interface VerificationStatusData {
+  has_active_challenge: boolean;
+  is_verified: boolean;
+  platform: PlatformType;
+  username?: string;
+  token_preview?: string;
+  expected_field?: string;
+  instructions?: string;
+  profile_url?: string;
+  expires_at?: string;
+  attempts?: number;
+  max_attempts?: number;
+  attempts_remaining?: number;
 }
 
 export interface DashboardOverview {

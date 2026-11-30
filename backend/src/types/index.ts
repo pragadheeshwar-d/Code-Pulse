@@ -16,6 +16,8 @@ export interface PlatformAccount {
   username: string;
   profile_url: string;
   connection_status: 'connected' | 'error' | 'disconnected';
+  is_verified?: number;
+  verified_at?: string | null;
   last_synced_at: string | null;
   last_error?: string | null;
   created_at: string;

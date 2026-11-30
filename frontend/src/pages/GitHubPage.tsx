@@ -49,7 +49,36 @@ export const GitHubPage: React.FC<GitHubPageProps> = () => {
   const handleConnect = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!username.trim()) return;
-    await fetchGitHub(username.trim());
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await api.connectGitHub(username.trim());
+      const ghData = res?.data !== undefined ? res.data : res;
+      if (ghData && (ghData.login || ghData.username || ghData.public_repos !== undefined)) {
+        setData(ghData);
+        if (ghData.login || ghData.username) {
+          setUsername(ghData.login || ghData.username);
+        }
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Failed to connect GitHub account');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDisconnect = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      await api.disconnectGitHub();
+      setData(null);
+      setUsername('');
+    } catch (err: any) {
+      setError(err?.message || 'Failed to disconnect GitHub');
+    } finally {
+      setLoading(false);
+    }
   };
 
   const ghUser = data?.login || data?.username;
@@ -130,17 +159,27 @@ export const GitHubPage: React.FC<GitHubPageProps> = () => {
               </div>
             </div>
 
-            {(data.html_url || data.profile_url) && (
-              <a
-                href={data.html_url || data.profile_url}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[var(--bg)] hover:bg-[var(--surface-hover)] text-[var(--text)] border border-[var(--border)] rounded-lg text-xs font-medium transition self-start sm:self-auto"
+            <div className="flex items-center gap-2 self-start sm:self-auto">
+              {(data.html_url || data.profile_url) && (
+                <a
+                  href={data.html_url || data.profile_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[var(--bg)] hover:bg-[var(--surface-hover)] text-[var(--text)] border border-[var(--border)] rounded-lg text-xs font-medium transition"
+                >
+                  <span>View on GitHub</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={handleDisconnect}
+                disabled={loading}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[var(--danger-muted)] hover:opacity-90 text-[var(--danger)] border border-[var(--danger)]/30 rounded-lg text-xs font-medium transition"
               >
-                <span>View on GitHub</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-            )}
+                <span>Disconnect</span>
+              </button>
+            </div>
           </div>
 
           {/* GitHub Metrics */}

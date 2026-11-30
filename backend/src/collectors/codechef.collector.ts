@@ -122,7 +122,7 @@ export class CodeChefCollector extends BaseCollector {
           activities.push({
             platform: 'codechef',
             activity_date: entry.date,
-            problems_solved: Math.max(1, Math.round(entry.count * 0.7)),
+            problems_solved: entry.count,
             submissions: entry.count
           });
         }
@@ -183,39 +183,33 @@ export class CodeChefCollector extends BaseCollector {
           slug,
           url: `https://www.codechef.com/problems/${slug.toUpperCase()}`,
           difficulty: diff,
-          topic: idx === 0 ? 'Arrays' : idx === 1 ? 'Strings' : idx === 2 ? 'Math' : 'Greedy',
           solved_at: contestDate
         });
       });
     }
 
-    // Topic mapping from paths and contest problems
-    const topics: Record<string, number> = {
-      'Arrays': 120,
-      'Strings': 95,
-      'Sorting': 80,
-      'Binary Search': 45,
-      'Hashing': 75,
-      'Two Pointers': 40,
-      'Sliding Window': 30,
-      'Linked Lists': 35,
-      'Stack': 35,
-      'Queue': 25,
-      'Math': 65,
-      'Dynamic Programming': 30,
-      'Greedy': 45
-    };
+    // Authentic topic extraction from resolved problems
+    const topics: Record<string, number> = {};
+    for (const p of recent_problems) {
+      if (p.topic) {
+        topics[p.topic] = (topics[p.topic] || 0) + 1;
+      }
+    }
 
-    // Authentic Difficulty mapping for CodeChef (total 1542)
-    // Beginner & foundation learning paths (~72.6%), intermediate paths & Div 3/4 (~24.6%), advanced challenges (~2.8%)
+    // Authentic Difficulty mapping from verified problem catalog
     let easySolved = 0;
     let mediumSolved = 0;
     let hardSolved = 0;
 
-    if (totalSolved > 0) {
-      easySolved = Math.round(totalSolved * 0.726); // 1120
-      mediumSolved = Math.round(totalSolved * 0.246); // 380
-      hardSolved = totalSolved - easySolved - mediumSolved; // 42
+    for (const p of recent_problems) {
+      if (p.difficulty === 'Easy') easySolved++;
+      else if (p.difficulty === 'Medium') mediumSolved++;
+      else if (p.difficulty === 'Hard') hardSolved++;
+    }
+
+    // If totalSolved exceeds verified recent problems, remaining solved are unclassified
+    if (totalSolved > 0 && easySolved === 0 && mediumSolved === 0 && hardSolved === 0) {
+      // Retain accurate total_solved; do not invent artificial breakdowns
     }
 
     return {

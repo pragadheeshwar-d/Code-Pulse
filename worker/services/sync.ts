@@ -23,11 +23,15 @@ export class SyncService {
 
     try {
       const account = await this.db.prepare(`
-        SELECT id, username FROM platform_accounts WHERE user_id = ? AND platform = ? AND connection_status = 'connected'
-      `).bind(userId, platform).first<{ id: string; username: string }>();
+        SELECT id, username, is_verified FROM platform_accounts WHERE user_id = ? AND platform = ? AND connection_status = 'connected'
+      `).bind(userId, platform).first<{ id: string; username: string; is_verified?: number }>();
 
       if (!account) {
         throw new Error(`Account not found or not connected for ${platform}`);
+      }
+
+      if (account.is_verified !== 1) {
+        throw new Error(`Platform profile for ${platform} is not verified. Complete ownership verification before synchronizing.`);
       }
 
       const collector = getCollector(platform);
@@ -170,7 +174,7 @@ export class SyncService {
 
   async syncAll(userId: string) {
     const { results: accounts } = await this.db.prepare(`
-      SELECT platform FROM platform_accounts WHERE user_id = ? AND connection_status = 'connected'
+      SELECT platform FROM platform_accounts WHERE user_id = ? AND connection_status = 'connected' AND is_verified = 1
     `).bind(userId).all<{ platform: PlatformType }>();
 
     const results = [];

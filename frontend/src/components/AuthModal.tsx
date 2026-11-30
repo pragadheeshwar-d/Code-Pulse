@@ -1,79 +1,69 @@
-import React, { useState } from 'react';
-import { X, Lock, Mail, User, AlertCircle, Eye, EyeOff, CheckCircle2, ShieldCheck, Zap, Activity, ArrowRight } from 'lucide-react';
-import { api, setAuthToken } from '../services/api';
+import React, { useState, useEffect } from 'react';
+import { X, ShieldCheck, Zap, Activity } from 'lucide-react';
 import { UserProfile } from '../types';
 import { Logo } from './Logo';
 import { PlatformIcon } from './PlatformIcon';
 import { AnimatedAuthBackground } from './AnimatedAuthBackground';
+import { SignInForm } from './auth/SignInForm';
+import { SignUpForm } from './auth/SignUpForm';
+import { CheckEmailView } from './auth/CheckEmailView';
+import { ForgotPasswordForm } from './auth/ForgotPasswordForm';
+import { ResetPasswordForm } from './auth/ResetPasswordForm';
+import { VerifyEmailLanding } from './auth/VerifyEmailLanding';
+
+export type AuthView =
+  | 'signin'
+  | 'signup'
+  | 'check-email'
+  | 'forgot-password'
+  | 'reset-password'
+  | 'verify-email';
 
 interface AuthModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: (user: UserProfile) => void;
   allowClose?: boolean;
+  initialView?: AuthView;
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({
   isOpen,
   onClose,
   onSuccess,
-  allowClose = true
+  allowClose = true,
+  initialView = 'signin'
 }) => {
-  const [isRegister, setIsRegister] = useState(false);
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [view, setView] = useState<AuthView>(initialView);
+  const [registeredEmail, setRegisteredEmail] = useState('');
+  const [resetToken, setResetToken] = useState<string | null>(null);
+  const [verifyToken, setVerifyToken] = useState<string | null>(null);
+  const [verifyStatus, setVerifyStatus] = useState<string | null>(null);
+
+  // Parse URL query / hash on mount to detect deep links (e.g. /reset-password?token=...)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const pathname = window.location.pathname;
+    const urlParams = new URLSearchParams(window.location.search);
+    const token = urlParams.get('token');
+    const status = urlParams.get('status');
+
+    if (pathname.includes('reset-password') || urlParams.has('token') && pathname.includes('reset')) {
+      setView('reset-password');
+      if (token) setResetToken(token);
+    } else if (pathname.includes('verify-email') || urlParams.has('status') || (urlParams.has('token') && !pathname.includes('reset'))) {
+      setView('verify-email');
+      if (token) setVerifyToken(token);
+      if (status) setVerifyStatus(status);
+    } else if (pathname.includes('signup')) {
+      setView('signup');
+    } else if (pathname.includes('forgot-password')) {
+      setView('forgot-password');
+    }
+  }, []);
 
   if (!isOpen) return null;
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setLoading(true);
-
-    try {
-      if (isRegister) {
-        if (!name.trim()) throw new Error('Full Name is required');
-        if (!email.trim()) throw new Error('Email is required');
-        if (password.length < 6) throw new Error('Password must be at least 6 characters');
-
-        const res = await api.register({
-          name: name.trim(),
-          email: email.trim(),
-          password
-        });
-
-        setAuthToken(res.token);
-        onSuccess(res.user);
-        onClose();
-      } else {
-        if (!email.trim() || !password) throw new Error('Please enter your email and password');
-
-        const res = await api.login({
-          email: email.trim(),
-          password
-        });
-
-        setAuthToken(res.token);
-        onSuccess(res.user);
-        onClose();
-      }
-    } catch (err: any) {
-      setError(err.message || 'Authentication failed. Please check your credentials.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleFillDemo = () => {
-    setIsRegister(false);
-    setEmail('demo@codepulse.dev');
-    setPassword('demo123456');
-    setError(null);
-  };
 
   return (
     <div
@@ -118,7 +108,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   <span className="text-[var(--accent)]">One dashboard.</span>
                 </h1>
                 <p className="text-xs sm:text-sm text-[var(--muted)] leading-relaxed max-w-lg">
-                  CodePulse pulls your solved problems, contest ratings, and daily streaks from LeetCode, Codeforces, CodeChef, and GeeksforGeeks into one dashboard.
+                  CodePulse connects your competitive programming metrics across LeetCode, Codeforces, CodeChef, and GeeksforGeeks into a single production intelligence suite.
                 </p>
               </div>
 
@@ -130,7 +120,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   </div>
                   <div>
                     <h3 className="text-xs font-bold text-[var(--text)] uppercase tracking-wider font-mono">MULTI-PLATFORM SYNC</h3>
-                    <p className="text-xs text-[var(--muted)] mt-0.5">Add your handles once and see every platform side by side.</p>
+                    <p className="text-xs text-[var(--muted)] mt-0.5">Link your handles once and monitor ratings and solves side by side.</p>
                   </div>
                 </div>
 
@@ -140,7 +130,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   </div>
                   <div>
                     <h3 className="text-xs font-bold text-[var(--text)] uppercase tracking-wider font-mono">52-WEEK ACTIVITY HEATMAP</h3>
-                    <p className="text-xs text-[var(--muted)] mt-0.5">Spot your solving patterns and keep your daily streak alive.</p>
+                    <p className="text-xs text-[var(--muted)] mt-0.5">Visualize your problem-solving frequency and maintain continuous streaks.</p>
                   </div>
                 </div>
 
@@ -149,8 +139,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     <ShieldCheck className="w-4 h-4" />
                   </div>
                   <div>
-                    <h3 className="text-xs font-bold text-[var(--text)] uppercase tracking-wider font-mono">GOALS & MILESTONES</h3>
-                    <p className="text-xs text-[var(--muted)] mt-0.5">Set targets like 500 solved or a 1800 rating and track real progress.</p>
+                    <h3 className="text-xs font-bold text-[var(--text)] uppercase tracking-wider font-mono">ENTERPRISE SECURITY</h3>
+                    <p className="text-xs text-[var(--muted)] mt-0.5">Google OAuth, Resend email verification, and Argon2/bcrypt hardened sessions.</p>
                   </div>
                 </div>
               </div>
@@ -181,167 +171,70 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           {/* Right Column / Form Container */}
           <div className={!allowClose ? 'lg:col-span-5 w-full max-w-[440px] mx-auto' : 'w-full'}>
             <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-6 sm:p-8 shadow-2xl relative">
-              {/* Header inside Form Card (Shown on mobile or dialog) */}
-              <div className="text-center mb-6">
-                {allowClose && <Logo size="md" showVersion={false} showSubtitle={false} className="justify-center mb-2" />}
-                <h2 className="text-xl sm:text-2xl font-bold text-[var(--text)] tracking-tight font-sans">
-                  {isRegister ? 'Create account' : 'Welcome back'}
-                </h2>
-                <p className="text-xs text-[var(--muted)] mt-1">
-                  {isRegister
-                    ? 'Create an account to see your dashboard.'
-                    : 'Sign in to see your dashboard.'}
-                </p>
-              </div>
-
-              {/* Tab Switcher */}
-              <div className="grid grid-cols-2 p-1 bg-[var(--bg)] border border-[var(--border)] rounded-xl mb-6 text-xs font-semibold">
-                <button
-                  type="button"
-                  onClick={() => { setIsRegister(false); setError(null); }}
-                  className={`py-2.5 rounded-lg transition-all min-h-[40px] flex items-center justify-center ${
-                    !isRegister
-                      ? 'bg-[var(--primary)] text-[var(--on-primary)] font-bold shadow-md'
-                      : 'text-[var(--muted)] hover:text-[var(--text)]'
-                  }`}
-                >
-                  Sign In
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setIsRegister(true); setError(null); }}
-                  className={`py-2.5 rounded-lg transition-all min-h-[40px] flex items-center justify-center ${
-                    isRegister
-                      ? 'bg-[var(--primary)] text-[var(--on-primary)] font-bold shadow-md'
-                      : 'text-[var(--muted)] hover:text-[var(--text)]'
-                  }`}
-                >
-                  Create Account
-                </button>
-              </div>
-
-              {/* Error Alert */}
-              {error && (
-                <div className="flex items-start gap-2.5 p-3.5 mb-5 rounded-xl bg-[var(--danger)]/10 border border-[var(--danger)]/25 text-[var(--danger)] text-xs animate-shake">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>{error}</span>
+              {allowClose && (
+                <div className="text-center mb-5">
+                  <Logo size="md" showVersion={false} showSubtitle={false} className="justify-center mb-2" />
                 </div>
               )}
 
-              {/* Form */}
-              <form onSubmit={handleSubmit} className="space-y-4">
-                {isRegister && (
-                  <div>
-                    <label className="block text-xs font-semibold text-[var(--text)] mb-1.5">
-                      Full Name
-                    </label>
-                    <div className="relative">
-                      <User className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--muted)] pointer-events-none" />
-                      <input
-                        type="text"
-                        value={name}
-                        onChange={(e) => setName(e.target.value)}
-                        placeholder="e.g. Alex Chen"
-                        autoComplete="name"
-                        className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-xl pl-10 pr-3.5 py-3 text-base sm:text-xs text-[var(--text)] placeholder-[var(--muted)] focus:outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)] transition-all min-h-[46px]"
-                        required
-                      />
-                    </div>
-                  </div>
-                )}
+              {/* View Router */}
+              {view === 'signin' && (
+                <SignInForm
+                  onSuccess={(user) => {
+                    onSuccess(user);
+                    if (allowClose) onClose();
+                  }}
+                  onSwitchToSignUp={() => setView('signup')}
+                  onForgotPassword={() => setView('forgot-password')}
+                />
+              )}
 
-                <div>
-                  <label className="block text-xs font-semibold text-[var(--text)] mb-1.5">
-                    Email Address
-                  </label>
-                  <div className="relative">
-                    <Mail className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--muted)] pointer-events-none" />
-                    <input
-                      type="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="name@example.com"
-                      autoComplete="email"
-                      inputMode="email"
-                      className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-xl pl-10 pr-3.5 py-3 text-base sm:text-xs text-[var(--text)] placeholder-[var(--muted)] focus:outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)] transition-all min-h-[46px]"
-                      required
-                    />
-                  </div>
-                </div>
+              {view === 'signup' && (
+                <SignUpForm
+                  onSuccessCheckEmail={(email) => {
+                    setRegisteredEmail(email);
+                    setView('check-email');
+                  }}
+                  onSwitchToSignIn={() => setView('signin')}
+                />
+              )}
 
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className="block text-xs font-semibold text-[var(--text)]">
-                      Password
-                    </label>
-                    {isRegister && (
-                      <span className="text-[10px] text-[var(--muted)] font-mono">
-                        Min. 6 characters
-                      </span>
-                    )}
-                  </div>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--muted)] pointer-events-none" />
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="••••••••"
-                      autoComplete={isRegister ? 'new-password' : 'current-password'}
-                      className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-xl pl-10 pr-10 py-3 text-base sm:text-xs text-[var(--text)] placeholder-[var(--muted)] focus:outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)] transition-all min-h-[46px]"
-                      required
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword(!showPassword)}
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-[var(--muted)] hover:text-[var(--text)] transition-colors"
-                    >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                </div>
+              {view === 'check-email' && (
+                <CheckEmailView
+                  email={registeredEmail}
+                  onBackToLogin={() => setView('signin')}
+                />
+              )}
 
-                {/* Submit Action */}
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="w-full py-3 bg-[var(--primary)] hover:opacity-90 disabled:opacity-50 text-[var(--on-primary)] rounded-xl text-sm font-bold shadow-lg transition-all flex items-center justify-center gap-2 mt-5 min-h-[46px] active:scale-[0.98]"
-                >
-                  {loading ? (
-                    <span className="inline-block w-4 h-4 border-2 border-[var(--on-primary)]/30 border-t-[var(--on-primary)] rounded-full animate-spin" />
-                  ) : isRegister ? (
-                    <>
-                      <span>Create account</span>
-                      <ArrowRight className="w-[18px] h-[18px]" />
-                    </>
-                  ) : (
-                    <>
-                      <span>Sign in</span>
-                      <ArrowRight className="w-[18px] h-[18px]" />
-                    </>
-                  )}
-                </button>
-              </form>
+              {view === 'forgot-password' && (
+                <ForgotPasswordForm
+                  onBackToLogin={() => setView('signin')}
+                />
+              )}
 
-              {/* Quick Demo Credentials Auto-Fill */}
-              {!isRegister && (
-                <div className="mt-4 pt-4 border-t border-[var(--border)] flex items-center justify-between text-xs">
-                  <span className="text-[11px] text-[var(--muted)]">Testing out CodePulse?</span>
-                  <button
-                    type="button"
-                    onClick={handleFillDemo}
-                    className="text-[11px] font-semibold text-[var(--accent)] hover:underline transition-colors"
-                  >
-                    Quick Fill Demo Credentials
-                  </button>
-                </div>
+              {view === 'reset-password' && (
+                <ResetPasswordForm
+                  token={resetToken || ''}
+                  onSuccess={() => setView('signin')}
+                />
+              )}
+
+              {view === 'verify-email' && (
+                <VerifyEmailLanding
+                  token={verifyToken}
+                  status={verifyStatus}
+                  onSuccess={() => {
+                    // Refresh window to load verified user session
+                    window.location.href = '/';
+                  }}
+                  onBackToLogin={() => setView('signin')}
+                />
               )}
 
               {/* Footer Security Badge */}
-              <div className="mt-5 text-center flex items-center justify-center gap-1.5 text-[11px] text-[var(--muted)] font-mono">
+              <div className="mt-6 pt-4 border-t border-[var(--border)] text-center flex items-center justify-center gap-1.5 text-[11px] text-[var(--muted)] font-mono">
                 <ShieldCheck className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                <span>Your password is hashed and never stored in plain text.</span>
+                <span>Protected by Better Auth & Resend</span>
               </div>
             </div>
           </div>

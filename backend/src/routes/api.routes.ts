@@ -4,16 +4,18 @@ import { PlatformService } from '../services/platform.service.js';
 import { SyncService } from '../services/sync.service.js';
 import { AnalyticsService } from '../services/analytics.service.js';
 import { GoalService } from '../services/goal.service.js';
+import { VerificationService } from '../verification/verification.service.js';
 import { getDb } from '../db/database.js';
 import { PlatformType } from '../types/index.js';
 
-import { AuthenticatedRequest, resolveAuth, DEFAULT_USER_ID } from '../middleware/auth.middleware.js';
+import { AuthenticatedRequest, resolveAuth, requireAuth, DEFAULT_USER_ID } from '../middleware/auth.middleware.js';
 
 const router = Router();
 const platformService = new PlatformService();
 const syncService = new SyncService();
 const analyticsService = new AnalyticsService();
 const goalService = new GoalService();
+const verificationService = new VerificationService();
 
 // Resolve active user (Bearer JWT if present, or user_default)
 router.use(resolveAuth);
@@ -25,15 +27,26 @@ const getUserId = (req: Request): string => (req as AuthenticatedRequest).userId
 router.get('/profile', (req: Request, res: Response) => {
   const userId = getUserId(req);
   const db = getDb();
-  const user = db.prepare('SELECT id, name, email, headline, created_at, updated_at FROM users WHERE id = ?').get(userId);
-  const settings = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId);
+  let user = db.prepare('SELECT id, name, email, "emailVerified", image, createdAt as created_at, updatedAt as updated_at FROM "user" WHERE id = ?').get(userId) as any;
+  if (!user) {
+    user = db.prepare('SELECT id, name, email, headline, created_at, updated_at FROM users WHERE id = ?').get(userId);
+  }
+  let settings = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId);
+  if (!settings) {
+    const now = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at)
+      VALUES (?, ?, '12h', 'dark', 1, ?)
+    `).run(`set_${userId}`, userId, now);
+    settings = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId);
+  }
   res.json({ success: true, data: { user, settings } });
 });
 
 /**
  * PATCH /api/profile
  */
-router.patch('/profile', (req: Request, res: Response) => {
+router.patch('/profile', requireAuth, (req: Request, res: Response) => {
   const userId = getUserId(req);
   const { name, headline, email, auto_sync_interval, theme } = req.body;
   const db = getDb();
@@ -48,6 +61,16 @@ router.patch('/profile', (req: Request, res: Response) => {
           updated_at = ?
       WHERE id = ?
     `).run(name || null, headline || null, email || null, now, userId);
+
+    try {
+      db.prepare(`
+        UPDATE "user"
+        SET name = COALESCE(?, name),
+            email = COALESCE(?, email),
+            updatedAt = ?
+        WHERE id = ?
+      `).run(name || null, email || null, now, userId);
+    } catch {}
   }
 
   if (auto_sync_interval || theme) {
@@ -60,7 +83,10 @@ router.patch('/profile', (req: Request, res: Response) => {
     `).run(auto_sync_interval || null, theme || null, now, userId);
   }
 
-  const updatedUser = db.prepare('SELECT id, name, email, headline, created_at, updated_at FROM users WHERE id = ?').get(userId);
+  let updatedUser = db.prepare('SELECT id, name, email, "emailVerified", image, createdAt as created_at, updatedAt as updated_at FROM "user" WHERE id = ?').get(userId) as any;
+  if (!updatedUser) {
+    updatedUser = db.prepare('SELECT id, name, email, headline, created_at, updated_at FROM users WHERE id = ?').get(userId);
+  }
   const updatedSettings = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId);
 
   res.json({ success: true, data: { user: updatedUser, settings: updatedSettings } });
@@ -87,7 +113,7 @@ const ConnectSchema = z.object({
   username: z.string().min(1, 'Profile link or username is required').max(500)
 });
 
-router.post('/platforms/connect', async (req: Request, res: Response) => {
+router.post('/platforms/connect', requireAuth, async (req: Request, res: Response) => {
   try {
     const userId = getUserId(req);
     const body = {
@@ -103,9 +129,119 @@ router.post('/platforms/connect', async (req: Request, res: Response) => {
 });
 
 /**
+ * Verification Schemas
+ */
+const VerificationStartSchema = z.object({
+  platform: z.enum(['leetcode', 'codechef', 'geeksforgeeks', 'codeforces']),
+  username: z.string().min(1, 'Profile link or username is required').max(500)
+});
+
+const VerificationConfirmSchema = z.object({
+  platform: z.enum(['leetcode', 'codechef', 'geeksforgeeks', 'codeforces']),
+  token: z.string().optional()
+});
+
+const VerificationPlatformQuerySchema = z.object({
+  platform: z.enum(['leetcode', 'codechef', 'geeksforgeeks', 'codeforces'])
+});
+
+const handleStartVerification = async (req: Request, res: Response) => {
+  try {
+    const userId = getUserId(req);
+    const body = {
+      platform: req.body.platform,
+      username: req.body.username || req.body.url || req.body.profileUrl || req.body.profile_url
+    };
+    const validated = VerificationStartSchema.parse(body);
+    const result = await verificationService.startVerification(userId, validated.platform, validated.username);
+    res.json({ success: true, data: result });
+  } catch (err: any) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+};
+
+const handleConfirmVerification = async (req: Request, res: Response) => {
+  try {
+    const userId = getUserId(req);
+    const validated = VerificationConfirmSchema.parse(req.body);
+    const result = await verificationService.confirmVerification(userId, validated.platform, validated.token);
+    if (!result.verified) {
+      res.status(400).json({ success: false, error: result.message, data: result });
+      return;
+    }
+    res.json({ success: true, data: result });
+  } catch (err: any) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+};
+
+const handleGetVerificationStatus = async (req: Request, res: Response) => {
+  try {
+    const userId = getUserId(req);
+    const validated = VerificationPlatformQuerySchema.parse({ platform: req.query.platform });
+    const status = await verificationService.getVerificationStatus(userId, validated.platform);
+    res.json({ success: true, data: status });
+  } catch (err: any) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+};
+
+const handleResendVerification = async (req: Request, res: Response) => {
+  try {
+    const userId = getUserId(req);
+    const validated = VerificationConfirmSchema.parse(req.body);
+    const result = await verificationService.resendChallenge(userId, validated.platform);
+    res.json({ success: true, data: result });
+  } catch (err: any) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+};
+
+const handleCancelVerification = async (req: Request, res: Response) => {
+  try {
+    const userId = getUserId(req);
+    const validated = VerificationConfirmSchema.parse(req.body);
+    const cancelled = await verificationService.cancelChallenge(userId, validated.platform);
+    res.json({ success: true, data: { cancelled } });
+  } catch (err: any) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+};
+
+/**
+ * POST /api/profiles/verification/start and /api/platforms/verification/start
+ */
+router.post('/profiles/verification/start', requireAuth, handleStartVerification);
+router.post('/platforms/verification/start', requireAuth, handleStartVerification);
+
+/**
+ * POST /api/profiles/verification/confirm and /api/platforms/verification/confirm
+ */
+router.post('/profiles/verification/confirm', requireAuth, handleConfirmVerification);
+router.post('/platforms/verification/confirm', requireAuth, handleConfirmVerification);
+
+/**
+ * GET /api/profiles/verification/status and /api/platforms/verification/status
+ */
+router.get('/profiles/verification/status', requireAuth, handleGetVerificationStatus);
+router.get('/platforms/verification/status', requireAuth, handleGetVerificationStatus);
+
+/**
+ * POST /api/profiles/verification/resend and /api/platforms/verification/resend
+ */
+router.post('/profiles/verification/resend', requireAuth, handleResendVerification);
+router.post('/platforms/verification/resend', requireAuth, handleResendVerification);
+
+/**
+ * POST /api/profiles/verification/cancel and /api/platforms/verification/cancel
+ */
+router.post('/profiles/verification/cancel', requireAuth, handleCancelVerification);
+router.post('/platforms/verification/cancel', requireAuth, handleCancelVerification);
+
+/**
  * DELETE /api/platforms/:platform
  */
-router.delete('/platforms/:platform', async (req: Request, res: Response) => {
+router.delete('/platforms/:platform', requireAuth, async (req: Request, res: Response) => {
   try {
     const userId = getUserId(req);
     const platform = req.params.platform as PlatformType;
@@ -119,7 +255,7 @@ router.delete('/platforms/:platform', async (req: Request, res: Response) => {
 /**
  * POST /api/sync
  */
-router.post('/sync', async (req: Request, res: Response) => {
+router.post('/sync', requireAuth, async (req: Request, res: Response) => {
   try {
     const results = await syncService.syncAll(getUserId(req));
     res.json({ success: true, data: results });
@@ -131,7 +267,7 @@ router.post('/sync', async (req: Request, res: Response) => {
 /**
  * POST /api/sync/:platform
  */
-router.post('/sync/:platform', async (req: Request, res: Response) => {
+router.post('/sync/:platform', requireAuth, async (req: Request, res: Response) => {
   try {
     const platform = req.params.platform as PlatformType;
     const result = await syncService.syncPlatform(getUserId(req), platform);
@@ -220,7 +356,7 @@ const GoalSchema = z.object({
   end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'End date must be YYYY-MM-DD')
 });
 
-router.post('/goals', (req: Request, res: Response) => {
+router.post('/goals', requireAuth, (req: Request, res: Response) => {
   try {
     const validated = GoalSchema.parse(req.body);
     const created = goalService.createGoal(getUserId(req), validated);
@@ -233,7 +369,7 @@ router.post('/goals', (req: Request, res: Response) => {
 /**
  * DELETE /api/goals/:id
  */
-router.delete('/goals/:id', (req: Request, res: Response) => {
+router.delete('/goals/:id', requireAuth, (req: Request, res: Response) => {
   try {
     const deleted = goalService.deleteGoal(getUserId(req), req.params.id);
     res.json({ success: true, data: { deleted } });

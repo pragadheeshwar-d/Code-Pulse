@@ -167,3 +167,77 @@ CREATE INDEX IF NOT EXISTS idx_sync_logs_user ON sync_logs(user_id, started_at D
 CREATE INDEX IF NOT EXISTS idx_contest_results_user ON contest_results(user_id);
 CREATE INDEX IF NOT EXISTS idx_platform_topics_user ON platform_topics(user_id, platform);
 CREATE INDEX IF NOT EXISTS idx_problems_platform_external ON problems(platform, external_problem_id);
+
+-- 13. Better Auth Core Tables & Indexes
+CREATE TABLE IF NOT EXISTS "user" (
+  "id" TEXT PRIMARY KEY NOT NULL,
+  "name" TEXT NOT NULL,
+  "email" TEXT NOT NULL UNIQUE,
+  "emailVerified" INTEGER NOT NULL DEFAULT 0,
+  "image" TEXT,
+  "createdAt" TEXT NOT NULL,
+  "updatedAt" TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS "session" (
+  "id" TEXT PRIMARY KEY NOT NULL,
+  "expiresAt" TEXT NOT NULL,
+  "token" TEXT NOT NULL UNIQUE,
+  "createdAt" TEXT NOT NULL,
+  "updatedAt" TEXT NOT NULL,
+  "ipAddress" TEXT,
+  "userAgent" TEXT,
+  "userId" TEXT NOT NULL REFERENCES "user"("id") ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS "account" (
+  "id" TEXT PRIMARY KEY NOT NULL,
+  "accountId" TEXT NOT NULL,
+  "providerId" TEXT NOT NULL,
+  "userId" TEXT NOT NULL REFERENCES "user"("id") ON DELETE CASCADE,
+  "accessToken" TEXT,
+  "refreshToken" TEXT,
+  "idToken" TEXT,
+  "accessTokenExpiresAt" TEXT,
+  "refreshTokenExpiresAt" TEXT,
+  "scope" TEXT,
+  "password" TEXT,
+  "createdAt" TEXT NOT NULL,
+  "updatedAt" TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS "verification" (
+  "id" TEXT PRIMARY KEY NOT NULL,
+  "identifier" TEXT NOT NULL,
+  "value" TEXT NOT NULL,
+  "expiresAt" TEXT NOT NULL,
+  "createdAt" TEXT,
+  "updatedAt" TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_session_token ON "session"(token);
+CREATE INDEX IF NOT EXISTS idx_session_user_id ON "session"(userId);
+CREATE INDEX IF NOT EXISTS idx_account_user_id ON "account"(userId);
+CREATE INDEX IF NOT EXISTS idx_account_provider_account ON "account"(providerId, accountId);
+CREATE INDEX IF NOT EXISTS idx_verification_identifier ON "verification"(identifier);
+
+-- Triggers for User Synchronization
+CREATE TRIGGER IF NOT EXISTS trigger_sync_better_auth_user_insert
+AFTER INSERT ON "user"
+BEGIN
+  INSERT OR IGNORE INTO users (id, name, email, created_at, updated_at)
+  VALUES (NEW.id, NEW.name, NEW.email, NEW.createdAt, NEW.updatedAt);
+
+  INSERT OR IGNORE INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at)
+  VALUES ('set_' || NEW.id, NEW.id, '12h', 'dark', 1, NEW.createdAt);
+END;
+
+CREATE TRIGGER IF NOT EXISTS trigger_sync_better_auth_user_update
+AFTER UPDATE ON "user"
+BEGIN
+  UPDATE users
+  SET name = NEW.name,
+      email = NEW.email,
+      updated_at = NEW.updatedAt
+  WHERE id = NEW.id;
+END;

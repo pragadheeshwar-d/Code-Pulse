@@ -78,7 +78,7 @@ export const Logo: React.FC<LogoProps> = ({
         </div>
 
         {showSubtitle && (
-          <span className="text-[10px] tracking-wider uppercase text-[var(--accent)] font-semibold block mt-0.5 font-mono">
+          <span className="text-[9px] tracking-wide uppercase text-[var(--accent)] font-semibold block mt-0.5 font-mono truncate">
             ALL YOUR CODING STATS, ONE PLACE
           </span>
         )}

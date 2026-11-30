@@ -108,8 +108,18 @@ export class PlatformService {
     }
 
     const existing = await this.db.prepare(`
-      SELECT id FROM platform_accounts WHERE user_id = ? AND platform = ?
-    `).bind(userId, platform).first<{ id: string }>();
+      SELECT id, is_verified, username FROM platform_accounts WHERE user_id = ? AND platform = ?
+    `).bind(userId, platform).first<{ id: string; is_verified?: number; username?: string }>();
+
+    const isAlreadyVerified = Boolean(
+      existing &&
+      existing.is_verified === 1 &&
+      existing.username?.toLowerCase() === username.toLowerCase()
+    );
+
+    if (!isAlreadyVerified) {
+      throw new Error(`Profile ownership verification is required for ${platform} profile '@${username}'. Please complete the verification challenge.`);
+    }
 
     let accountId = '';
     const profileUrl = getCanonicalProfileUrl(platform, username);
@@ -124,8 +134,8 @@ export class PlatformService {
     } else {
       accountId = crypto.randomUUID();
       await this.db.prepare(`
-        INSERT INTO platform_accounts (id, user_id, platform, username, profile_url, connection_status, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, 'connected', datetime('now'), datetime('now'))
+        INSERT INTO platform_accounts (id, user_id, platform, username, profile_url, connection_status, is_verified, verified_at, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, 'connected', 1, datetime('now'), datetime('now'), datetime('now'))
       `).bind(accountId, userId, platform, username, profileUrl).run();
     }
 
@@ -151,6 +161,7 @@ export class PlatformService {
       this.db.prepare(`DELETE FROM contest_results WHERE user_id = ? AND contest_id IN (SELECT id FROM contests WHERE platform = ?)`).bind(userId, platform),
       this.db.prepare(`DELETE FROM platform_topics WHERE user_id = ? AND platform = ?`).bind(userId, platform),
       this.db.prepare(`DELETE FROM sync_logs WHERE user_id = ? AND platform = ?`).bind(userId, platform),
+      this.db.prepare(`DELETE FROM verification_challenges WHERE user_id = ? AND platform = ?`).bind(userId, platform),
       this.db.prepare(`DELETE FROM platform_accounts WHERE id = ?`).bind(account.id)
     ]);
 
@@ -196,6 +207,8 @@ export class PlatformService {
           profile_url: acc.profile_url || getCanonicalProfileUrl(p, acc.username),
           last_synced_at: acc.last_synced_at,
           connection_status: acc.connection_status,
+          is_verified: Boolean(acc.is_verified === 1),
+          verified_at: acc.verified_at || null,
           last_error: acc.last_error || null,
           stats: statsObj
         });
@@ -207,6 +220,8 @@ export class PlatformService {
           profile_url: null,
           last_synced_at: null,
           connection_status: 'not_connected',
+          is_verified: false,
+          verified_at: null,
           stats: null
         });
       }

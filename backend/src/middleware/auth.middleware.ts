@@ -1,60 +1,238 @@
 import { Request, Response, NextFunction } from 'express';
+import { fromNodeHeaders } from 'better-auth/node';
 import jwt from 'jsonwebtoken';
+import { auth } from '../auth/auth.js';
+import { getDb } from '../db/database.js';
 
-export const JWT_SECRET = process.env.JWT_SECRET || 'codepulse_super_secret_jwt_key_2026_prod';
+function resolveJwtSecret(): string {
+  const secret = process.env.JWT_SECRET || process.env.SESSION_SECRET || process.env.BETTER_AUTH_SECRET;
+  if (!secret) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('[Security Exception] Missing mandatory JWT_SECRET in production runtime environment.');
+    }
+    console.warn('[Security Warning] JWT_SECRET not configured. Using development session key.');
+    return 'codepulse_dev_ephemeral_jwt_secret_min_32_chars_ok';
+  }
+  if (process.env.NODE_ENV === 'production' && secret.length < 32) {
+    throw new Error('[Security Exception] JWT_SECRET must be at least 32 characters in production.');
+  }
+  return secret;
+}
+
+export const JWT_SECRET = resolveJwtSecret();
 export const DEFAULT_USER_ID = 'user_default';
+
+export interface AuthenticatedUser {
+  userId: string;
+  email?: string;
+  name?: string;
+  image?: string | null;
+  emailVerified?: boolean;
+}
 
 export interface AuthenticatedRequest extends Request {
   userId?: string;
-  user?: {
-    userId: string;
-    email?: string;
-    name?: string;
-  };
+  user?: AuthenticatedUser;
+  session?: any;
+}
+
+function extractTokenFromCookie(cookieHeader?: string): string | null {
+  if (!cookieHeader) return null;
+  const match = cookieHeader.match(/better-auth\.session_token=([^;]+)/);
+  if (!match) return null;
+  const raw = decodeURIComponent(match[1].trim());
+  const token = raw.split('.')[0];
+  return token || null;
+}
+
+function verifyDbSession(token: string): { user: AuthenticatedUser; session: any } | null {
+  try {
+    const db = getDb();
+    const dbSession = db.prepare('SELECT * FROM "session" WHERE token = ? AND expiresAt > ?').get(token, new Date().toISOString()) as any;
+    if (dbSession) {
+      const dbUser = db.prepare('SELECT * FROM "user" WHERE id = ?').get(dbSession.userId) as any;
+      if (dbUser) {
+        return {
+          user: {
+            userId: dbUser.id,
+            email: dbUser.email,
+            name: dbUser.name,
+            image: dbUser.image,
+            emailVerified: Boolean(dbUser.emailVerified)
+          },
+          session: dbSession
+        };
+      }
+    }
+  } catch {}
+  return null;
 }
 
 /**
- * Extracts and verifies JWT if present; falls back to DEFAULT_USER_ID if omitted.
- * This guarantees backwards-compatibility while supporting authenticated sessions.
+ * Resolves active authentication session using Better Auth (cookies or Bearer tokens).
+ * If no session is found, checks for legacy JWT or falls back gracefully.
  */
-export function resolveAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
-  const authHeader = req.headers.authorization;
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    const token = authHeader.substring(7).trim();
-    try {
-      const decoded = jwt.verify(token, JWT_SECRET) as { userId: string; email?: string; name?: string };
-      req.userId = decoded.userId;
-      req.user = decoded;
+export async function resolveAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
+  try {
+    // 1. Check Better Auth session via cookies or headers
+    const session = await auth.api.getSession({
+      headers: fromNodeHeaders(req.headers)
+    });
+
+    if (session && session.user) {
+      req.userId = session.user.id;
+      req.user = {
+        userId: session.user.id,
+        email: session.user.email,
+        name: session.user.name,
+        image: session.user.image,
+        emailVerified: !!session.user.emailVerified
+      };
+      req.session = session.session;
       return next();
-    } catch (err) {
-      // Invalid token provided
-      res.status(401).json({ success: false, error: 'Invalid or expired authentication token' });
-      return;
+    }
+  } catch (err) {
+    // Session check failed, continue to fallback mechanisms
+  }
+
+  // 1b. Check cookie session token fallback directly from database
+  const cookieToken = extractTokenFromCookie(req.headers.cookie);
+  if (cookieToken) {
+    const dbResult = verifyDbSession(cookieToken);
+    if (dbResult) {
+      req.userId = dbResult.user.userId;
+      req.user = dbResult.user;
+      req.session = dbResult.session;
+      return next();
     }
   }
 
-  // Fallback to active single-user / default profile
+  // 2. Check Authorization Bearer header for legacy token or fallback
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const token = authHeader.substring(7).trim();
+    if (token) {
+      try {
+        const decoded = jwt.verify(token, JWT_SECRET) as { userId: string; email?: string; name?: string };
+        req.userId = decoded.userId;
+        req.user = {
+          userId: decoded.userId,
+          email: decoded.email,
+          name: decoded.name,
+          emailVerified: true
+        };
+        return next();
+      } catch {
+        // Also check if token matches an active Better Auth session token in database
+        const dbResult = verifyDbSession(token);
+        if (dbResult) {
+          req.userId = dbResult.user.userId;
+          req.user = dbResult.user;
+          req.session = dbResult.session;
+          return next();
+        }
+      }
+    }
+  }
+
+  // 3. Fallback to active single-user / default profile for backward compatibility
   req.userId = DEFAULT_USER_ID;
   next();
 }
 
 /**
- * Enforces strict authentication. Requests without a valid Bearer token will be rejected.
+ * Enforces strict authentication for protected endpoints.
+ * Requires a valid Better Auth session (or valid bearer token) AND a verified email.
  */
-export function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    res.status(401).json({ success: false, error: 'Authentication required. Missing Bearer token.' });
-    return;
+export async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const session = await auth.api.getSession({
+      headers: fromNodeHeaders(req.headers)
+    });
+
+    if (session && session.user) {
+      if (!session.user.emailVerified) {
+        res.status(403).json({
+          success: false,
+          error: 'Please verify your email before continuing.',
+          code: 'EMAIL_NOT_VERIFIED'
+        });
+        return;
+      }
+
+      req.userId = session.user.id;
+      req.user = {
+        userId: session.user.id,
+        email: session.user.email,
+        name: session.user.name,
+        image: session.user.image,
+        emailVerified: true
+      };
+      req.session = session.session;
+      return next();
+    }
+  } catch (err) {
+    // Session retrieval error
   }
 
-  const token = authHeader.substring(7).trim();
-  try {
-    const decoded = jwt.verify(token, JWT_SECRET) as { userId: string; email?: string; name?: string };
-    req.userId = decoded.userId;
-    req.user = decoded;
-    next();
-  } catch (err) {
-    res.status(401).json({ success: false, error: 'Invalid or expired authentication token' });
+  // Cookie fallback check
+  const cookieToken = extractTokenFromCookie(req.headers.cookie);
+  if (cookieToken) {
+    const dbResult = verifyDbSession(cookieToken);
+    if (dbResult) {
+      if (!dbResult.user.emailVerified) {
+        res.status(403).json({
+          success: false,
+          error: 'Please verify your email before continuing.',
+          code: 'EMAIL_NOT_VERIFIED'
+        });
+        return;
+      }
+      req.userId = dbResult.user.userId;
+      req.user = dbResult.user;
+      req.session = dbResult.session;
+      return next();
+    }
   }
+
+  // Check Bearer token as secondary mechanism
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const token = authHeader.substring(7).trim();
+    if (token) {
+      try {
+        const decoded = jwt.verify(token, JWT_SECRET) as { userId: string; email?: string; name?: string };
+        req.userId = decoded.userId;
+        req.user = {
+          userId: decoded.userId,
+          email: decoded.email,
+          name: decoded.name,
+          emailVerified: true
+        };
+        return next();
+      } catch {
+        const dbResult = verifyDbSession(token);
+        if (dbResult) {
+          if (!dbResult.user.emailVerified) {
+            res.status(403).json({
+              success: false,
+              error: 'Please verify your email before continuing.',
+              code: 'EMAIL_NOT_VERIFIED'
+            });
+            return;
+          }
+          req.userId = dbResult.user.userId;
+          req.user = dbResult.user;
+          req.session = dbResult.session;
+          return next();
+        }
+      }
+    }
+  }
+
+  res.status(401).json({
+    success: false,
+    error: 'Authentication required. Please sign in.',
+    code: 'UNAUTHENTICATED'
+  });
 }

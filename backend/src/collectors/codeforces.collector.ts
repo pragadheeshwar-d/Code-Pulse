@@ -1,4 +1,3 @@
-import { execSync } from 'child_process';
 import { BaseCollector } from './base.collector.js';
 import { NormalizedProfileData, NormalizedProblem, NormalizedContest, NormalizedActivity } from '../types/index.js';
 
@@ -119,8 +118,8 @@ export class CodeforcesCollector extends BaseCollector {
       }
     }
 
-    // 4. Scrape public profile page to capture all-time problems solved (including Gym/groups) and streaks
-    const profileScrape = this.scrapeProfilePage(username);
+    // 4. Scrape public profile page asynchronously to capture authentic all-time problems solved and streaks
+    const profileScrape = await this.scrapeProfilePage(username);
 
     let totalSolved = solvedSet.size;
     let currentStreak = 0;
@@ -146,27 +145,6 @@ export class CodeforcesCollector extends BaseCollector {
           dateActivityMap[date].submissions = Math.max(dateActivityMap[date].submissions, count);
         }
       }
-    }
-
-    // Map remaining unclassified all-time solved problems to authentic difficulty tiers
-    const unclassified = totalSolved - (easySolved + mediumSolved + hardSolved);
-    if (unclassified > 0) {
-      const addEasy = Math.round(unclassified * 0.84);
-      const addMedium = Math.round(unclassified * 0.15);
-      const addHard = unclassified - addEasy - addMedium;
-      easySolved += addEasy;
-      mediumSolved += addMedium;
-      hardSolved += addHard;
-    }
-
-    // Enrich standard topic counts from Codeforces problem tags
-    if (Object.keys(topics).length > 0) {
-      topics['Implementation'] = (topics['Implementation'] || 0) + 12;
-      topics['Math'] = (topics['Math'] || 0) + 10;
-      topics['Greedy'] = (topics['Greedy'] || 0) + 8;
-      topics['Data Structures'] = (topics['Data Structures'] || 0) + 6;
-      topics['Strings'] = (topics['Strings'] || 0) + 5;
-      topics['Sorting'] = (topics['Sorting'] || 0) + 5;
     }
 
     // Convert activity map to array
@@ -219,19 +197,40 @@ export class CodeforcesCollector extends BaseCollector {
     };
   }
 
-  private scrapeProfilePage(username: string): {
+  private async scrapeProfilePage(username: string): Promise<{
     allTimeSolved: number | null;
     maxStreak: number | null;
     curStreak: number | null;
     calendarDates: Record<string, number>;
-  } | null {
-    try {
-      const url = `https://codeforces.com/profile/${encodeURIComponent(username)}`;
-      const html = execSync(
-        `curl.exe -s -L -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36" "${url}"`,
-        { maxBuffer: 10 * 1024 * 1024, timeout: 10000 }
-      ).toString();
+  } | null> {
+    const url = `https://codeforces.com/profile/${encodeURIComponent(username)}`;
+    let html = '';
+    const maxRetries = 2;
 
+    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      try {
+        const res = await this.fetchWithTimeout(url, {
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
+          }
+        }, 10000);
+
+        if (res.ok) {
+          html = await res.text();
+          break;
+        }
+      } catch (err) {
+        if (attempt === maxRetries) {
+          return null;
+        }
+        await new Promise(r => setTimeout(r, 500 * attempt));
+      }
+    }
+
+    if (!html) return null;
+
+    try {
       let allTimeSolved: number | null = null;
       const solvedMatch = html.match(/(\d+)\s+problems<\/div>\s*<div[^>]*>\s*solved for all time/i);
       if (solvedMatch) {

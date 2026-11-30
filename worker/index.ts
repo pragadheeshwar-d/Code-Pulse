@@ -9,14 +9,33 @@ import { SyncService } from './services/sync';
 
 const app = new Hono<AppEnv>();
 
+let dbInitialized = false;
+
 app.use('*', async (c, next) => {
+  if (!dbInitialized && c.env?.DB) {
+    try {
+      await initializeDatabase(c.env.DB);
+      dbInitialized = true;
+    } catch {
+      // Ignored if tables already present
+    }
+  }
   await next();
   c.header('X-Content-Type-Options', 'nosniff');
   c.header('X-Frame-Options', 'DENY');
   c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
 });
 
-app.use('/api/*', cors());
+app.use(
+  '/api/*',
+  cors({
+    origin: (origin) => origin || '*',
+    credentials: true,
+    allowMethods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
+    allowHeaders: ['Content-Type', 'Authorization', 'X-Request-Id', 'Cookie'],
+    exposeHeaders: ['Set-Cookie']
+  })
+);
 
 app.onError((err, c) => {
   console.error('[Worker Error]:', err);

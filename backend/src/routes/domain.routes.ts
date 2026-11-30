@@ -1,5 +1,5 @@
 import { Router, Response } from 'express';
-import { AuthenticatedRequest, resolveAuth, DEFAULT_USER_ID } from '../middleware/auth.middleware.js';
+import { AuthenticatedRequest, resolveAuth, requireAuth, DEFAULT_USER_ID } from '../middleware/auth.middleware.js';
 import { AnalyticsService } from '../services/analytics.service.js';
 import { PlatformService } from '../services/platform.service.js';
 import { getDb } from '../db/database.js';
@@ -140,7 +140,23 @@ router.get('/codeforces', async (req: AuthenticatedRequest, res: Response) => {
  */
 router.get('/github', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const username = (req.query.username as string) || process.env.GITHUB_USERNAME;
+    const userId = getUserId(req);
+    const db = getDb();
+    let username = (req.query.username as string)?.trim();
+
+    if (!username && userId) {
+      const stored = db.prepare(
+        "SELECT username FROM platform_accounts WHERE user_id = ? AND platform = 'github' AND connection_status = 'connected'"
+      ).get(userId) as { username: string } | undefined;
+      if (stored?.username) {
+        username = stored.username;
+      }
+    }
+
+    if (!username) {
+      username = process.env.GITHUB_USERNAME || '';
+    }
+
     const clientId = process.env.GITHUB_CLIENT_ID;
     
     if (!username && !clientId) {
@@ -148,8 +164,9 @@ router.get('/github', async (req: AuthenticatedRequest, res: Response) => {
         success: true,
         data: {
           configured: false,
+          connected: false,
           oauth_supported: !!clientId,
-          message: 'Provide ?username=<handle> or set GITHUB_CLIENT_ID in environment variables'
+          message: 'Provide ?username=<handle> or connect your GitHub account'
         }
       });
       return;
@@ -187,6 +204,8 @@ router.get('/github', async (req: AuthenticatedRequest, res: Response) => {
           profile_url: ghData.html_url,
           public_repos: ghData.public_repos,
           followers: ghData.followers,
+          following: ghData.following,
+          public_gists: ghData.public_gists,
           avatar_url: ghData.avatar_url,
           bio: ghData.bio
         }
@@ -202,6 +221,82 @@ router.get('/github', async (req: AuthenticatedRequest, res: Response) => {
         login_url: `https://github.com/login/oauth/authorize?client_id=${clientId}&scope=read:user`
       }
     });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+/**
+ * POST /api/github/connect - Connect or update GitHub handle for current user
+ */
+router.post('/github/connect', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const userId = getUserId(req);
+    const { username } = req.body || {};
+    if (!username || typeof username !== 'string' || !username.trim()) {
+      res.status(400).json({ success: false, error: 'Valid GitHub username is required' });
+      return;
+    }
+
+    const cleanUsername = username.trim().replace(/^@+/, '');
+    const ghRes = await fetch(`https://api.github.com/users/${encodeURIComponent(cleanUsername)}`, {
+      headers: {
+        'User-Agent': 'CodePulse-App',
+        'Accept': 'application/vnd.github.v3+json'
+      }
+    });
+
+    if (!ghRes.ok) {
+      res.status(404).json({ success: false, error: `GitHub user "${cleanUsername}" not found` });
+      return;
+    }
+
+    const ghData = (await ghRes.json()) as any;
+    const db = getDb();
+    const now = new Date().toISOString();
+    const accountId = `pa_github_${userId}`;
+    const profileUrl = ghData.html_url || `https://github.com/${cleanUsername}`;
+
+    db.prepare(`
+      INSERT INTO platform_accounts (id, user_id, platform, username, profile_url, connection_status, last_synced_at, created_at, updated_at)
+      VALUES (?, ?, 'github', ?, ?, 'connected', ?, ?, ?)
+      ON CONFLICT(user_id, platform) DO UPDATE SET
+        username = excluded.username,
+        profile_url = excluded.profile_url,
+        connection_status = 'connected',
+        last_synced_at = excluded.last_synced_at,
+        updated_at = excluded.updated_at
+    `).run(accountId, userId, cleanUsername, profileUrl, now, now, now);
+
+    res.json({
+      success: true,
+      data: {
+        configured: true,
+        connected: true,
+        username: ghData.login,
+        profile_url: profileUrl,
+        public_repos: ghData.public_repos,
+        followers: ghData.followers,
+        following: ghData.following,
+        public_gists: ghData.public_gists,
+        avatar_url: ghData.avatar_url,
+        bio: ghData.bio
+      }
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+/**
+ * DELETE /api/github - Disconnect GitHub for current user
+ */
+router.delete('/github', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const userId = getUserId(req);
+    const db = getDb();
+    db.prepare("DELETE FROM platform_accounts WHERE user_id = ? AND platform = 'github'").run(userId);
+    res.json({ success: true, data: { disconnected: true } });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
   }

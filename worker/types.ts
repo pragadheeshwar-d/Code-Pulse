@@ -3,6 +3,11 @@ export type AppEnv = {
     DB: D1Database;
     ASSETS: Fetcher;
     JWT_SECRET: string;
+    BETTER_AUTH_SECRET?: string;
+    RESEND_API_KEY?: string;
+    RESEND_FROM_EMAIL?: string;
+    GOOGLE_CLIENT_ID?: string;
+    GOOGLE_CLIENT_SECRET?: string;
     GITHUB_USERNAME?: string;
     GITHUB_CLIENT_ID?: string;
     GITHUB_CLIENT_SECRET?: string;
@@ -31,6 +36,8 @@ export interface PlatformAccount {
   username: string;
   profile_url: string;
   connection_status: 'connected' | 'error' | 'disconnected';
+  is_verified?: number;
+  verified_at?: string | null;
   last_synced_at: string | null;
   last_error?: string | null;
   created_at: string;

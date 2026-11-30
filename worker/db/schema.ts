@@ -35,11 +35,31 @@ CREATE TABLE IF NOT EXISTS platform_accounts (
   username TEXT NOT NULL,
   profile_url TEXT NOT NULL,
   connection_status TEXT NOT NULL DEFAULT 'connected',
+  is_verified INTEGER NOT NULL DEFAULT 0,
+  verified_at TEXT,
   last_synced_at TEXT,
   last_error TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   UNIQUE(user_id, platform)
+);
+
+-- Verification Challenges (Cryptographically Secure Profile Ownership)
+CREATE TABLE IF NOT EXISTS verification_challenges (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  platform TEXT NOT NULL,
+  username TEXT NOT NULL,
+  token_hash TEXT NOT NULL,
+  token_preview TEXT NOT NULL,
+  expected_field TEXT NOT NULL,
+  instructions TEXT NOT NULL,
+  profile_url TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  max_attempts INTEGER NOT NULL DEFAULT 5,
+  consumed_at TEXT,
+  created_at TEXT NOT NULL
 );
 
 -- 4. Unified Problem Catalog
@@ -162,6 +182,53 @@ CREATE TABLE IF NOT EXISTS platform_topics (
   UNIQUE(user_id, platform, topic)
 );
 
+-- 13. Better Auth Core Tables
+CREATE TABLE IF NOT EXISTS "user" (
+  "id" TEXT PRIMARY KEY NOT NULL,
+  "name" TEXT NOT NULL,
+  "email" TEXT NOT NULL UNIQUE,
+  "emailVerified" INTEGER NOT NULL DEFAULT 0,
+  "image" TEXT,
+  "createdAt" TEXT NOT NULL,
+  "updatedAt" TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS "session" (
+  "id" TEXT PRIMARY KEY NOT NULL,
+  "expiresAt" TEXT NOT NULL,
+  "token" TEXT NOT NULL UNIQUE,
+  "createdAt" TEXT NOT NULL,
+  "updatedAt" TEXT NOT NULL,
+  "ipAddress" TEXT,
+  "userAgent" TEXT,
+  "userId" TEXT NOT NULL REFERENCES "user"("id") ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS "account" (
+  "id" TEXT PRIMARY KEY NOT NULL,
+  "accountId" TEXT NOT NULL,
+  "providerId" TEXT NOT NULL,
+  "userId" TEXT NOT NULL REFERENCES "user"("id") ON DELETE CASCADE,
+  "accessToken" TEXT,
+  "refreshToken" TEXT,
+  "idToken" TEXT,
+  "accessTokenExpiresAt" TEXT,
+  "refreshTokenExpiresAt" TEXT,
+  "scope" TEXT,
+  "password" TEXT,
+  "createdAt" TEXT NOT NULL,
+  "updatedAt" TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS "verification" (
+  "id" TEXT PRIMARY KEY NOT NULL,
+  "identifier" TEXT NOT NULL,
+  "value" TEXT NOT NULL,
+  "expiresAt" TEXT NOT NULL,
+  "createdAt" TEXT NOT NULL,
+  "updatedAt" TEXT NOT NULL
+);
+
 -- Production Performance Indexes
 CREATE INDEX IF NOT EXISTS idx_platform_accounts_user ON platform_accounts(user_id);
 CREATE INDEX IF NOT EXISTS idx_stat_snapshots_platform ON stat_snapshots(platform_account_id, recorded_at);
@@ -171,7 +238,56 @@ CREATE INDEX IF NOT EXISTS idx_sync_logs_user ON sync_logs(user_id, started_at D
 CREATE INDEX IF NOT EXISTS idx_contest_results_user ON contest_results(user_id);
 CREATE INDEX IF NOT EXISTS idx_platform_topics_user ON platform_topics(user_id, platform);
 CREATE INDEX IF NOT EXISTS idx_problems_platform_external ON problems(platform, external_problem_id);
+CREATE INDEX IF NOT EXISTS idx_challenges_user_platform ON verification_challenges(user_id, platform);
+CREATE INDEX IF NOT EXISTS idx_challenges_platform_username ON verification_challenges(platform, username);
+CREATE INDEX IF NOT EXISTS idx_challenges_expires ON verification_challenges(expires_at);
+CREATE INDEX IF NOT EXISTS idx_user_email ON "user"("email");
+CREATE INDEX IF NOT EXISTS idx_session_token ON "session"("token");
+CREATE INDEX IF NOT EXISTS idx_session_user ON "session"("userId");
+CREATE INDEX IF NOT EXISTS idx_account_user ON "account"("userId");
+CREATE INDEX IF NOT EXISTS idx_verification_identifier ON "verification"("identifier");
+
+-- Triggers for User Synchronization
+CREATE TRIGGER IF NOT EXISTS trigger_sync_better_auth_user_insert
+AFTER INSERT ON "user"
+BEGIN
+  INSERT OR IGNORE INTO users (id, name, email, created_at, updated_at)
+  VALUES (NEW.id, NEW.name, NEW.email, NEW.createdAt, NEW.updatedAt);
+
+  INSERT OR IGNORE INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at)
+  VALUES ('set_' || NEW.id, NEW.id, '12h', 'dark', 1, NEW.createdAt);
+END;
+
+CREATE TRIGGER IF NOT EXISTS trigger_sync_better_auth_user_update
+AFTER UPDATE ON "user"
+BEGIN
+  UPDATE users
+  SET name = NEW.name,
+      email = NEW.email,
+      updated_at = NEW.updatedAt
+  WHERE id = NEW.id;
+END;
   `;
 
   await db.exec(schema);
+
+  // Safe migration check for existing tables in D1
+  try {
+    await db.exec('ALTER TABLE platform_accounts ADD COLUMN is_verified INTEGER NOT NULL DEFAULT 0;');
+  } catch {}
+  try {
+    await db.exec('ALTER TABLE platform_accounts ADD COLUMN verified_at TEXT;');
+  } catch {}
+
+  // Ensure default user profile exists
+  try {
+    const existing = await db.prepare('SELECT id FROM users LIMIT 1').first();
+    if (!existing) {
+      const now = new Date().toISOString();
+      await db.batch([
+        db.prepare('INSERT OR IGNORE INTO users (id, name, email, headline, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').bind('user_default', 'Developer', '', '', now, now),
+        db.prepare('INSERT OR IGNORE INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at) VALUES (?, ?, ?, ?, ?, ?)').bind('settings_default', 'user_default', '12h', 'dark', 1, now)
+      ]);
+    }
+  } catch {}
 }

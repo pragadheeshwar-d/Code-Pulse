@@ -1,45 +1,66 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { requireAuth } from '../middleware/auth';
+import { requireAuth, resolveAuth } from '../middleware/auth';
 import { PlatformService } from '../services/platform';
 import { SyncService } from '../services/sync';
 import { AnalyticsService } from '../services/analytics';
 import { GoalService } from '../services/goal';
+import { VerificationService } from '../services/verification';
 import type { AppEnv } from '../types';
 
 const app = new Hono<AppEnv>();
 
-app.use('*', requireAuth);
+// Default user resolution middleware across api routes
+app.use('*', resolveAuth);
 
 const GoalSchema = z.object({
   title: z.string().min(1),
   goal_type: z.enum(['problems_solved', 'active_days', 'contest_rating', 'contest_count', 'platform_solved']),
   target: z.number().positive(),
   platform: z.enum(['leetcode', 'codechef', 'geeksforgeeks', 'codeforces']).optional().nullable(),
-  start_date: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/),
-  end_date: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/)
+  start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 });
 
 app.get('/profile', async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
-  const user = await db.prepare(
-    `SELECT id, name, email, created_at, updated_at FROM users WHERE id = ?`
-  ).bind(userId).first();
-  const settings = await db.prepare(
-    `SELECT id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at FROM user_settings WHERE user_id = ?`
-  ).bind(userId).first();
+  let user = await db.prepare(
+    'SELECT id, name, email, "emailVerified", image, createdAt as created_at, updatedAt as updated_at FROM "user" WHERE id = ?'
+  ).bind(userId).first<any>();
+
+  if (!user) {
+    user = await db.prepare(
+      'SELECT id, name, email, headline, created_at, updated_at FROM users WHERE id = ?'
+    ).bind(userId).first<any>();
+  }
+
+  let settings = await db.prepare(
+    'SELECT id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at FROM user_settings WHERE user_id = ?'
+  ).bind(userId).first<any>();
+
+  if (!settings) {
+    const now = new Date().toISOString();
+    await db.prepare(
+      'INSERT INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
+    ).bind(`set_${userId}`, userId, '12h', 'dark', 1, now).run();
+    settings = await db.prepare('SELECT id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at FROM user_settings WHERE user_id = ?').bind(userId).first<any>();
+  }
+
   return c.json({ success: true, data: { user, settings } });
 });
 
-app.patch('/profile', async (c) => {
+app.patch('/profile', requireAuth, async (c) => {
   const userId = c.get('userId');
-  const body = await c.req.json();
+  const body = await c.req.json().catch(() => ({}));
   const db = c.env.DB;
   const now = new Date().toISOString();
   
   if (body.name || body.email) {
     await db.prepare('UPDATE users SET name = COALESCE(?, name), email = COALESCE(?, email), updated_at = ? WHERE id = ?').bind(body.name || null, body.email || null, now, userId).run();
+    try {
+      await db.prepare('UPDATE "user" SET name = COALESCE(?, name), email = COALESCE(?, email), updatedAt = ? WHERE id = ?').bind(body.name || null, body.email || null, now, userId).run();
+    } catch {}
   }
   
   if (body.settings || body.auto_sync_interval || body.theme || body.notifications_enabled !== undefined) {
@@ -55,8 +76,11 @@ app.patch('/profile', async (c) => {
     ).bind(crypto.randomUUID(), userId, s.auto_sync_interval || '12h', s.theme || 'dark', s.notifications_enabled !== undefined ? s.notifications_enabled : 1, now).run();
   }
   
-  const updatedUser = await db.prepare('SELECT id, name, email, created_at, updated_at FROM users WHERE id = ?').bind(userId).first();
-  const updatedSettings = await db.prepare('SELECT id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at FROM user_settings WHERE user_id = ?').bind(userId).first();
+  let updatedUser = await db.prepare('SELECT id, name, email, "emailVerified", image, createdAt as created_at, updatedAt as updated_at FROM "user" WHERE id = ?').bind(userId).first<any>();
+  if (!updatedUser) {
+    updatedUser = await db.prepare('SELECT id, name, email, created_at, updated_at FROM users WHERE id = ?').bind(userId).first<any>();
+  }
+  const updatedSettings = await db.prepare('SELECT id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at FROM user_settings WHERE user_id = ?').bind(userId).first<any>();
 
   return c.json({ success: true, data: { user: updatedUser, settings: updatedSettings } });
 });
@@ -68,10 +92,10 @@ app.get('/platforms', async (c) => {
   return c.json({ success: true, data });
 });
 
-app.post('/platforms/connect', async (c) => {
+app.post('/platforms/connect', requireAuth, async (c) => {
   try {
     const userId = c.get('userId');
-    const body = await c.req.json();
+    const body = await c.req.json().catch(() => ({}));
     const platform = body.platform;
     const rawInput = body.username || body.url || body.profileUrl || body.profile_url;
     if (!platform || !rawInput) {
@@ -88,7 +112,7 @@ app.post('/platforms/connect', async (c) => {
   }
 });
 
-app.delete('/platforms/:platform', async (c) => {
+app.delete('/platforms/:platform', requireAuth, async (c) => {
   try {
     const userId = c.get('userId');
     const platform = c.req.param('platform');
@@ -100,7 +124,111 @@ app.delete('/platforms/:platform', async (c) => {
   }
 });
 
-app.post('/sync', async (c) => {
+// Verification Handlers
+const handleStartVerification = async (c: any) => {
+  try {
+    const userId = c.get('userId');
+    const body = await c.req.json().catch(() => ({}));
+    const platform = body.platform;
+    const username = body.username || body.url || body.profileUrl || body.profile_url;
+    if (!platform || !username) {
+      return c.json({ success: false, error: 'Platform and profile link or username are required' }, 400);
+    }
+    const secret = c.env.BETTER_AUTH_SECRET || c.env.JWT_SECRET || 'codepulse_ownership_verification_default_hmac_secret_2026';
+    const verificationService = new VerificationService(c.env.DB, secret);
+    const result = await verificationService.startVerification(userId, platform, String(username));
+    return c.json({ success: true, data: result });
+  } catch (err: any) {
+    return c.json({ success: false, error: err.message }, 400);
+  }
+};
+
+const handleConfirmVerification = async (c: any) => {
+  try {
+    const userId = c.get('userId');
+    const body = await c.req.json().catch(() => ({}));
+    const platform = body.platform;
+    if (!platform) {
+      return c.json({ success: false, error: 'Platform is required' }, 400);
+    }
+    const secret = c.env.BETTER_AUTH_SECRET || c.env.JWT_SECRET || 'codepulse_ownership_verification_default_hmac_secret_2026';
+    const verificationService = new VerificationService(c.env.DB, secret);
+    const result = await verificationService.confirmVerification(userId, platform, body.token);
+    if (!result.verified) {
+      return c.json({ success: false, verified: false, error: result.message }, 400);
+    }
+    return c.json({ success: true, data: result });
+  } catch (err: any) {
+    return c.json({ success: false, error: err.message }, 400);
+  }
+};
+
+const handleGetVerificationStatus = async (c: any) => {
+  try {
+    const userId = c.get('userId');
+    const platform = c.req.query('platform');
+    if (!platform) {
+      return c.json({ success: false, error: 'Platform query parameter is required' }, 400);
+    }
+    const secret = c.env.BETTER_AUTH_SECRET || c.env.JWT_SECRET || 'codepulse_ownership_verification_default_hmac_secret_2026';
+    const verificationService = new VerificationService(c.env.DB, secret);
+    const result = await verificationService.getVerificationStatus(userId, platform as any);
+    return c.json({ success: true, data: result });
+  } catch (err: any) {
+    return c.json({ success: false, error: err.message }, 400);
+  }
+};
+
+const handleResendVerification = async (c: any) => {
+  try {
+    const userId = c.get('userId');
+    const body = await c.req.json().catch(() => ({}));
+    const platform = body.platform;
+    if (!platform) {
+      return c.json({ success: false, error: 'Platform is required' }, 400);
+    }
+    const secret = c.env.BETTER_AUTH_SECRET || c.env.JWT_SECRET || 'codepulse_ownership_verification_default_hmac_secret_2026';
+    const verificationService = new VerificationService(c.env.DB, secret);
+    const result = await verificationService.resendChallenge(userId, platform);
+    return c.json({ success: true, data: result });
+  } catch (err: any) {
+    return c.json({ success: false, error: err.message }, 400);
+  }
+};
+
+const handleCancelVerification = async (c: any) => {
+  try {
+    const userId = c.get('userId');
+    const body = await c.req.json().catch(() => ({}));
+    const platform = body.platform;
+    if (!platform) {
+      return c.json({ success: false, error: 'Platform is required' }, 400);
+    }
+    const secret = c.env.BETTER_AUTH_SECRET || c.env.JWT_SECRET || 'codepulse_ownership_verification_default_hmac_secret_2026';
+    const verificationService = new VerificationService(c.env.DB, secret);
+    const cancelled = await verificationService.cancelChallenge(userId, platform);
+    return c.json({ success: true, data: { cancelled } });
+  } catch (err: any) {
+    return c.json({ success: false, error: err.message }, 400);
+  }
+};
+
+app.post('/profiles/verification/start', requireAuth, handleStartVerification);
+app.post('/platforms/verification/start', requireAuth, handleStartVerification);
+
+app.post('/profiles/verification/confirm', requireAuth, handleConfirmVerification);
+app.post('/platforms/verification/confirm', requireAuth, handleConfirmVerification);
+
+app.get('/profiles/verification/status', requireAuth, handleGetVerificationStatus);
+app.get('/platforms/verification/status', requireAuth, handleGetVerificationStatus);
+
+app.post('/profiles/verification/resend', requireAuth, handleResendVerification);
+app.post('/platforms/verification/resend', requireAuth, handleResendVerification);
+
+app.post('/profiles/verification/cancel', requireAuth, handleCancelVerification);
+app.post('/platforms/verification/cancel', requireAuth, handleCancelVerification);
+
+app.post('/sync', requireAuth, async (c) => {
   try {
     const userId = c.get('userId');
     const syncService = new SyncService(c.env.DB);
@@ -111,7 +239,7 @@ app.post('/sync', async (c) => {
   }
 });
 
-app.post('/sync/:platform', async (c) => {
+app.post('/sync/:platform', requireAuth, async (c) => {
   try {
     const userId = c.get('userId');
     const platform = c.req.param('platform');
@@ -164,9 +292,9 @@ app.get('/goals', async (c) => {
   return c.json({ success: true, data });
 });
 
-app.post('/goals', async (c) => {
+app.post('/goals', requireAuth, async (c) => {
   const userId = c.get('userId');
-  const body = await c.req.json();
+  const body = await c.req.json().catch(() => ({}));
   const parsed = GoalSchema.safeParse(body);
   
   if (!parsed.success) {
@@ -178,7 +306,7 @@ app.post('/goals', async (c) => {
   return c.json({ success: true, data }, 201);
 });
 
-app.delete('/goals/:id', async (c) => {
+app.delete('/goals/:id', requireAuth, async (c) => {
   const userId = c.get('userId');
   const id = c.req.param('id');
   const goalService = new GoalService(c.env.DB);

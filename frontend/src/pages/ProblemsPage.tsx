@@ -6,20 +6,34 @@ import {
   Filter,
   ChevronLeft,
   ChevronRight,
-  ArrowUpDown
+  ArrowUpDown,
+  RefreshCw
 } from 'lucide-react';
-import { RecentProblem } from '../types';
+import { RecentProblem, PlatformCardData } from '../types';
 
 interface ProblemsPageProps {
   problems: RecentProblem[];
+  platforms?: PlatformCardData[];
   onConnectClick: () => void;
+  onSync?: () => void;
+  isSyncing?: boolean;
 }
 
-export const ProblemsPage: React.FC<ProblemsPageProps> = ({ problems, onConnectClick }) => {
+export const ProblemsPage: React.FC<ProblemsPageProps> = ({
+  problems,
+  platforms = [],
+  onConnectClick,
+  onSync,
+  isSyncing = false
+}) => {
+  const connectedPlatforms = useMemo(() => platforms.filter(p => p.connected), [platforms]);
+  const totalVerifiedSolved = useMemo(() => {
+    return connectedPlatforms.reduce((sum, p) => sum + (p.stats?.total_solved || 0), 0);
+  }, [connectedPlatforms]);
   // Sync filters with URL query parameters where possible
-  const urlParams = new URLSearchParams(window.location.search);
-  const initialPlatform = urlParams.get('platform') || 'all';
-  const initialDiff = urlParams.get('difficulty') || 'all';
+  const urlParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+  const initialPlatform = urlParams ? urlParams.get('platform') || 'all' : 'all';
+  const initialDiff = urlParams ? urlParams.get('difficulty') || 'all' : 'all';
 
   const [searchTerm, setSearchTerm] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -50,12 +64,41 @@ export const ProblemsPage: React.FC<ProblemsPageProps> = ({ problems, onConnectC
     return Array.from(set).sort();
   }, [problems]);
 
+  const platformCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: problems.length, leetcode: 0, codechef: 0, codeforces: 0, geeksforgeeks: 0 };
+    problems.forEach(p => {
+      const key = p.platform.toLowerCase();
+      counts[key] = (counts[key] || 0) + 1;
+    });
+    return counts;
+  }, [problems]);
+
+  const diffCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: problems.length, easy: 0, medium: 0, hard: 0 };
+    problems.forEach(p => {
+      const key = p.difficulty.toLowerCase();
+      if (counts[key] !== undefined) counts[key]++;
+    });
+    return counts;
+  }, [problems]);
+
+  const isFiltered = selectedPlatform !== 'all' || selectedDiff !== 'all' || selectedTopic !== 'all' || !!debouncedSearch;
+
+  const handleResetFilters = () => {
+    setSelectedPlatform('all');
+    setSelectedDiff('all');
+    setSelectedTopic('all');
+    setSearchTerm('');
+    setDebouncedSearch('');
+    setCurrentPage(1);
+  };
+
   const filteredProblems = useMemo(() => {
     let result = problems.filter(p => {
       const matchesSearch = !debouncedSearch ||
         p.title.toLowerCase().includes(debouncedSearch.toLowerCase()) ||
         (p.topic && p.topic.toLowerCase().includes(debouncedSearch.toLowerCase()));
-      const matchesPlatform = selectedPlatform === 'all' || p.platform === selectedPlatform;
+      const matchesPlatform = selectedPlatform === 'all' || p.platform.toLowerCase() === selectedPlatform.toLowerCase();
       const matchesDiff = selectedDiff === 'all' || p.difficulty.toLowerCase() === selectedDiff.toLowerCase();
       const matchesTopic = selectedTopic === 'all' || p.topic === selectedTopic;
       return matchesSearch && matchesPlatform && matchesDiff && matchesTopic;
@@ -127,13 +170,20 @@ export const ProblemsPage: React.FC<ProblemsPageProps> = ({ problems, onConnectC
       {/* 1. Header Bar with stats and instant search */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[var(--border)]">
         <div>
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 flex-wrap">
             <h2 className="text-lg sm:text-xl font-bold text-[var(--text)] tracking-tight font-sans">
               Problems
             </h2>
-            <span className="px-2 py-0.5 rounded text-xs font-mono font-medium bg-[var(--surface)] text-[var(--muted)] border border-[var(--border)]">
-              {problems.length} solved
-            </span>
+            {totalVerifiedSolved > 0 ? (
+              <span className="px-2.5 py-0.5 rounded text-xs font-mono font-semibold bg-[var(--accent-muted)] text-[var(--accent)] border border-[var(--accent)]/30 flex items-center gap-1.5 shadow-sm">
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] animate-pulse" />
+                {totalVerifiedSolved} Verified Solved ({filteredProblems.length === problems.length ? `${problems.length} in view` : `${filteredProblems.length} of ${problems.length} in view`})
+              </span>
+            ) : (
+              <span className="px-2 py-0.5 rounded text-xs font-mono font-medium bg-[var(--surface)] text-[var(--muted)] border border-[var(--border)]">
+                {filteredProblems.length} solved
+              </span>
+            )}
           </div>
           <p className="text-xs text-[var(--muted)] mt-0.5">
             Unified library of verified solved problems across all connected coding platforms
@@ -161,6 +211,40 @@ export const ProblemsPage: React.FC<ProblemsPageProps> = ({ problems, onConnectC
         </div>
       </div>
 
+      {/* Connected Profiles Status Bar */}
+      {connectedPlatforms.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[var(--muted)] font-mono text-[11px] font-semibold uppercase tracking-wider">
+              Connected:
+            </span>
+            {connectedPlatforms.map(p => (
+              <div
+                key={p.platform}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--bg)] border border-[var(--border)] text-xs font-mono"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0 animate-pulse" />
+                <span className="font-semibold capitalize text-[var(--text)]">{p.platform}</span>
+                <span className="text-[var(--muted)]">(@{p.username})</span>
+                {p.stats?.total_solved !== undefined && (
+                  <span className="text-[var(--accent)] font-bold">• {p.stats.total_solved} solved</span>
+                )}
+              </div>
+            ))}
+          </div>
+          {onSync && (
+            <button
+              onClick={onSync}
+              disabled={isSyncing}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--surface-hover)] border border-[var(--border)] hover:border-[var(--accent)]/50 text-[var(--text)] text-xs font-medium transition disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3 h-3 ${isSyncing ? 'animate-spin text-[var(--accent)]' : ''}`} />
+              <span>{isSyncing ? 'Syncing...' : 'Sync Solves'}</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {/* 2. Compact Filter Bar */}
       <div className="flex flex-wrap items-center gap-2 text-xs">
         {/* Platform filter */}
@@ -172,11 +256,11 @@ export const ProblemsPage: React.FC<ProblemsPageProps> = ({ problems, onConnectC
           }}
           className="px-2.5 py-1.5 bg-[var(--surface)] border border-[var(--border)] rounded-md text-xs text-[var(--text)] focus:outline-none focus:border-[var(--accent)] min-h-[32px] font-medium"
         >
-          <option value="all">All Platforms</option>
-          <option value="leetcode">LeetCode</option>
-          <option value="codechef">CodeChef</option>
-          <option value="codeforces">Codeforces</option>
-          <option value="geeksforgeeks">GeeksforGeeks</option>
+          <option value="all">All Platforms ({platformCounts.all || 0})</option>
+          <option value="codechef">CodeChef ({platformCounts.codechef || 0})</option>
+          <option value="codeforces">Codeforces ({platformCounts.codeforces || 0})</option>
+          <option value="leetcode">LeetCode ({platformCounts.leetcode || 0})</option>
+          <option value="geeksforgeeks">GeeksforGeeks ({platformCounts.geeksforgeeks || 0})</option>
         </select>
 
         {/* Difficulty filter */}
@@ -188,10 +272,10 @@ export const ProblemsPage: React.FC<ProblemsPageProps> = ({ problems, onConnectC
           }}
           className="px-2.5 py-1.5 bg-[var(--surface)] border border-[var(--border)] rounded-md text-xs text-[var(--text)] focus:outline-none focus:border-[var(--accent)] min-h-[32px] font-medium"
         >
-          <option value="all">All Difficulties</option>
-          <option value="easy">Easy</option>
-          <option value="medium">Medium</option>
-          <option value="hard">Hard</option>
+          <option value="all">All Difficulties ({diffCounts.all || 0})</option>
+          <option value="easy">Easy ({diffCounts.easy || 0})</option>
+          <option value="medium">Medium ({diffCounts.medium || 0})</option>
+          <option value="hard">Hard ({diffCounts.hard || 0})</option>
         </select>
 
         {/* Topic filter */}
@@ -209,6 +293,17 @@ export const ProblemsPage: React.FC<ProblemsPageProps> = ({ problems, onConnectC
               <option key={t} value={t}>{t}</option>
             ))}
           </select>
+        )}
+
+        {/* Reset filters shortcut button */}
+        {isFiltered && (
+          <button
+            onClick={handleResetFilters}
+            className="px-2.5 py-1.5 rounded-md bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] text-xs text-[var(--accent)] font-medium border border-[var(--border)] transition inline-flex items-center gap-1.5"
+          >
+            <span>Reset filters</span>
+            <span className="font-mono text-[11px]">×</span>
+          </button>
         )}
 
         {/* Sort by */}
@@ -341,22 +436,95 @@ export const ProblemsPage: React.FC<ProblemsPageProps> = ({ problems, onConnectC
             </div>
           </div>
         </div>
-      ) : (
-        <div className="p-8 text-center rounded-xl bg-[var(--surface)] border border-[var(--border)] space-y-2">
-          <p className="text-sm font-medium text-[var(--text)]">No problems found</p>
-          <p className="text-xs text-[var(--muted)] max-w-sm mx-auto">
-            {problems.length === 0
-              ? 'Connect your LeetCode, Codeforces, or CodeChef account to import verified problem solves.'
-              : 'Try clearing your search query or adjusting your difficulty and platform filters.'}
-          </p>
-          {problems.length === 0 && (
+      ) : problems.length > 0 ? (
+        <div className="p-8 text-center rounded-xl bg-[var(--surface)] border border-[var(--border)] space-y-3">
+          <div className="w-10 h-10 mx-auto rounded-full bg-[var(--surface-active)] border border-[var(--border)] flex items-center justify-center text-[var(--muted)]">
+            <Filter className="w-5 h-5 text-[var(--accent)]" />
+          </div>
+          <div>
+            <p className="text-sm font-semibold text-[var(--text)]">
+              No problems match {selectedPlatform !== 'all' ? `platform "${selectedPlatform}"` : 'your active filters'}
+            </p>
+            <p className="text-xs text-[var(--muted)] max-w-md mx-auto mt-1">
+              {(() => {
+                const targetPlatform = connectedPlatforms.find(
+                  cp => cp.platform.toLowerCase() === selectedPlatform.toLowerCase()
+                );
+                const handle = targetPlatform?.username ? `(@${targetPlatform.username})` : '';
+                const totalSolved = targetPlatform?.stats?.total_solved;
+                const loadedPlatforms = Object.entries(platformCounts)
+                  .filter(([plat, count]) => plat !== 'all' && count > 0)
+                  .map(([plat, count]) => `${plat === 'leetcode' ? 'LeetCode' : plat === 'codechef' ? 'CodeChef' : plat === 'codeforces' ? 'Codeforces' : 'GFG'} (${count})`)
+                  .join(', ');
+
+                if (selectedPlatform === 'leetcode') {
+                  return `LeetCode ${handle} ${totalSolved ? `has ${totalSolved} verified solved problems on your profile, but ` : ''}0 recent solves within LeetCode's active 30-day sync window. You have ${problems.length} solved problems loaded from ${loadedPlatforms || 'other platforms'}.`;
+                }
+                if (selectedPlatform === 'geeksforgeeks') {
+                  return `GeeksforGeeks ${handle} ${totalSolved ? `has ${totalSolved} verified solves on your profile, but ` : ''}GFG's public profile does not expose individual recent problem titles. You have ${problems.length} solved problems loaded from ${loadedPlatforms || 'other platforms'}.`;
+                }
+                return `You have ${problems.length} verified solved problems loaded in your library. Try clearing your search query or adjusting your filters.`;
+              })()}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
             <button
-              onClick={onConnectClick}
-              className="mt-2 px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--on-primary)] text-xs font-semibold hover:opacity-90 transition"
+              onClick={handleResetFilters}
+              className="px-3.5 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--on-primary)] text-xs font-semibold hover:opacity-90 transition"
             >
-              Connect platform
+              Show All Platforms ({problems.length})
             </button>
-          )}
+            {Object.entries(platformCounts)
+              .filter(([plat, count]) => plat !== 'all' && plat !== selectedPlatform.toLowerCase() && count > 0)
+              .map(([plat, count]) => (
+                <button
+                  key={plat}
+                  onClick={() => { setSelectedPlatform(plat); setCurrentPage(1); }}
+                  className="px-3 py-1.5 rounded-lg bg-[var(--surface-hover)] border border-[var(--border)] hover:border-[var(--accent)] text-xs font-medium text-[var(--text)] transition capitalize"
+                >
+                  View {plat === 'leetcode' ? 'LeetCode' : plat === 'codechef' ? 'CodeChef' : plat === 'codeforces' ? 'Codeforces' : 'GFG'} ({count})
+                </button>
+              ))}
+          </div>
+        </div>
+      ) : (
+        <div className="p-8 text-center rounded-xl bg-[var(--surface)] border border-[var(--border)] space-y-3">
+          <div className="w-10 h-10 mx-auto rounded-full bg-[var(--surface-active)] border border-[var(--border)] flex items-center justify-center text-[var(--muted)]">
+            <CheckCircle2 className="w-5 h-5 text-[var(--accent)]" />
+          </div>
+          <div>
+            <p className="text-sm font-semibold text-[var(--text)]">
+              {connectedPlatforms.length > 0
+                ? 'No recent submissions in active sync window'
+                : 'No problems found'}
+            </p>
+            <p className="text-xs text-[var(--muted)] max-w-md mx-auto mt-1">
+              {connectedPlatforms.length > 0
+                ? `Your profile is connected (${connectedPlatforms.map(p => `${p.platform}: @${p.username}`).join(', ')} with ${totalVerifiedSolved} verified solved problems). Platform sync APIs export recently accepted submissions; any new problems you submit on your connected platforms will appear here automatically.`
+                : 'Connect your LeetCode, Codeforces, or CodeChef account to import verified problem solves.'}
+            </p>
+          </div>
+          <div className="flex items-center justify-center gap-2 pt-1">
+            {connectedPlatforms.length > 0 ? (
+              onSync && (
+                <button
+                  onClick={onSync}
+                  disabled={isSyncing}
+                  className="px-3.5 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--on-primary)] text-xs font-semibold hover:opacity-90 transition inline-flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                  <span>{isSyncing ? 'Syncing accounts...' : 'Sync Solves Now'}</span>
+                </button>
+              )
+            ) : (
+              <button
+                onClick={onConnectClick}
+                className="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--on-primary)] text-xs font-semibold hover:opacity-90 transition"
+              >
+                Connect platform
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>
