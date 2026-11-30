@@ -30,7 +30,9 @@ out/
 *.cert
 
 # Database Storage & Local Files
-data/
+/data/
+/backend/data/
+!frontend/src/data/
 database/backups/
 *.sqlite
 *.sqlite-wal

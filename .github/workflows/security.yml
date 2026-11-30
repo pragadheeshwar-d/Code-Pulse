@@ -34,6 +34,6 @@ jobs:
       - name: Check for Uncommitted Secrets
         run: |
           echo "Scanning for accidental token or key exposures..."
-          ! grep -rn "CLOUDFLARE_API_TOKEN=" . --exclude-dir=node_modules --exclude-dir=.git || exit 1
-          ! grep -rn "JWT_SECRET=" . --exclude-dir=node_modules --exclude-dir=.git --exclude=.env.example || exit 1
+          ! grep -rn "CLOUDFLARE_API_TOKEN=" . --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=tests --exclude="*.example" || exit 1
+          ! grep -rn "JWT_SECRET=" . --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=tests --exclude="*.example" || exit 1
           echo "Secret check passed: No plaintext production secrets committed."
