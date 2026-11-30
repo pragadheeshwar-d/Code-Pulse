@@ -11,8 +11,8 @@
     "dev": "concurrently \"npm run dev:backend\" \"npm run dev:frontend\"",
     "build:frontend": "npm run --prefix frontend build",
     "build:backend": "npm run --prefix backend build",
-    "build": "npm run --prefix frontend build",
-    "build:cloudflare": "npm run install:all && npm run build",
+    "build": "npm --prefix frontend install && npm --prefix frontend run build",
+    "build:cloudflare": "npm run build",
     "test": "cd backend && npm test",
     "migrate": "node database/migrations/migrate.js",
     "verify": "node scripts/verify-production.js"
