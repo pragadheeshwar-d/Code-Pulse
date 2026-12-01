@@ -491,7 +491,10 @@ app.post('/forget-password', async (c) => {
   if (!email) return c.json({ message: 'Email required', code: 'BAD_REQUEST' }, 400);
   const db = c.env.DB;
   const cleanEmail = String(email).toLowerCase().trim();
-  const user = await db.prepare('SELECT id, name FROM "user" WHERE email = ?').bind(cleanEmail).first<any>();
+  let user = await db.prepare('SELECT id, name FROM "user" WHERE email = ?').bind(cleanEmail).first<any>();
+  if (!user) {
+    user = await db.prepare('SELECT id, name FROM users WHERE email = ?').bind(cleanEmail).first<any>();
+  }
   if (user) {
     const resetToken = crypto.randomUUID();
     const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
@@ -504,13 +507,20 @@ app.post('/forget-password', async (c) => {
     const separator = baseRedirect.includes('?') ? '&' : '?';
     const resetLink = `${baseRedirect}${separator}token=${encodeURIComponent(resetToken)}`;
 
-    await sendWorkerPasswordResetEmail({
+    const emailResult = await sendWorkerPasswordResetEmail({
       apiKey: c.env.RESEND_API_KEY,
       from: c.env.RESEND_FROM_EMAIL,
       email: cleanEmail,
       name: user.name,
       url: resetLink
     });
+
+    if (!emailResult.success) {
+      return c.json({
+        message: emailResult.error || 'Failed to send password reset email.',
+        code: 'EMAIL_DELIVERY_FAILED'
+      }, 400);
+    }
   }
   return c.json({ status: true });
 });
@@ -554,13 +564,20 @@ app.post('/send-verification-email', async (c) => {
   const targetCallback = callbackURL ? sanitizeRedirectUrl(callbackURL, origin) : `${origin}/verify-email?status=verified`;
   const verifyLink = `${origin}/api/auth/verify-email?token=${encodeURIComponent(token)}&callbackURL=${encodeURIComponent(targetCallback)}`;
 
-  await sendWorkerVerificationEmail({
+  const emailResult = await sendWorkerVerificationEmail({
     apiKey: c.env.RESEND_API_KEY,
     from: c.env.RESEND_FROM_EMAIL,
     email: cleanEmail,
     name: existingUser?.name,
     url: verifyLink
   });
+
+  if (!emailResult.success) {
+    return c.json({
+      message: emailResult.error || 'Failed to send verification email.',
+      code: 'EMAIL_DELIVERY_FAILED'
+    }, 400);
+  }
 
   return c.json({ status: true });
 });
