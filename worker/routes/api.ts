@@ -6,7 +6,7 @@ import { SyncService } from '../services/sync';
 import { AnalyticsService } from '../services/analytics';
 import { GoalService } from '../services/goal';
 import { VerificationService } from '../services/verification';
-import type { AppEnv } from '../types';
+import type { AppEnv, PlatformType } from '../types';
 
 const app = new Hono<AppEnv>();
 
@@ -115,7 +115,7 @@ app.post('/platforms/connect', requireAuth, async (c) => {
 app.delete('/platforms/:platform', requireAuth, async (c) => {
   try {
     const userId = c.get('userId');
-    const platform = c.req.param('platform');
+    const platform = c.req.param('platform') as PlatformType;
     const platformService = new PlatformService(c.env.DB);
     await platformService.disconnectPlatform(userId, platform);
     return c.json({ success: true, data: { message: 'Disconnected successfully' } });
@@ -242,7 +242,7 @@ app.post('/sync', requireAuth, async (c) => {
 app.post('/sync/:platform', requireAuth, async (c) => {
   try {
     const userId = c.get('userId');
-    const platform = c.req.param('platform');
+    const platform = c.req.param('platform') as PlatformType;
     const syncService = new SyncService(c.env.DB);
     const data = await syncService.syncPlatform(userId, platform);
     if (!data.success) {

@@ -89,7 +89,7 @@ export class CodeforcesCollector extends BaseCollector {
 
           // Authentic difficulty based on Codeforces rating
           const r = sub.problem.rating;
-          let diff: 'Easy' | 'Medium' | 'Hard' = 'Other';
+          let diff: 'Easy' | 'Medium' | 'Hard' | 'Other' = 'Other';
           if (r) {
             if (r <= 1200) {
               diff = 'Easy';

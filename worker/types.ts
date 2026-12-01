@@ -130,7 +130,7 @@ export interface Goal {
   platform?: PlatformType | null;
   start_date: string;
   end_date: string;
-  status: 'active' | 'completed' | 'expired';
+  status: 'active' | 'completed' | 'expired' | 'failed';
   current?: number;
   progress_percentage?: number;
   created_at: string;
