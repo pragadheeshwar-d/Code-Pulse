@@ -4,6 +4,11 @@ export type AppEnv = {
     ASSETS: Fetcher;
     JWT_SECRET: string;
     BETTER_AUTH_SECRET?: string;
+    SESSION_SECRET?: string;
+    NODE_ENV?: string;
+    BETTER_AUTH_URL?: string;
+    FRONTEND_URL?: string;
+    BACKEND_URL?: string;
     RESEND_API_KEY?: string;
     RESEND_FROM_EMAIL?: string;
     GOOGLE_CLIENT_ID?: string;

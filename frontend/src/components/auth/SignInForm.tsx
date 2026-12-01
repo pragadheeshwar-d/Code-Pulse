@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Lock, Mail, Eye, EyeOff, AlertCircle, ArrowRight, RefreshCw, CheckCircle2 } from 'lucide-react';
 import { signIn, sendVerificationEmail } from '../../lib/auth-client';
 import { GoogleButton } from './GoogleButton';
@@ -26,6 +26,20 @@ export const SignInForm: React.FC<SignInFormProps> = ({
   const [needsVerification, setNeedsVerification] = useState(false);
   const [resending, setResending] = useState(false);
   const [resendSent, setResendSent] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const authErr = params.get('auth_error') || params.get('error');
+    if (authErr) {
+      setError(authErr === 'access_denied' ? 'Google sign-in was cancelled.' : authErr);
+      params.delete('auth_error');
+      params.delete('error');
+      const next = params.toString();
+      const newUrl = `${window.location.pathname}${next ? `?${next}` : ''}`;
+      window.history.replaceState({}, '', newUrl);
+    }
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

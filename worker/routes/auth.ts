@@ -1,7 +1,8 @@
-import { Hono } from 'hono';
+import { Hono, Context } from 'hono';
 import { z } from 'zod';
 import bcrypt from 'bcryptjs';
 import { signToken, requireAuth, resolveAuthSession } from '../middleware/auth';
+import { sendWorkerVerificationEmail, sendWorkerPasswordResetEmail } from '../services/email';
 import type { AppEnv } from '../types';
 
 const app = new Hono<AppEnv>();
@@ -10,16 +11,61 @@ function parseCookie(cookieHeader: string | undefined): Record<string, string> {
   if (!cookieHeader) return {};
   const cookies: Record<string, string> = {};
   cookieHeader.split(';').forEach(pair => {
-    const [k, v] = pair.trim().split('=');
-    if (k && v) {
+    const idx = pair.indexOf('=');
+    if (idx > 0) {
+      const k = pair.slice(0, idx).trim();
+      const v = pair.slice(idx + 1).trim();
       try {
-        cookies[k.trim()] = decodeURIComponent(v.trim());
+        cookies[k] = decodeURIComponent(v);
       } catch {
-        cookies[k.trim()] = v.trim();
+        cookies[k] = v;
       }
     }
   });
   return cookies;
+}
+
+function getRequestOrigin(c: Context<AppEnv>): string {
+  try {
+    return new URL(c.req.url).origin;
+  } catch {
+    return (c.env.BETTER_AUTH_URL || c.env.FRONTEND_URL || 'http://localhost:8787').replace(/\/$/, '');
+  }
+}
+
+function buildSessionCookie(token: string, isSecure: boolean, maxAgeSeconds = 604800): string {
+  return `better-auth.session_token=${token}; Path=/; HttpOnly; SameSite=Lax;${isSecure ? ' Secure;' : ''} Max-Age=${maxAgeSeconds}`;
+}
+
+function toBase64Url(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function generatePkce(): Promise<{ codeVerifier: string; codeChallenge: string }> {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  const codeVerifier = toBase64Url(bytes);
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(codeVerifier));
+  const codeChallenge = toBase64Url(new Uint8Array(digest));
+  return { codeVerifier, codeChallenge };
+}
+
+function sanitizeRedirectUrl(rawUrl: string | undefined, origin: string): string {
+  if (!rawUrl) return `${origin}/`;
+  if (rawUrl.startsWith('/') && !rawUrl.startsWith('//')) {
+    return `${origin}${rawUrl}`;
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.origin === origin) {
+      return parsed.toString();
+    }
+  } catch {}
+  return `${origin}/`;
 }
 
 const RegisterSchema = z.object({
@@ -42,7 +88,7 @@ app.post('/sign-in/email', async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const { email, password } = body;
   if (!email || !password) {
-    return c.json({ error: { message: 'Email and password are required' } }, 400);
+    return c.json({ message: 'Email and password are required', code: 'BAD_REQUEST' }, 400);
   }
 
   const db = c.env.DB;
@@ -51,7 +97,7 @@ app.post('/sign-in/email', async (c) => {
   let user = await db.prepare(
     'SELECT u.id, u.name, u.email, u.emailVerified, u.image, a.password as account_password, usr.password_hash ' +
     'FROM "user" u ' +
-    'LEFT JOIN "account" a ON u.id = a.userId ' +
+    'LEFT JOIN "account" a ON u.id = a.userId AND a.providerId = \'credential\' ' +
     'LEFT JOIN users usr ON u.id = usr.id ' +
     'WHERE u.email = ?'
   ).bind(cleanEmail).first<any>();
@@ -70,21 +116,21 @@ app.post('/sign-in/email', async (c) => {
   }
 
   if (!user) {
-    return c.json({ error: { message: 'Invalid email or password' } }, 400);
+    return c.json({ message: 'Invalid email or password', code: 'INVALID_EMAIL_OR_PASSWORD' }, 401);
   }
 
   const hash = user.account_password || user.password_hash;
   if (!hash) {
-    return c.json({ error: { message: 'Invalid credentials' } }, 400);
+    return c.json({ message: 'This account uses Google Sign-In. Please continue with Google.', code: 'INVALID_EMAIL_OR_PASSWORD' }, 400);
   }
 
   const isValid = await bcrypt.compare(password, hash);
   if (!isValid) {
-    return c.json({ error: { message: 'Invalid email or password' } }, 400);
+    return c.json({ message: 'Invalid email or password', code: 'INVALID_EMAIL_OR_PASSWORD' }, 401);
   }
 
   if (user.emailVerified === 0 || user.emailVerified === false) {
-    return c.json({ error: { message: "Your email isn't verified yet.", code: 'EMAIL_NOT_VERIFIED' } }, 403);
+    return c.json({ message: "Your email isn't verified yet.", code: 'EMAIL_NOT_VERIFIED' }, 403);
   }
 
   const token = crypto.randomUUID();
@@ -96,18 +142,18 @@ app.post('/sign-in/email', async (c) => {
     'INSERT INTO "session" (id, expiresAt, token, createdAt, updatedAt, userId) VALUES (?, ?, ?, ?, ?, ?)'
   ).bind(sessionId, expiresAt, token, now.toISOString(), now.toISOString(), user.id).run();
 
-  c.header('Set-Cookie', `better-auth.session_token=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800`);
+  const isSecure = getRequestOrigin(c).startsWith('https://');
+  c.header('Set-Cookie', buildSessionCookie(token, isSecure));
 
   return c.json({
-    data: {
-      token,
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        emailVerified: Boolean(user.emailVerified),
-        image: user.image || null
-      }
+    redirect: false,
+    token,
+    user: {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      emailVerified: Boolean(user.emailVerified),
+      image: user.image || null
     }
   });
 });
@@ -115,8 +161,8 @@ app.post('/sign-in/email', async (c) => {
 app.post('/sign-up/email', async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const { name, email, password, callbackURL } = body;
-  if (!name || !email || !password || password.length < 6) {
-    return c.json({ error: { message: 'Name, email and password (minimum 6 characters) are required.' } }, 400);
+  if (!name || !email || !password || String(password).length < 6) {
+    return c.json({ message: 'Name, email and password (minimum 6 characters) are required.', code: 'VALIDATION_ERROR' }, 400);
   }
 
   const db = c.env.DB;
@@ -125,7 +171,7 @@ app.post('/sign-up/email', async (c) => {
 
   const existing = await db.prepare('SELECT id FROM "user" WHERE email = ?').bind(cleanEmail).first();
   if (existing) {
-    return c.json({ error: { message: 'An account with this email already exists. Please sign in instead.', code: 'USER_ALREADY_EXISTS' } }, 400);
+    return c.json({ message: 'An account with this email already exists. Please sign in instead.', code: 'USER_ALREADY_EXISTS' }, 422);
   }
 
   const userId = `usr_${crypto.randomUUID()}`;
@@ -143,33 +189,44 @@ app.post('/sign-up/email', async (c) => {
     db.prepare('INSERT OR IGNORE INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at) VALUES (?, ?, ?, ?, ?, ?)').bind(`set_${userId}`, userId, '12h', 'dark', 1, now)
   ]);
 
-  const baseUrl = c.env.FRONTEND_URL || c.env.BETTER_AUTH_URL || 'http://localhost:5000';
-  const verifyLink = `${baseUrl}/api/auth/verify-email?token=${verificationToken}&callbackURL=${encodeURIComponent(callbackURL || (baseUrl + '/verify-email?status=verified'))}`;
-  console.log(`[Resend Verification Email] To: ${cleanEmail} URL: ${verifyLink}`);
+  const origin = getRequestOrigin(c);
+  const targetCallback = callbackURL ? sanitizeRedirectUrl(callbackURL, origin) : `${origin}/verify-email?status=verified`;
+  const verifyLink = `${origin}/api/auth/verify-email?token=${encodeURIComponent(verificationToken)}&callbackURL=${encodeURIComponent(targetCallback)}`;
+
+  await sendWorkerVerificationEmail({
+    apiKey: c.env.RESEND_API_KEY,
+    from: c.env.RESEND_FROM_EMAIL,
+    email: cleanEmail,
+    name: cleanName,
+    url: verifyLink
+  });
 
   return c.json({
-    data: {
-      user: {
-        id: userId,
-        name: cleanName,
-        email: cleanEmail,
-        emailVerified: false
-      }
+    token: null,
+    user: {
+      id: userId,
+      name: cleanName,
+      email: cleanEmail,
+      emailVerified: false,
+      image: null
     }
   });
 });
 
 app.get('/verify-email', async (c) => {
   const token = c.req.query('token');
-  const callbackURL = c.req.query('callbackURL') || '/verify-email?status=verified';
+  const origin = getRequestOrigin(c);
+  const callbackURL = sanitizeRedirectUrl(c.req.query('callbackURL') || '/verify-email?status=verified', origin);
+
   if (!token) {
-    return c.json({ error: { message: 'Verification token required' } }, 400);
+    return c.redirect(`${origin}/verify-email?status=error&error=${encodeURIComponent('Verification token required')}`);
   }
+
   const db = c.env.DB;
   const now = new Date().toISOString();
   const record = await db.prepare('SELECT * FROM "verification" WHERE value = ? AND expiresAt > ?').bind(token, now).first<any>();
   if (!record) {
-    return c.json({ error: { message: 'Invalid or expired verification token' } }, 400);
+    return c.redirect(`${origin}/verify-email?status=error&error=${encodeURIComponent('Invalid or expired verification token')}`);
   }
 
   await db.batch([
@@ -177,10 +234,221 @@ app.get('/verify-email', async (c) => {
     db.prepare('DELETE FROM "verification" WHERE id = ?').bind(record.id)
   ]);
 
-  if (callbackURL) {
-    return c.redirect(callbackURL);
+  // Auto sign-in after verification
+  const verifiedUser = await db.prepare('SELECT id FROM "user" WHERE email = ?').bind(record.identifier).first<{ id: string }>();
+  if (verifiedUser) {
+    const sessionToken = crypto.randomUUID();
+    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    await db.prepare(
+      'INSERT INTO "session" (id, expiresAt, token, createdAt, updatedAt, userId) VALUES (?, ?, ?, ?, ?, ?)'
+    ).bind(crypto.randomUUID(), expiresAt, sessionToken, now, now, verifiedUser.id).run();
+
+    const isSecure = origin.startsWith('https://');
+    c.header('Set-Cookie', buildSessionCookie(sessionToken, isSecure));
   }
-  return c.json({ success: true, message: 'Email verified successfully' });
+
+  return c.redirect(callbackURL);
+});
+
+app.post('/sign-in/social', async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const provider = String(body.provider || '').toLowerCase();
+
+  if (provider !== 'google') {
+    return c.json({ message: `Unsupported social provider: ${provider}`, code: 'PROVIDER_NOT_FOUND' }, 400);
+  }
+
+  const clientId = c.env.GOOGLE_CLIENT_ID?.trim();
+  const clientSecret = c.env.GOOGLE_CLIENT_SECRET?.trim();
+  if (!clientId || !clientSecret) {
+    return c.json({
+      message: 'Google OAuth is not configured on this Worker deployment (missing GOOGLE_CLIENT_ID or GOOGLE_CLIENT_SECRET).',
+      code: 'OAUTH_NOT_CONFIGURED'
+    }, 400);
+  }
+
+  const origin = getRequestOrigin(c);
+  const callbackURL = sanitizeRedirectUrl(body.callbackURL, origin);
+  const errorCallbackURL = sanitizeRedirectUrl(body.errorCallbackURL, origin);
+
+  const state = crypto.randomUUID();
+  const { codeVerifier, codeChallenge } = await generatePkce();
+  const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+  const now = new Date().toISOString();
+
+  await c.env.DB.prepare(
+    'INSERT INTO "verification" (id, identifier, value, expiresAt, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)'
+  ).bind(
+    crypto.randomUUID(),
+    `oauth_google_${state}`,
+    JSON.stringify({ callbackURL, errorCallbackURL, codeVerifier }),
+    expiresAt,
+    now,
+    now
+  ).run();
+
+  const redirectUri = `${origin}/api/auth/callback/google`;
+  const params = new URLSearchParams({
+    response_type: 'code',
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    scope: 'openid email profile',
+    state,
+    code_challenge: codeChallenge,
+    code_challenge_method: 'S256',
+    access_type: 'offline',
+    prompt: 'select_account'
+  });
+
+  return c.json({
+    url: `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`,
+    redirect: true
+  });
+});
+
+app.get('/callback/google', async (c) => {
+  const origin = getRequestOrigin(c);
+  const code = c.req.query('code');
+  const state = c.req.query('state');
+  const oauthError = c.req.query('error');
+
+  if (oauthError || !code || !state) {
+    const errMsg = oauthError || 'Missing authorization code or state from Google';
+    return c.redirect(`${origin}/?auth_error=${encodeURIComponent(errMsg)}`);
+  }
+
+  const db = c.env.DB;
+  const now = new Date().toISOString();
+  const stateKey = `oauth_google_${state}`;
+
+  const verificationRecord = await db.prepare(
+    'SELECT * FROM "verification" WHERE identifier = ? AND expiresAt > ?'
+  ).bind(stateKey, now).first<any>();
+
+  if (!verificationRecord) {
+    return c.redirect(`${origin}/?auth_error=${encodeURIComponent('Invalid or expired Google login session. Please try again.')}`);
+  }
+
+  await db.prepare('DELETE FROM "verification" WHERE id = ?').bind(verificationRecord.id).run();
+
+  let statePayload: { callbackURL?: string; errorCallbackURL?: string; codeVerifier?: string } = {};
+  try {
+    statePayload = JSON.parse(verificationRecord.value);
+  } catch {}
+
+  const successRedirect = sanitizeRedirectUrl(statePayload.callbackURL, origin);
+  const errorRedirect = sanitizeRedirectUrl(statePayload.errorCallbackURL, origin);
+
+  const clientId = c.env.GOOGLE_CLIENT_ID?.trim();
+  const clientSecret = c.env.GOOGLE_CLIENT_SECRET?.trim();
+  if (!clientId || !clientSecret) {
+    return c.redirect(`${errorRedirect}?auth_error=${encodeURIComponent('Google OAuth secrets missing')}`);
+  }
+
+  try {
+    const redirectUri = `${origin}/api/auth/callback/google`;
+    const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        code,
+        client_id: clientId,
+        client_secret: clientSecret,
+        redirect_uri: redirectUri,
+        grant_type: 'authorization_code',
+        ...(statePayload.codeVerifier ? { code_verifier: statePayload.codeVerifier } : {})
+      }).toString()
+    });
+
+    const tokenData: any = await tokenRes.json().catch(() => ({}));
+    if (!tokenRes.ok || !tokenData.access_token) {
+      console.error('[Google OAuth Token Error]:', tokenData);
+      return c.redirect(`${origin}/?auth_error=${encodeURIComponent(tokenData.error_description || 'Google token exchange failed')}`);
+    }
+
+    const userInfoRes = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+      headers: { Authorization: `Bearer ${tokenData.access_token}` }
+    });
+
+    const profile: any = await userInfoRes.json().catch(() => ({}));
+    if (!userInfoRes.ok || !profile.email) {
+      console.error('[Google UserInfo Error]:', profile);
+      return c.redirect(`${origin}/?auth_error=${encodeURIComponent('Could not read Google account email')}`);
+    }
+
+    const cleanEmail = String(profile.email).toLowerCase().trim();
+    const displayName = String(profile.name || cleanEmail.split('@')[0]).trim();
+    const picture = profile.picture ? String(profile.picture) : null;
+    const googleSub = String(profile.sub || cleanEmail);
+
+    let existingUser = await db.prepare('SELECT id, name, image FROM "user" WHERE email = ?').bind(cleanEmail).first<any>();
+    let userId: string;
+
+    if (existingUser) {
+      userId = existingUser.id;
+      await db.batch([
+        db.prepare('UPDATE "user" SET "emailVerified" = 1, name = COALESCE(NULLIF(name, \'\'), ?), image = COALESCE(image, ?), updatedAt = ? WHERE id = ?')
+          .bind(displayName, picture, now, userId),
+        db.prepare('INSERT OR IGNORE INTO users (id, name, email, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
+          .bind(userId, existingUser.name || displayName, cleanEmail, now, now),
+        db.prepare('INSERT OR IGNORE INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+          .bind(`set_${userId}`, userId, '12h', 'dark', 1, now)
+      ]);
+    } else {
+      userId = `usr_${crypto.randomUUID()}`;
+      await db.batch([
+        db.prepare('INSERT INTO "user" (id, name, email, "emailVerified", image, createdAt, updatedAt) VALUES (?, ?, ?, 1, ?, ?, ?)')
+          .bind(userId, displayName, cleanEmail, picture, now, now),
+        db.prepare('INSERT OR IGNORE INTO users (id, name, email, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
+          .bind(userId, displayName, cleanEmail, now, now),
+        db.prepare('INSERT OR IGNORE INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+          .bind(`set_${userId}`, userId, '12h', 'dark', 1, now)
+      ]);
+    }
+
+    const existingGoogleAccount = await db.prepare(
+      'SELECT id FROM "account" WHERE userId = ? AND providerId = \'google\''
+    ).bind(userId).first<{ id: string }>();
+
+    if (existingGoogleAccount) {
+      await db.prepare(
+        'UPDATE "account" SET accessToken = ?, refreshToken = COALESCE(?, refreshToken), idToken = ?, updatedAt = ? WHERE id = ?'
+      ).bind(
+        tokenData.access_token || null,
+        tokenData.refresh_token || null,
+        tokenData.id_token || null,
+        now,
+        existingGoogleAccount.id
+      ).run();
+    } else {
+      await db.prepare(
+        'INSERT INTO "account" (id, accountId, providerId, userId, accessToken, refreshToken, idToken, scope, createdAt, updatedAt) VALUES (?, ?, \'google\', ?, ?, ?, ?, ?, ?, ?)'
+      ).bind(
+        crypto.randomUUID(),
+        googleSub,
+        userId,
+        tokenData.access_token || null,
+        tokenData.refresh_token || null,
+        tokenData.id_token || null,
+        tokenData.scope || 'openid email profile',
+        now,
+        now
+      ).run();
+    }
+
+    const sessionToken = crypto.randomUUID();
+    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    await db.prepare(
+      'INSERT INTO "session" (id, expiresAt, token, createdAt, updatedAt, userId) VALUES (?, ?, ?, ?, ?, ?)'
+    ).bind(crypto.randomUUID(), expiresAt, sessionToken, now, now, userId).run();
+
+    const isSecure = origin.startsWith('https://');
+    c.header('Set-Cookie', buildSessionCookie(sessionToken, isSecure));
+    return c.redirect(successRedirect);
+  } catch (err: any) {
+    console.error('[Google OAuth Callback Exception]:', err);
+    return c.redirect(`${origin}/?auth_error=${encodeURIComponent('Google authentication failed')}`);
+  }
 });
 
 app.post('/sign-out', async (c) => {
@@ -194,7 +462,8 @@ app.post('/sign-out', async (c) => {
       await c.env.DB.prepare('DELETE FROM "session" WHERE token = ?').bind(token).run();
     }
   }
-  c.header('Set-Cookie', 'better-auth.session_token=; Path=/; HttpOnly; Max-Age=0');
+  const isSecure = getRequestOrigin(c).startsWith('https://');
+  c.header('Set-Cookie', buildSessionCookie('', isSecure, 0));
   return c.json({ success: true });
 });
 
@@ -214,31 +483,43 @@ app.get('/get-session', async (c) => {
 
 app.post('/forget-password', async (c) => {
   const { email, redirectTo } = await c.req.json().catch(() => ({}));
-  if (!email) return c.json({ error: { message: 'Email required' } }, 400);
+  if (!email) return c.json({ message: 'Email required', code: 'BAD_REQUEST' }, 400);
   const db = c.env.DB;
   const cleanEmail = String(email).toLowerCase().trim();
   const user = await db.prepare('SELECT id, name FROM "user" WHERE email = ?').bind(cleanEmail).first<any>();
   if (user) {
     const resetToken = crypto.randomUUID();
     const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    const now = new Date().toISOString();
     await db.prepare('INSERT INTO "verification" (id, identifier, value, expiresAt, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)')
-      .bind(crypto.randomUUID(), cleanEmail, resetToken, expiresAt, new Date().toISOString(), new Date().toISOString()).run();
-    const resetLink = `${redirectTo || (c.env.FRONTEND_URL || 'http://localhost:5173') + '/reset-password'}?token=${resetToken}`;
-    console.log(`[Password Reset Email] To: ${cleanEmail} Link: ${resetLink}`);
+      .bind(crypto.randomUUID(), cleanEmail, resetToken, expiresAt, now, now).run();
+
+    const origin = getRequestOrigin(c);
+    const baseRedirect = redirectTo ? sanitizeRedirectUrl(redirectTo, origin) : `${origin}/reset-password`;
+    const separator = baseRedirect.includes('?') ? '&' : '?';
+    const resetLink = `${baseRedirect}${separator}token=${encodeURIComponent(resetToken)}`;
+
+    await sendWorkerPasswordResetEmail({
+      apiKey: c.env.RESEND_API_KEY,
+      from: c.env.RESEND_FROM_EMAIL,
+      email: cleanEmail,
+      name: user.name,
+      url: resetLink
+    });
   }
-  return c.json({ data: { status: true } });
+  return c.json({ status: true });
 });
 
 app.post('/reset-password', async (c) => {
   const { newPassword, token } = await c.req.json().catch(() => ({}));
-  if (!newPassword || newPassword.length < 6 || !token) {
-    return c.json({ error: { message: 'New password (min 6 chars) and token required' } }, 400);
+  if (!newPassword || String(newPassword).length < 6 || !token) {
+    return c.json({ message: 'New password (min 6 chars) and token required', code: 'BAD_REQUEST' }, 400);
   }
   const db = c.env.DB;
   const now = new Date().toISOString();
   const record = await db.prepare('SELECT * FROM "verification" WHERE value = ? AND expiresAt > ?').bind(token, now).first<any>();
   if (!record) {
-    return c.json({ error: { message: 'Invalid or expired reset token' } }, 400);
+    return c.json({ message: 'Invalid or expired reset token', code: 'INVALID_TOKEN' }, 400);
   }
 
   const passwordHash = await bcrypt.hash(newPassword, 10);
@@ -248,22 +529,35 @@ app.post('/reset-password', async (c) => {
     db.prepare('DELETE FROM "verification" WHERE id = ?').bind(record.id)
   ]);
 
-  return c.json({ data: { status: true } });
+  return c.json({ status: true });
 });
 
 app.post('/send-verification-email', async (c) => {
   const { email, callbackURL } = await c.req.json().catch(() => ({}));
-  if (!email) return c.json({ error: { message: 'Email required' } }, 400);
+  if (!email) return c.json({ message: 'Email required', code: 'BAD_REQUEST' }, 400);
   const db = c.env.DB;
   const cleanEmail = String(email).toLowerCase().trim();
+  const existingUser = await db.prepare('SELECT id, name FROM "user" WHERE email = ?').bind(cleanEmail).first<any>();
+
   const token = crypto.randomUUID();
   const expires = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+  const now = new Date().toISOString();
   await db.prepare('INSERT INTO "verification" (id, identifier, value, expiresAt, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)')
-    .bind(crypto.randomUUID(), cleanEmail, token, expires, new Date().toISOString(), new Date().toISOString()).run();
-  const baseUrl = c.env.FRONTEND_URL || c.env.BETTER_AUTH_URL || 'http://localhost:5000';
-  const verifyLink = `${baseUrl}/api/auth/verify-email?token=${token}&callbackURL=${encodeURIComponent(callbackURL || (baseUrl + '/verify-email?status=verified'))}`;
-  console.log(`[Resend Verification Email] To: ${cleanEmail} Link: ${verifyLink}`);
-  return c.json({ data: { status: true } });
+    .bind(crypto.randomUUID(), cleanEmail, token, expires, now, now).run();
+
+  const origin = getRequestOrigin(c);
+  const targetCallback = callbackURL ? sanitizeRedirectUrl(callbackURL, origin) : `${origin}/verify-email?status=verified`;
+  const verifyLink = `${origin}/api/auth/verify-email?token=${encodeURIComponent(token)}&callbackURL=${encodeURIComponent(targetCallback)}`;
+
+  await sendWorkerVerificationEmail({
+    apiKey: c.env.RESEND_API_KEY,
+    from: c.env.RESEND_FROM_EMAIL,
+    email: cleanEmail,
+    name: existingUser?.name,
+    url: verifyLink
+  });
+
+  return c.json({ status: true });
 });
 
 // ==========================================
@@ -425,6 +719,8 @@ app.get('/me', requireAuth, async (c) => {
 });
 
 app.post('/logout', async (c) => {
+  const isSecure = getRequestOrigin(c).startsWith('https://');
+  c.header('Set-Cookie', buildSessionCookie('', isSecure, 0));
   return c.json({ success: true, data: { message: 'Logged out successfully' } });
 });
 

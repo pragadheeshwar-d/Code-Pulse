@@ -16,8 +16,8 @@ app.use('*', async (c, next) => {
     try {
       await initializeDatabase(c.env.DB);
       dbInitialized = true;
-    } catch {
-      // Ignored if tables already present
+    } catch (err) {
+      console.error('[DB Init Error]:', err);
     }
   }
   await next();
