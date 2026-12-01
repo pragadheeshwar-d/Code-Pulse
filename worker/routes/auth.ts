@@ -390,17 +390,21 @@ app.get('/callback/google', async (c) => {
         db.prepare('UPDATE "user" SET "emailVerified" = 1, name = COALESCE(NULLIF(name, \'\'), ?), image = COALESCE(image, ?), updatedAt = ? WHERE id = ?')
           .bind(displayName, picture, now, userId),
         db.prepare('INSERT OR IGNORE INTO users (id, name, email, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
-          .bind(userId, existingUser.name || displayName, cleanEmail, now, now),
-        db.prepare('INSERT OR IGNORE INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
-          .bind(`set_${userId}`, userId, '12h', 'dark', 1, now)
+          .bind(userId, existingUser.name || displayName, cleanEmail, now, now)
       ]);
+      const hasUsersRow = await db.prepare('SELECT id FROM users WHERE id = ?').bind(userId).first();
+      if (hasUsersRow) {
+        await db.prepare('INSERT OR IGNORE INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+          .bind(`set_${userId}`, userId, '12h', 'dark', 1, now).run();
+      }
     } else {
-      userId = `usr_${crypto.randomUUID()}`;
+      const legacyUser = await db.prepare('SELECT id, name FROM users WHERE email = ?').bind(cleanEmail).first<{ id: string; name: string }>();
+      userId = legacyUser ? legacyUser.id : `usr_${crypto.randomUUID()}`;
       await db.batch([
-        db.prepare('INSERT INTO "user" (id, name, email, "emailVerified", image, createdAt, updatedAt) VALUES (?, ?, ?, 1, ?, ?, ?)')
+        db.prepare('INSERT OR IGNORE INTO "user" (id, name, email, "emailVerified", image, createdAt, updatedAt) VALUES (?, ?, ?, 1, ?, ?, ?)')
           .bind(userId, displayName, cleanEmail, picture, now, now),
         db.prepare('INSERT OR IGNORE INTO users (id, name, email, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
-          .bind(userId, displayName, cleanEmail, now, now),
+          .bind(userId, legacyUser?.name || displayName, cleanEmail, now, now),
         db.prepare('INSERT OR IGNORE INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
           .bind(`set_${userId}`, userId, '12h', 'dark', 1, now)
       ]);
@@ -447,7 +451,8 @@ app.get('/callback/google', async (c) => {
     return c.redirect(successRedirect);
   } catch (err: any) {
     console.error('[Google OAuth Callback Exception]:', err);
-    return c.redirect(`${origin}/?auth_error=${encodeURIComponent('Google authentication failed')}`);
+    const reason = err?.message ? `Google authentication failed: ${err.message}` : 'Google authentication failed';
+    return c.redirect(`${origin}/?auth_error=${encodeURIComponent(reason)}`);
   }
 });
 
