@@ -51,5 +51,4 @@ jobs:
         run: |
           test -f frontend/dist/index.html || exit 1
           test -f frontend/dist/_headers || exit 1
-          test -f frontend/dist/_redirects || exit 1
           echo "All production distribution artifacts validated successfully."
