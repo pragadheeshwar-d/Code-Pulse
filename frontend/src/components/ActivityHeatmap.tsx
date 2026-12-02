@@ -24,7 +24,8 @@ export const ActivityHeatmap: React.FC<ActivityHeatmapProps> = ({
     { id: 'leetcode', label: 'LeetCode' },
     { id: 'codechef', label: 'CodeChef' },
     { id: 'geeksforgeeks', label: 'GFG' },
-    { id: 'codeforces', label: 'Codeforces' }
+    { id: 'codeforces', label: 'Codeforces' },
+    { id: 'atcoder', label: 'AtCoder' }
   ];
 
   // Auto-scroll to end (current date) on initial render for mobile

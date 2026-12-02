@@ -1,6 +1,33 @@
 import { D1Database } from '@cloudflare/workers-types';
 import { PlatformType, StatSnapshot } from '../types';
 
+export const ATCODER_INDEX_CATEGORIES = [
+  'AtCoder A',
+  'AtCoder B',
+  'AtCoder C',
+  'AtCoder D',
+  'AtCoder E',
+  'AtCoder F',
+  'AtCoder G',
+  'AtCoder H'
+] as const;
+
+export function classifyAtCoderProblemIndex(identifier?: string | null): string {
+  if (!identifier || typeof identifier !== 'string') return 'Other';
+  const trimmed = identifier.trim();
+  if (!trimmed) return 'Other';
+
+  const segment = trimmed.includes('/')
+    ? trimmed.split('?')[0].split('#')[0].replace(/\/+$/, '').split('/').pop() || ''
+    : trimmed;
+
+  const match = segment.match(/(?:_|-)([a-hA-H])$/);
+  if (match && match[1]) {
+    return `AtCoder ${match[1].toUpperCase()}`;
+  }
+  return 'Other';
+}
+
 export class AnalyticsService {
   constructor(private db: D1Database) {}
 
@@ -350,25 +377,58 @@ export class AnalyticsService {
 
   async getRecentActivity(userId: string, limit: number) {
     const { results: problems } = await this.db.prepare(`
-      SELECT p.platform, p.title, p.difficulty, up.solved_at as date, p.url
+      SELECT p.platform, p.external_problem_id, p.slug, p.title, p.difficulty, p.topic, up.solved_at as date, p.url
       FROM user_problems up
       JOIN problems p ON up.problem_id = p.id
-      JOIN platform_accounts pa ON pa.user_id = up.user_id AND pa.platform = p.platform AND pa.connection_status = 'connected'
+      JOIN platform_accounts pa ON pa.user_id = up.user_id AND pa.platform = p.platform AND pa.connection_status != 'disconnected' AND pa.is_verified = 1
       WHERE up.user_id = ?
       ORDER BY up.solved_at DESC
       LIMIT ?
-    `).bind(userId, limit).all();
+    `).bind(userId, limit).all<any>();
 
-    return problems;
+    return problems.map(row => ({
+      ...row,
+      atcoder_category: row.platform === 'atcoder'
+        ? classifyAtCoderProblemIndex(row.external_problem_id || row.slug || row.url)
+        : undefined
+    }));
+  }
+
+  async getAtCoderIndexCounts(userId: string): Promise<{ total: number; categories: Array<{ category: string; count: number }> }> {
+    const { results: rows } = await this.db.prepare(`
+      SELECT DISTINCT p.id, p.external_problem_id, p.slug, p.url
+      FROM user_problems up
+      JOIN problems p ON up.problem_id = p.id
+      JOIN platform_accounts pa ON pa.user_id = up.user_id AND pa.platform = p.platform AND pa.connection_status != 'disconnected' AND pa.is_verified = 1
+      WHERE up.user_id = ? AND p.platform = 'atcoder'
+    `).bind(userId).all<{ id: string; external_problem_id: string; slug?: string; url?: string }>();
+
+    const counts: Record<string, number> = {};
+    for (const row of rows) {
+      const cat = classifyAtCoderProblemIndex(row.external_problem_id || row.slug || row.url);
+      counts[cat] = (counts[cat] || 0) + 1;
+    }
+
+    const categories: Array<{ category: string; count: number }> = [];
+    for (const cat of ATCODER_INDEX_CATEGORIES) {
+      if (counts[cat] > 0) {
+        categories.push({ category: cat, count: counts[cat] });
+      }
+    }
+    if (counts['Other'] > 0) {
+      categories.push({ category: 'Other', count: counts['Other'] });
+    }
+
+    return { total: rows.length, categories };
   }
 
   async getContests(userId: string, limit: number = 50) {
     const { results: contests } = await this.db.prepare(`
       SELECT c.platform, c.name, c.contest_date, c.url,
-             cr.rank, cr.problems_solved, cr.rating_before, cr.rating_after, cr.rating_change
+             cr.rank, cr.problems_solved, cr.rating_before, cr.rating_after, cr.rating_change, cr.performance
       FROM contest_results cr
       JOIN contests c ON cr.contest_id = c.id
-      JOIN platform_accounts pa ON pa.user_id = cr.user_id AND pa.platform = c.platform AND pa.connection_status = 'connected'
+      JOIN platform_accounts pa ON pa.user_id = cr.user_id AND pa.platform = c.platform AND pa.connection_status != 'disconnected'
       WHERE cr.user_id = ?
       ORDER BY c.contest_date DESC
       LIMIT ?
@@ -418,6 +478,7 @@ export class AnalyticsService {
       const platformName = topP === 'leetcode' ? 'LeetCode'
         : topP === 'codechef' ? 'CodeChef'
         : topP === 'geeksforgeeks' ? 'GeeksforGeeks'
+        : topP === 'atcoder' ? 'AtCoder'
         : 'Codeforces';
       insights.push(`Your most active platform this month was ${platformName} with ${platformActivity[0].solved} problems solved.`);
     }

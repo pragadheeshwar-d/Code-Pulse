@@ -76,6 +76,14 @@ export const PLATFORM_CONFIG: Record<
     bg: 'rgba(34, 197, 94, 0.1)',
     text: '#22C55E',
     border: 'rgba(34, 197, 94, 0.3)'
+  },
+  atcoder: {
+    name: 'AtCoder',
+    stroke: '#A78BFA',
+    fill: 'rgba(167, 139, 250, 0.25)',
+    bg: 'rgba(167, 139, 250, 0.1)',
+    text: '#A78BFA',
+    border: 'rgba(167, 139, 250, 0.3)'
   }
 };
 

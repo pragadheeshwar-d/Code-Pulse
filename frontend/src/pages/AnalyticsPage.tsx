@@ -3,7 +3,8 @@ import { Sparkles, BarChart2, PieChart, Layers } from 'lucide-react';
 import { ProblemsChart } from '../components/ProblemsChart';
 import { DifficultyChart } from '../components/DifficultyChart';
 import { TopicList } from '../components/TopicList';
-import { ChartPoint, DifficultyData, TopicData } from '../types';
+import { ChartPoint, DifficultyData, TopicData, PlatformCardData } from '../types';
+import { PlatformIcon } from '../components/PlatformIcon';
 
 interface AnalyticsPageProps {
   chartData: ChartPoint[];
@@ -12,6 +13,7 @@ interface AnalyticsPageProps {
   difficultyData: DifficultyData;
   topicsData: TopicData[];
   insights: string[];
+  platforms?: PlatformCardData[];
   anyConnected: boolean;
   onConnectClick: () => void;
 }
@@ -23,6 +25,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
   difficultyData,
   topicsData,
   insights,
+  platforms = [],
   anyConnected,
   onConnectClick
 }) => {
@@ -77,7 +80,67 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
         <TopicList topics={topicsData} />
       </div>
 
-      {/* 4. Verified Analytical Insights */}
+      {/* 4. Platform Comparison */}
+      {platforms.some(p => p.connected && p.stats) && (
+        <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-4">
+          <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center gap-2">
+              <BarChart2 className="w-4 h-4 text-[var(--accent)]" />
+              <h3 className="font-semibold text-xs font-mono uppercase tracking-wider text-[var(--text)]">
+                Platform Comparison
+              </h3>
+            </div>
+            <span className="text-[10px] font-mono text-[var(--muted)]">
+              Unique solved per platform
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead>
+                <tr className="border-b border-[var(--border)] text-[var(--muted)] font-mono">
+                  <th className="py-2 pr-3 font-medium">Platform</th>
+                  <th className="py-2 px-3 font-medium text-right">Unique Solved</th>
+                  <th className="py-2 px-3 font-medium text-right">Accepted Subs</th>
+                  <th className="py-2 px-3 font-medium text-right">Contests</th>
+                  <th className="py-2 px-3 font-medium text-right">Rating / Max</th>
+                  <th className="py-2 pl-3 font-medium text-right">Accuracy</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-subtle)]">
+                {platforms.filter(p => p.connected && p.stats).map(p => (
+                  <tr key={p.platform} className="hover:bg-[var(--bg)]/50 transition-colors">
+                    <td className="py-2.5 pr-3">
+                      <div className="flex items-center gap-2">
+                        <PlatformIcon platform={p.platform} className="w-4 h-4" />
+                        <span className="font-semibold capitalize text-[var(--text)]">{p.platform}</span>
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono font-bold text-[var(--text)]">
+                      {p.stats?.total_solved ?? 0}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono text-[var(--text)]">
+                      {p.stats?.accepted_submissions ?? p.accepted_submissions ?? '—'}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono text-[var(--text)]">
+                      {p.stats?.contest_count ?? p.contest_count ?? 0}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono text-[var(--text)]">
+                      {p.stats?.rating !== null && p.stats?.rating !== undefined
+                        ? `${p.stats.rating}${(p.stats.highest_rating ?? p.highest_rating) ? ` / ${p.stats.highest_rating ?? p.highest_rating}` : ''}`
+                        : '—'}
+                    </td>
+                    <td className="py-2.5 pl-3 text-right font-mono text-[var(--accent)]">
+                      {p.stats?.accuracy !== null && p.stats?.accuracy !== undefined ? `${p.stats.accuracy}%` : '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* 5. Verified Analytical Insights */}
       <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-4">
         <div className="flex items-center gap-2 mb-3">
           <Sparkles className="w-4 h-4 text-[var(--accent)]" />

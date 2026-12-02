@@ -3,13 +3,15 @@ import { LeetCodeCollector } from './leetcode.collector.js';
 import { CodeforcesCollector } from './codeforces.collector.js';
 import { CodeChefCollector } from './codechef.collector.js';
 import { GeeksforGeeksCollector } from './geeksforgeeks.collector.js';
+import { AtCoderCollector } from './atcoder.collector.js';
 import { PlatformType } from '../types/index.js';
 
 const collectors: Record<PlatformType, BaseCollector> = {
   leetcode: new LeetCodeCollector(),
   codeforces: new CodeforcesCollector(),
   codechef: new CodeChefCollector(),
-  geeksforgeeks: new GeeksforGeeksCollector()
+  geeksforgeeks: new GeeksforGeeksCollector(),
+  atcoder: new AtCoderCollector()
 };
 
 export function getCollector(platform: PlatformType): BaseCollector {
@@ -25,5 +27,6 @@ export {
   LeetCodeCollector,
   CodeforcesCollector,
   CodeChefCollector,
-  GeeksforGeeksCollector
+  GeeksforGeeksCollector,
+  AtCoderCollector
 };

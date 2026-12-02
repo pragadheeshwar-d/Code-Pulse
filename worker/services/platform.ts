@@ -23,12 +23,15 @@ export function extractUsername(platform: PlatformType, input: string): string {
     } else if (platform === 'geeksforgeeks') {
       const match = val.match(/geeksforgeeks\.org\/(?:profile|user)\/([^/]+)/i);
       if (match && match[1]) return match[1].trim();
+    } else if (platform === 'atcoder') {
+      const match = val.match(/atcoder\.jp\/users\/([^/]+)/i);
+      if (match && match[1]) return match[1].trim();
     }
 
     const segments = val.split('/').filter(Boolean);
     if (segments.length > 0) {
       const last = segments[segments.length - 1].trim();
-      const reserved = ['u', 'profile', 'users', 'user', 'practice', 'leetcode', 'codechef', 'codeforces', 'geeksforgeeks', 'www'];
+      const reserved = ['u', 'profile', 'users', 'user', 'practice', 'leetcode', 'codechef', 'codeforces', 'geeksforgeeks', 'atcoder', 'www'];
       if (last && !reserved.includes(last.toLowerCase())) {
         return last;
       }
@@ -49,6 +52,8 @@ export function getCanonicalProfileUrl(platform: PlatformType, username: string)
       return `https://www.codechef.com/users/${handle}`;
     case 'geeksforgeeks':
       return `https://www.geeksforgeeks.org/profile/${handle}`;
+    case 'atcoder':
+      return `https://atcoder.jp/users/${handle}`;
     default:
       return `https://${platform}.com/${handle}`;
   }
@@ -169,7 +174,7 @@ export class PlatformService {
   }
 
   async getPlatformAccountsWithStats(userId: string) {
-    const platforms: PlatformType[] = ['leetcode', 'codechef', 'codeforces', 'geeksforgeeks'];
+    const platforms: PlatformType[] = ['leetcode', 'codechef', 'codeforces', 'geeksforgeeks', 'atcoder'];
     
     const { results: accounts } = await this.db.prepare(`
       SELECT * FROM platform_accounts WHERE user_id = ?
@@ -206,11 +211,28 @@ export class PlatformService {
           username: acc.username,
           profile_url: acc.profile_url || getCanonicalProfileUrl(p, acc.username),
           last_synced_at: acc.last_synced_at,
+          last_attempted_sync_at: acc.last_attempted_sync_at || null,
+          sync_status: acc.sync_status || 'idle',
           connection_status: acc.connection_status,
           is_verified: Boolean(acc.is_verified === 1),
           verified_at: acc.verified_at || null,
           last_error: acc.last_error || null,
-          stats: statsObj
+          highest_rating: acc.highest_rating ?? statsObj?.highest_rating ?? null,
+          current_rank: acc.current_rank ?? null,
+          max_rank: acc.max_rank ?? null,
+          rating_color: acc.rating_color ?? null,
+          contest_count: acc.contest_count ?? statsObj?.contest_count ?? 0,
+          accepted_submissions: acc.accepted_submissions ?? statsObj?.accepted_submissions ?? 0,
+          data_completeness: acc.data_completeness ? (() => { try { return JSON.parse(acc.data_completeness); } catch { return null; } })() : null,
+          stats: statsObj ? {
+            ...statsObj,
+            highest_rating: statsObj.highest_rating ?? acc.highest_rating ?? null,
+            current_rank: acc.current_rank ?? null,
+            max_rank: acc.max_rank ?? null,
+            rating_color: acc.rating_color ?? null,
+            contest_count: statsObj.contest_count ?? acc.contest_count ?? 0,
+            accepted_submissions: statsObj.accepted_submissions ?? acc.accepted_submissions ?? 0
+          } : null
         });
       } else {
         results.push({

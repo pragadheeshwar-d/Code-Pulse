@@ -1,0 +1,361 @@
+import { BaseCollector, CollectorFetchOptions } from './base.collector.js';
+import { NormalizedProfileData, NormalizedProblem, NormalizedContest, NormalizedActivity } from '../types/index.js';
+
+interface KenkooooSubmission {
+  id: number;
+  epoch_second: number;
+  problem_id: string;
+  contest_id: string;
+  user_id: string;
+  language: string;
+  point: number;
+  length: number;
+  result: string;
+  execution_time?: number;
+}
+
+interface AtCoderHistoryEntry {
+  IsRated: boolean;
+  Place: number;
+  OldRating: number;
+  NewRating: number;
+  Performance: number;
+  InnerPerformance?: number;
+  ContestScreenName: string;
+  ContestName: string;
+  ContestNameEn?: string;
+  EndTime: string;
+}
+
+interface ProblemModelEntry {
+  difficulty?: number;
+}
+
+// In-memory TTL cache for problem difficulty models (shared across requests)
+let cachedProblemModels: Record<string, ProblemModelEntry> | null = null;
+let cachedProblemModelsAt = 0;
+const MODELS_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+
+export function getAtCoderRatingColor(rating: number | null): string {
+  if (rating === null || rating === undefined) return 'Unrated';
+  if (rating < 400) return 'Gray';
+  if (rating < 800) return 'Brown';
+  if (rating < 1200) return 'Green';
+  if (rating < 1600) return 'Cyan';
+  if (rating < 2000) return 'Blue';
+  if (rating < 2400) return 'Yellow';
+  if (rating < 2800) return 'Orange';
+  return 'Red';
+}
+
+export function clearAtCoderModelsCache(): void {
+  cachedProblemModels = null;
+  cachedProblemModelsAt = 0;
+}
+
+export class AtCoderCollector extends BaseCollector {
+  readonly platform = 'atcoder' as const;
+
+  async validateUsername(username: string): Promise<boolean> {
+    const clean = username.trim();
+    if (!clean || !/^[A-Za-z0-9_]{1,32}$/.test(clean)) {
+      return false;
+    }
+
+    try {
+      const profileRes = await this.fetchWithRetry(`https://atcoder.jp/users/${encodeURIComponent(clean)}`, {}, 8000, 1);
+      if (profileRes.status === 404) return false;
+      if (profileRes.ok) return true;
+
+      const historyUrl = `https://atcoder.jp/users/${encodeURIComponent(clean)}/history/json`;
+      const res = await this.fetchWithRetry(historyUrl, {}, 8000, 1);
+      if (res.status === 404) return false;
+      if (res.ok) {
+        const data = await res.json();
+        return Array.isArray(data);
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
+  private async getProblemModels(): Promise<Record<string, ProblemModelEntry> | null> {
+    const now = Date.now();
+    if (cachedProblemModels && now - cachedProblemModelsAt < MODELS_CACHE_TTL_MS) {
+      return cachedProblemModels;
+    }
+
+    try {
+      const res = await this.fetchWithTimeout('https://kenkoooo.com/atcoder/resources/problem-models.json', {}, 6000);
+      if (!res.ok) return cachedProblemModels;
+      const json: any = await res.json();
+      if (json && typeof json === 'object' && !Array.isArray(json)) {
+        cachedProblemModels = json;
+        cachedProblemModelsAt = now;
+        return cachedProblemModels;
+      }
+    } catch {
+      // Non-fatal: difficulty will be marked 'Other' when unavailable
+    }
+    return cachedProblemModels;
+  }
+
+  private mapDifficulty(rawDiff?: number): 'Easy' | 'Medium' | 'Hard' | 'Other' {
+    if (typeof rawDiff !== 'number' || !Number.isFinite(rawDiff)) return 'Other';
+    if (rawDiff < 800) return 'Easy';
+    if (rawDiff < 1600) return 'Medium';
+    return 'Hard';
+  }
+
+  private getContestCategory(contestId: string): string {
+    const lower = (contestId || '').toLowerCase();
+    if (lower.startsWith('abc')) return 'AtCoder Beginner Contest';
+    if (lower.startsWith('arc')) return 'AtCoder Regular Contest';
+    if (lower.startsWith('agc')) return 'AtCoder Grand Contest';
+    if (lower.startsWith('ahc')) return 'AtCoder Heuristic Contest';
+    return 'AtCoder Other';
+  }
+
+  async fetchProfile(username: string, options?: CollectorFetchOptions): Promise<NormalizedProfileData> {
+    const clean = username.trim();
+    if (!clean) {
+      throw new Error('AtCoder username is required.');
+    }
+
+    // 1. Fetch official contest & rating history
+    const historyUrl = `https://atcoder.jp/users/${encodeURIComponent(clean)}/history/json`;
+    const historyRes = await this.fetchWithRetry(historyUrl, {}, 10000, 2);
+    if (historyRes.status === 404) {
+      throw new Error(`AtCoder user '${clean}' not found.`);
+    }
+    if (!historyRes.ok) {
+      throw new Error(`AtCoder history API error: HTTP ${historyRes.status}`);
+    }
+    const historyJson: unknown = await historyRes.json();
+    if (!Array.isArray(historyJson)) {
+      throw new Error(`Invalid AtCoder history response for '${clean}'.`);
+    }
+    const history = historyJson as AtCoderHistoryEntry[];
+
+    // 2. Fetch Kenkoooo AC rank (gives authoritative total unique AC count)
+    let acRankCount: number | null = null;
+    let acRankAvailable = false;
+    try {
+      const rankRes = await this.fetchWithRetry(
+        `https://kenkoooo.com/atcoder/atcoder-api/v3/user/ac_rank?user=${encodeURIComponent(clean)}`,
+        {},
+        8000,
+        2
+      );
+      if (rankRes.ok) {
+        const rankData: any = await rankRes.json();
+        if (rankData && typeof rankData.count === 'number') {
+          acRankCount = rankData.count;
+          acRankAvailable = true;
+        }
+      }
+    } catch {
+      // Continue even if ac_rank fails
+    }
+
+    // 3. Fetch Kenkoooo submissions (paginated, supports incremental syncCursor)
+    let fromSecond = 0;
+    if (options?.syncCursor) {
+      const parsed = parseInt(options.syncCursor, 10);
+      if (!isNaN(parsed) && parsed > 0) {
+        fromSecond = parsed;
+      }
+    }
+
+    const submissions: KenkooooSubmission[] = [];
+    let submissionsComplete = true;
+    let fetchedPages = 0;
+    const MAX_PAGES = 30; // Up to 15,000 submissions per sync
+
+    try {
+      while (fetchedPages < MAX_PAGES) {
+        const subUrl = `https://kenkoooo.com/atcoder/atcoder-api/v3/user/submissions?user=${encodeURIComponent(clean)}&from_second=${fromSecond}`;
+        const subRes = await this.fetchWithRetry(subUrl, {}, 12000, 2);
+        if (!subRes.ok) {
+          submissionsComplete = false;
+          break;
+        }
+        const batch: unknown = await subRes.json();
+        if (!Array.isArray(batch)) {
+          submissionsComplete = false;
+          break;
+        }
+        fetchedPages++;
+        const typedBatch = batch as KenkooooSubmission[];
+        submissions.push(...typedBatch);
+
+        if (typedBatch.length < 500) {
+          break;
+        }
+
+        const maxEpoch = typedBatch.reduce((max, s) => (s.epoch_second > max ? s.epoch_second : max), fromSecond);
+        if (maxEpoch < fromSecond) {
+          break;
+        }
+        fromSecond = maxEpoch + 1;
+        // Polite rate limiting for Kenkoooo API
+        await new Promise(resolve => setTimeout(resolve, 150));
+      }
+      if (fetchedPages >= MAX_PAGES) {
+        submissionsComplete = false;
+      }
+    } catch {
+      submissionsComplete = false;
+    }
+
+    // 4. Optional problem difficulty models
+    const models = await this.getProblemModels();
+
+    // Process submissions
+    const solvedSet = new Set<string>();
+    const recent_problems: NormalizedProblem[] = [];
+    const topics: Record<string, number> = {};
+    const verdictDistribution: Record<string, number> = {};
+    const languageDistribution: Record<string, number> = {};
+    const dateActivityMap: Record<string, { solved: number; submissions: number }> = {};
+
+    let easySolved = 0;
+    let mediumSolved = 0;
+    let hardSolved = 0;
+    let acceptedSubmissions = 0;
+    let maxEpochSeen = options?.syncCursor ? parseInt(options.syncCursor, 10) || 0 : 0;
+
+    for (const sub of submissions) {
+      if (!sub || !sub.problem_id) continue;
+      if (typeof sub.epoch_second === 'number' && sub.epoch_second >= maxEpochSeen) {
+        maxEpochSeen = sub.epoch_second + 1;
+      }
+
+      const verdict = sub.result || 'UNKNOWN';
+      verdictDistribution[verdict] = (verdictDistribution[verdict] || 0) + 1;
+
+      if (sub.language) {
+        languageDistribution[sub.language] = (languageDistribution[sub.language] || 0) + 1;
+      }
+
+      const subDate = new Date((sub.epoch_second || 0) * 1000).toISOString().split('T')[0];
+      if (!dateActivityMap[subDate]) {
+        dateActivityMap[subDate] = { solved: 0, submissions: 0 };
+      }
+      dateActivityMap[subDate].submissions += 1;
+
+      if (verdict === 'AC') {
+        acceptedSubmissions += 1;
+        if (!solvedSet.has(sub.problem_id)) {
+          solvedSet.add(sub.problem_id);
+          dateActivityMap[subDate].solved += 1;
+
+          const modelEntry = models?.[sub.problem_id];
+          const diff = this.mapDifficulty(modelEntry?.difficulty);
+          if (diff === 'Easy') easySolved++;
+          else if (diff === 'Medium') mediumSolved++;
+          else if (diff === 'Hard') hardSolved++;
+
+          const category = this.getContestCategory(sub.contest_id);
+          topics[category] = (topics[category] || 0) + 1;
+
+          recent_problems.push({
+            platform: 'atcoder',
+            external_id: sub.problem_id,
+            title: sub.problem_id.toUpperCase(),
+            slug: sub.problem_id,
+            url: `https://atcoder.jp/contests/${sub.contest_id}/tasks/${sub.problem_id}`,
+            difficulty: diff,
+            topic: category,
+            solved_at: new Date((sub.epoch_second || 0) * 1000).toISOString()
+          });
+        }
+      }
+    }
+
+    // Sort recent_problems newest first
+    recent_problems.sort((a, b) => (a.solved_at < b.solved_at ? 1 : -1));
+
+    // Process contests & ratings
+    let currentRating: number | null = null;
+    let highestRating: number | null = null;
+    const contests: NormalizedContest[] = history.map((entry) => {
+      const contestSlug = (entry.ContestScreenName || '').split('.')[0] || entry.ContestScreenName;
+      if (entry.IsRated && typeof entry.NewRating === 'number') {
+        currentRating = entry.NewRating;
+        if (highestRating === null || entry.NewRating > highestRating) {
+          highestRating = entry.NewRating;
+        }
+      }
+      return {
+        platform: 'atcoder',
+        external_contest_id: contestSlug,
+        name: entry.ContestNameEn || entry.ContestName || contestSlug,
+        contest_date: entry.EndTime ? new Date(entry.EndTime).toISOString() : new Date().toISOString(),
+        url: `https://atcoder.jp/contests/${contestSlug}`,
+        rank: typeof entry.Place === 'number' ? entry.Place : undefined,
+        rating_before: typeof entry.OldRating === 'number' ? entry.OldRating : undefined,
+        rating_after: typeof entry.NewRating === 'number' ? entry.NewRating : undefined,
+        rating_change:
+          typeof entry.NewRating === 'number' && typeof entry.OldRating === 'number'
+            ? entry.NewRating - entry.OldRating
+            : undefined,
+        performance: typeof entry.Performance === 'number' ? entry.Performance : undefined
+      };
+    });
+
+    const ratingColor = getAtCoderRatingColor(currentRating);
+    const activeDates = Object.keys(dateActivityMap).sort();
+    const { currentStreak, longestStreak } = this.calculateStreaks(activeDates);
+
+    const activities: NormalizedActivity[] = Object.entries(dateActivityMap).map(([date, act]) => ({
+      platform: 'atcoder',
+      activity_date: date,
+      problems_solved: act.solved,
+      submissions: act.submissions
+    }));
+
+    const totalSolved = acRankCount !== null ? Math.max(acRankCount, solvedSet.size) : solvedSet.size;
+    const totalSubmissions = submissions.length;
+    const accuracy = totalSubmissions > 0 ? Math.round((acceptedSubmissions / totalSubmissions) * 1000) / 10 : null;
+
+    return {
+      platform: 'atcoder',
+      username: clean,
+      profile_url: `https://atcoder.jp/users/${encodeURIComponent(clean)}`,
+      total_solved: totalSolved,
+      easy_solved: easySolved,
+      medium_solved: mediumSolved,
+      hard_solved: hardSolved,
+      rating: currentRating,
+      highest_rating: highestRating,
+      rank: null,
+      current_rank: ratingColor,
+      max_rank: getAtCoderRatingColor(highestRating),
+      rating_color: ratingColor,
+      contest_count: contests.length,
+      accepted_submissions: acceptedSubmissions,
+      accuracy,
+      verdict_distribution: verdictDistribution,
+      language_distribution: languageDistribution,
+      sync_cursor: maxEpochSeen > 0 ? String(maxEpochSeen) : options?.syncCursor || null,
+      data_completeness: {
+        submissions_complete: submissionsComplete,
+        history_available: true,
+        ac_rank_available: acRankAvailable,
+        models_available: Boolean(models),
+        fetched_pages: fetchedPages,
+        incremental: Boolean(options?.syncCursor)
+      },
+      current_streak: currentStreak,
+      longest_streak: longestStreak,
+      total_submissions: totalSubmissions,
+      active_days: activeDates.length,
+      topics,
+      recent_problems,
+      contests,
+      activities
+    };
+  }
+}

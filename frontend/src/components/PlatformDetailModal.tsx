@@ -144,6 +144,14 @@ export const PlatformDetailModal: React.FC<PlatformDetailModalProps> = ({
           </div>
         )}
 
+        {/* Partial sync warning */}
+        {platformData.data_completeness && platformData.data_completeness.submissions_complete === false && (
+          <div className="mb-4 p-2.5 bg-[var(--warm)]/10 border border-[var(--warm)]/30 rounded-lg flex items-center gap-2 text-xs text-[var(--warm)]">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>Partial history synced due to external API pagination limits. Run sync again to fetch additional records.</span>
+          </div>
+        )}
+
         {/* Snapshot Stats */}
         {stats ? (
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3 mb-6">
@@ -156,11 +164,34 @@ export const PlatformDetailModal: React.FC<PlatformDetailModalProps> = ({
               <p className="text-lg sm:text-xl font-bold text-[var(--text)] font-mono mt-1">
                 {stats.rating !== null ? stats.rating : '—'}
               </p>
+              {(stats.highest_rating ?? platformData.highest_rating) ? (
+                <span className="text-[10px] text-[var(--muted)] font-mono">
+                  Max: {stats.highest_rating ?? platformData.highest_rating}
+                </span>
+              ) : null}
             </div>
             <div className="p-3 bg-[var(--bg)] border border-[var(--border)] rounded-lg">
-              <span className="text-[11px] text-[var(--muted)]">Global Rank</span>
+              <span className="text-[11px] text-[var(--muted)]">
+                {platformData.platform === 'atcoder' ? 'Rating Color' : platformData.platform === 'codeforces' ? 'Rank Title' : 'Global Rank'}
+              </span>
+              <p className="text-sm sm:text-base font-bold text-[var(--text)] font-mono mt-1 capitalize truncate">
+                {platformData.platform === 'atcoder'
+                  ? (platformData.rating_color || stats.rating_color || 'Unrated')
+                  : platformData.platform === 'codeforces'
+                  ? (platformData.current_rank || stats.current_rank || 'Unrated')
+                  : (stats.rank !== null ? stats.rank : '—')}
+              </p>
+            </div>
+            <div className="p-3 bg-[var(--bg)] border border-[var(--border)] rounded-lg">
+              <span className="text-[11px] text-[var(--muted)]">Contests</span>
               <p className="text-lg sm:text-xl font-bold text-[var(--text)] font-mono mt-1">
-                {stats.rank !== null ? stats.rank : '—'}
+                {stats.contest_count ?? platformData.contest_count ?? 0}
+              </p>
+            </div>
+            <div className="p-3 bg-[var(--bg)] border border-[var(--border)] rounded-lg">
+              <span className="text-[11px] text-[var(--muted)]">Accuracy</span>
+              <p className="text-lg sm:text-xl font-bold text-[var(--accent)] font-mono mt-1">
+                {stats.accuracy !== null && stats.accuracy !== undefined ? `${stats.accuracy}%` : '—'}
               </p>
             </div>
             <div className="p-3 bg-[var(--bg)] border border-[var(--border)] rounded-lg">

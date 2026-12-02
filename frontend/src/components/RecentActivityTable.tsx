@@ -39,6 +39,8 @@ export const RecentActivityTable: React.FC<RecentActivityTableProps> = ({
         return <span className="text-[var(--accent)] font-semibold">GFG</span>;
       case 'codeforces':
         return <span className="text-[var(--accent)] font-semibold">Codeforces</span>;
+      case 'atcoder':
+        return <span className="text-[var(--accent)] font-semibold">AtCoder</span>;
       default:
         return <span className="text-[var(--text)] capitalize">{platform}</span>;
     }

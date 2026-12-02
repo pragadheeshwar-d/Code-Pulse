@@ -17,7 +17,7 @@ const GoalSchema = z.object({
   title: z.string().min(1),
   goal_type: z.enum(['problems_solved', 'active_days', 'contest_rating', 'contest_count', 'platform_solved']),
   target: z.number().positive(),
-  platform: z.enum(['leetcode', 'codechef', 'geeksforgeeks', 'codeforces']).optional().nullable(),
+  platform: z.enum(['leetcode', 'codechef', 'geeksforgeeks', 'codeforces', 'atcoder']).optional().nullable(),
   start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 });
@@ -274,6 +274,13 @@ app.get('/problems', async (c) => {
   const limit = parseInt(c.req.query('limit') || '50', 10);
   const analyticsService = new AnalyticsService(c.env.DB);
   const data = await analyticsService.getRecentActivity(userId, limit);
+  return c.json({ success: true, data });
+});
+
+app.get('/problems/atcoder-categories', async (c) => {
+  const userId = c.get('userId');
+  const analyticsService = new AnalyticsService(c.env.DB);
+  const data = await analyticsService.getAtCoderIndexCounts(userId);
   return c.json({ success: true, data });
 });
 

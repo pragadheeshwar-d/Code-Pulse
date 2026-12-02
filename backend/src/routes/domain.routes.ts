@@ -135,6 +135,20 @@ router.get('/codeforces', async (req: AuthenticatedRequest, res: Response) => {
 });
 
 /**
+ * GET /api/atcoder - Direct AtCoder platform metrics
+ */
+router.get('/atcoder', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const userId = getUserId(req);
+    const platforms = await platformService.getPlatformAccountsWithStats(userId);
+    const atcoder = platforms.find(p => p.platform === 'atcoder') || null;
+    res.json({ success: true, data: atcoder });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+/**
  * GET /api/github - GitHub integration & status
  * Queries public GitHub user events or OAuth credentials if configured
  */

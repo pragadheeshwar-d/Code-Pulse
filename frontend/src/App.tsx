@@ -509,6 +509,7 @@ const MainAppContent: React.FC = () => {
                   difficultyData={difficultyData}
                   topicsData={topicsData}
                   insights={insights}
+                  platforms={platforms}
                   anyConnected={platforms.some(p => p.connected)}
                   onConnectClick={() => openConnectModal('leetcode')}
                 />

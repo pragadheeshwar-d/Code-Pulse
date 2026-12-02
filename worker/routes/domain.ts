@@ -98,6 +98,14 @@ app.get('/codeforces', async (c) => {
   return c.json({ success: true, data: cf || { connected: false } });
 });
 
+app.get('/atcoder', async (c) => {
+  const userId = c.get('userId');
+  const platformService = new PlatformService(c.env.DB);
+  const accounts = await platformService.getPlatformAccountsWithStats(userId);
+  const ac = accounts.find(a => a.platform === 'atcoder');
+  return c.json({ success: true, data: ac || { connected: false } });
+});
+
 app.get('/github', async (c) => {
   const userId = c.get('userId');
   let username = c.req.query('username')?.trim();

@@ -56,7 +56,7 @@ describe('Integration Tests: API Endpoints & State Integrity', () => {
     server.close();
   });
 
-  it('GET /api/platforms: returns all 4 platforms in disconnected state when empty', async () => {
+  it('GET /api/platforms: returns all 5 platforms in disconnected state when empty', async () => {
     const server = app.listen(0);
     const port = server.address().port;
     const authorization = await createSession(port);
@@ -65,13 +65,17 @@ describe('Integration Tests: API Endpoints & State Integrity', () => {
     expect(res.status).toBe(200);
     const json = await res.json();
     expect(json.success).toBe(true);
-    expect(json.data.length).toBe(4);
+    expect(json.data.length).toBe(5);
 
     const leetcode = json.data.find((p: any) => p.platform === 'leetcode');
+    const atcoder = json.data.find((p: any) => p.platform === 'atcoder');
     expect(leetcode).toBeDefined();
     expect(leetcode.connected).toBe(false);
     expect(leetcode.username).toBeNull();
     expect(leetcode.stats).toBeNull();
+    expect(atcoder).toBeDefined();
+    expect(atcoder.connected).toBe(false);
+    expect(atcoder.stats).toBeNull();
 
     server.close();
   });

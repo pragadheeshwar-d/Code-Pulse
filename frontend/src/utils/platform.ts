@@ -28,13 +28,16 @@ export function extractUsername(platform: PlatformType, input: string): string {
     } else if (platform === 'geeksforgeeks') {
       const match = val.match(/geeksforgeeks\.org\/(?:profile|user)\/([^/]+)/i);
       if (match && match[1]) return match[1].trim();
+    } else if (platform === 'atcoder') {
+      const match = val.match(/atcoder\.jp\/users\/([^/]+)/i);
+      if (match && match[1]) return match[1].trim();
     }
 
     // Generic fallback for any URL format
     const segments = val.split('/').filter(Boolean);
     if (segments.length > 0) {
       const last = segments[segments.length - 1].trim();
-      const reserved = ['u', 'profile', 'users', 'user', 'practice', 'leetcode', 'codechef', 'codeforces', 'geeksforgeeks', 'www'];
+      const reserved = ['u', 'profile', 'users', 'user', 'practice', 'leetcode', 'codechef', 'codeforces', 'geeksforgeeks', 'atcoder', 'www'];
       if (last && !reserved.includes(last.toLowerCase())) {
         return last;
       }
@@ -55,6 +58,7 @@ export function detectPlatformFromUrl(input: string): PlatformType | null {
   if (lower.includes('codechef.com')) return 'codechef';
   if (lower.includes('codeforces.com')) return 'codeforces';
   if (lower.includes('geeksforgeeks.org')) return 'geeksforgeeks';
+  if (lower.includes('atcoder.jp')) return 'atcoder';
   return null;
 }
 
@@ -72,9 +76,42 @@ export function getCanonicalProfileUrl(platform: PlatformType, username: string)
       return `https://www.codechef.com/users/${handle}`;
     case 'geeksforgeeks':
       return `https://www.geeksforgeeks.org/profile/${handle}`;
+    case 'atcoder':
+      return `https://atcoder.jp/users/${handle}`;
     default:
       return `https://${platform}.com/${handle}`;
   }
+}
+
+export const ATCODER_INDEX_CATEGORIES = [
+  'AtCoder A',
+  'AtCoder B',
+  'AtCoder C',
+  'AtCoder D',
+  'AtCoder E',
+  'AtCoder F',
+  'AtCoder G',
+  'AtCoder H'
+] as const;
+
+/**
+ * Classifies an AtCoder problem identifier (e.g. "ABC449_A", "abc450_b", "typical90_bz")
+ * into "AtCoder A".."AtCoder H" or "Other". Never classifies by title, topic, or difficulty.
+ */
+export function classifyAtCoderProblemIndex(identifier?: string | null): string {
+  if (!identifier || typeof identifier !== 'string') return 'Other';
+  const trimmed = identifier.trim();
+  if (!trimmed) return 'Other';
+
+  const segment = trimmed.includes('/')
+    ? trimmed.split('?')[0].split('#')[0].replace(/\/+$/, '').split('/').pop() || ''
+    : trimmed;
+
+  const match = segment.match(/(?:_|-)([a-hA-H])$/);
+  if (match && match[1]) {
+    return `AtCoder ${match[1].toUpperCase()}`;
+  }
+  return 'Other';
 }
 
 export interface PlatformConfig {
@@ -113,5 +150,12 @@ export const PLATFORM_CONFIGS: PlatformConfig[] = [
     placeholder: 'https://www.geeksforgeeks.org/profile/handle or handle',
     exampleUrl: 'https://www.geeksforgeeks.org/profile/your_handle',
     note: 'Connects to public GeeksforGeeks profile'
+  },
+  {
+    id: 'atcoder',
+    name: 'AtCoder',
+    placeholder: 'https://atcoder.jp/users/handle or handle',
+    exampleUrl: 'https://atcoder.jp/users/your_handle',
+    note: 'Connects to AtCoder rating history & Kenkoooo submissions API'
   }
 ];

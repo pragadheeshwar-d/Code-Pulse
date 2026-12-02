@@ -25,6 +25,16 @@ export function initializeDatabase() {
       verified_at TEXT,
       last_synced_at TEXT,
       last_error TEXT,
+      highest_rating REAL,
+      current_rank TEXT,
+      max_rank TEXT,
+      rating_color TEXT,
+      contest_count INTEGER NOT NULL DEFAULT 0,
+      accepted_submissions INTEGER NOT NULL DEFAULT 0,
+      sync_cursor TEXT,
+      last_attempted_sync_at TEXT,
+      sync_status TEXT NOT NULL DEFAULT 'idle',
+      data_completeness TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       UNIQUE(user_id, platform)
@@ -85,6 +95,12 @@ export function initializeDatabase() {
       longest_streak INTEGER NOT NULL DEFAULT 0,
       total_submissions INTEGER NOT NULL DEFAULT 0,
       active_days INTEGER NOT NULL DEFAULT 0,
+      highest_rating REAL,
+      accepted_submissions INTEGER NOT NULL DEFAULT 0,
+      contest_count INTEGER NOT NULL DEFAULT 0,
+      accuracy REAL,
+      verdict_distribution TEXT,
+      language_distribution TEXT,
       recorded_at TEXT NOT NULL
     );
 
@@ -133,6 +149,7 @@ export function initializeDatabase() {
       rating_before REAL,
       rating_after REAL,
       rating_change REAL,
+      performance REAL,
       recorded_at TEXT NOT NULL,
       UNIQUE(user_id, contest_id)
     );
@@ -266,16 +283,57 @@ export function initializeDatabase() {
 
   try {
     const platInfo = db.prepare('PRAGMA table_info(platform_accounts)').all() as Array<{ name: string }>;
-    const hasIsVerified = platInfo.some(col => col.name === 'is_verified');
-    if (!hasIsVerified) {
-      db.exec('ALTER TABLE platform_accounts ADD COLUMN is_verified INTEGER NOT NULL DEFAULT 0;');
-    }
-    const hasVerifiedAt = platInfo.some(col => col.name === 'verified_at');
-    if (!hasVerifiedAt) {
-      db.exec('ALTER TABLE platform_accounts ADD COLUMN verified_at TEXT;');
+    const existingCols = new Set(platInfo.map(col => col.name));
+    const platMigrations: Array<[string, string]> = [
+      ['is_verified', 'INTEGER NOT NULL DEFAULT 0'],
+      ['verified_at', 'TEXT'],
+      ['highest_rating', 'REAL'],
+      ['current_rank', 'TEXT'],
+      ['max_rank', 'TEXT'],
+      ['rating_color', 'TEXT'],
+      ['contest_count', 'INTEGER NOT NULL DEFAULT 0'],
+      ['accepted_submissions', 'INTEGER NOT NULL DEFAULT 0'],
+      ['sync_cursor', 'TEXT'],
+      ['last_attempted_sync_at', 'TEXT'],
+      ['sync_status', "TEXT NOT NULL DEFAULT 'idle'"],
+      ['data_completeness', 'TEXT']
+    ];
+    for (const [col, def] of platMigrations) {
+      if (!existingCols.has(col)) {
+        db.exec(`ALTER TABLE platform_accounts ADD COLUMN ${col} ${def};`);
+      }
     }
   } catch (e) {
     // Columns might already exist
+  }
+
+  try {
+    const snapInfo = db.prepare('PRAGMA table_info(stat_snapshots)').all() as Array<{ name: string }>;
+    const existingSnapCols = new Set(snapInfo.map(col => col.name));
+    const snapMigrations: Array<[string, string]> = [
+      ['highest_rating', 'REAL'],
+      ['accepted_submissions', 'INTEGER NOT NULL DEFAULT 0'],
+      ['contest_count', 'INTEGER NOT NULL DEFAULT 0'],
+      ['accuracy', 'REAL'],
+      ['verdict_distribution', 'TEXT'],
+      ['language_distribution', 'TEXT']
+    ];
+    for (const [col, def] of snapMigrations) {
+      if (!existingSnapCols.has(col)) {
+        db.exec(`ALTER TABLE stat_snapshots ADD COLUMN ${col} ${def};`);
+      }
+    }
+  } catch (e) {
+    // Columns might already exist
+  }
+
+  try {
+    const contestResInfo = db.prepare('PRAGMA table_info(contest_results)').all() as Array<{ name: string }>;
+    if (!contestResInfo.some(col => col.name === 'performance')) {
+      db.exec('ALTER TABLE contest_results ADD COLUMN performance REAL;');
+    }
+  } catch (e) {
+    // Column might already exist
   }
 
   // Ensure default user profile exists

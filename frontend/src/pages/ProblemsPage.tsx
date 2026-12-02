@@ -10,6 +10,8 @@ import {
   RefreshCw
 } from 'lucide-react';
 import { RecentProblem, PlatformCardData } from '../types';
+import { api } from '../services/api';
+import { ATCODER_INDEX_CATEGORIES, classifyAtCoderProblemIndex } from '../utils/platform';
 
 interface ProblemsPageProps {
   problems: RecentProblem[];
@@ -40,9 +42,28 @@ export const ProblemsPage: React.FC<ProblemsPageProps> = ({
   const [selectedPlatform, setSelectedPlatform] = useState<string>(initialPlatform);
   const [selectedDiff, setSelectedDiff] = useState<string>(initialDiff);
   const [selectedTopic, setSelectedTopic] = useState<string>('all');
+  const [selectedAtCoderCategory, setSelectedAtCoderCategory] = useState<string>('all');
+  const [backendAtCoderCategories, setBackendAtCoderCategories] = useState<Array<{ category: string; count: number }> | null>(null);
   const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'difficulty' | 'title' | 'platform'>('newest');
   const [currentPage, setCurrentPage] = useState<number>(1);
   const pageSize = 25;
+
+  // Fetch single-query AtCoder index aggregation from backend when AtCoder is active or problems refresh
+  useEffect(() => {
+    let cancelled = false;
+    api.getAtCoderProblemCategories()
+      .then(res => {
+        if (!cancelled && res && Array.isArray(res.categories)) {
+          setBackendAtCoderCategories(res.categories);
+        }
+      })
+      .catch(() => {
+        // Fallback to local classification from loaded problems if offline/unauthenticated
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [problems]);
 
   // Debounce search input
   useEffect(() => {
@@ -53,19 +74,49 @@ export const ProblemsPage: React.FC<ProblemsPageProps> = ({
     return () => clearTimeout(timer);
   }, [searchTerm]);
 
-  // Extract unique topics from problems
+  // Extract unique topics for non-AtCoder platforms
   const availableTopics = useMemo(() => {
     const set = new Set<string>();
     problems.forEach(p => {
+      if (p.platform.toLowerCase() === 'atcoder') return;
+      if (selectedPlatform !== 'all' && p.platform.toLowerCase() !== selectedPlatform.toLowerCase()) return;
       if (p.topic) {
         set.add(p.topic);
       }
     });
     return Array.from(set).sort();
-  }, [problems]);
+  }, [problems, selectedPlatform]);
+
+  // Compute AtCoder index categories (prefer backend aggregation, fallback to loaded problems)
+  const atcoderCategories = useMemo(() => {
+    if (backendAtCoderCategories && backendAtCoderCategories.length > 0) {
+      return backendAtCoderCategories;
+    }
+    const counts: Record<string, number> = {};
+    const seenIds = new Set<string>();
+    problems.forEach(p => {
+      if (p.platform.toLowerCase() !== 'atcoder') return;
+      const uniqueKey = p.external_problem_id || p.slug || p.url || p.title;
+      if (seenIds.has(uniqueKey)) return;
+      seenIds.add(uniqueKey);
+      const cat = p.atcoder_category || classifyAtCoderProblemIndex(p.external_problem_id || p.slug || p.url);
+      counts[cat] = (counts[cat] || 0) + 1;
+    });
+
+    const ordered: Array<{ category: string; count: number }> = [];
+    for (const cat of ATCODER_INDEX_CATEGORIES) {
+      if (counts[cat] > 0) {
+        ordered.push({ category: cat, count: counts[cat] });
+      }
+    }
+    if (counts['Other'] > 0) {
+      ordered.push({ category: 'Other', count: counts['Other'] });
+    }
+    return ordered;
+  }, [backendAtCoderCategories, problems]);
 
   const platformCounts = useMemo(() => {
-    const counts: Record<string, number> = { all: problems.length, leetcode: 0, codechef: 0, codeforces: 0, geeksforgeeks: 0 };
+    const counts: Record<string, number> = { all: problems.length, leetcode: 0, codechef: 0, codeforces: 0, geeksforgeeks: 0, atcoder: 0 };
     problems.forEach(p => {
       const key = p.platform.toLowerCase();
       counts[key] = (counts[key] || 0) + 1;
@@ -82,12 +133,18 @@ export const ProblemsPage: React.FC<ProblemsPageProps> = ({
     return counts;
   }, [problems]);
 
-  const isFiltered = selectedPlatform !== 'all' || selectedDiff !== 'all' || selectedTopic !== 'all' || !!debouncedSearch;
+  const isFiltered =
+    selectedPlatform !== 'all' ||
+    selectedDiff !== 'all' ||
+    selectedTopic !== 'all' ||
+    selectedAtCoderCategory !== 'all' ||
+    !!debouncedSearch;
 
   const handleResetFilters = () => {
     setSelectedPlatform('all');
     setSelectedDiff('all');
     setSelectedTopic('all');
+    setSelectedAtCoderCategory('all');
     setSearchTerm('');
     setDebouncedSearch('');
     setCurrentPage(1);
@@ -95,13 +152,22 @@ export const ProblemsPage: React.FC<ProblemsPageProps> = ({
 
   const filteredProblems = useMemo(() => {
     let result = problems.filter(p => {
+      const isAtCoderProblem = p.platform.toLowerCase() === 'atcoder';
+      const atcoderCat = isAtCoderProblem
+        ? (p.atcoder_category || classifyAtCoderProblemIndex(p.external_problem_id || p.slug || p.url))
+        : null;
+
       const matchesSearch = !debouncedSearch ||
         p.title.toLowerCase().includes(debouncedSearch.toLowerCase()) ||
-        (p.topic && p.topic.toLowerCase().includes(debouncedSearch.toLowerCase()));
+        (p.external_problem_id && p.external_problem_id.toLowerCase().includes(debouncedSearch.toLowerCase())) ||
+        (p.topic && p.topic.toLowerCase().includes(debouncedSearch.toLowerCase())) ||
+        (atcoderCat && atcoderCat.toLowerCase().includes(debouncedSearch.toLowerCase()));
       const matchesPlatform = selectedPlatform === 'all' || p.platform.toLowerCase() === selectedPlatform.toLowerCase();
       const matchesDiff = selectedDiff === 'all' || p.difficulty.toLowerCase() === selectedDiff.toLowerCase();
-      const matchesTopic = selectedTopic === 'all' || p.topic === selectedTopic;
-      return matchesSearch && matchesPlatform && matchesDiff && matchesTopic;
+      const matchesCategory = selectedPlatform === 'atcoder'
+        ? (selectedAtCoderCategory === 'all' || atcoderCat === selectedAtCoderCategory)
+        : (selectedTopic === 'all' || p.topic === selectedTopic);
+      return matchesSearch && matchesPlatform && matchesDiff && matchesCategory;
     });
 
     result.sort((a, b) => {
@@ -119,7 +185,7 @@ export const ProblemsPage: React.FC<ProblemsPageProps> = ({
     });
 
     return result;
-  }, [problems, debouncedSearch, selectedPlatform, selectedDiff, selectedTopic, sortBy]);
+  }, [problems, debouncedSearch, selectedPlatform, selectedDiff, selectedTopic, selectedAtCoderCategory, sortBy]);
 
   // Pagination slice
   const totalPages = Math.ceil(filteredProblems.length / pageSize) || 1;
@@ -151,6 +217,8 @@ export const ProblemsPage: React.FC<ProblemsPageProps> = ({
         return <span className="text-[var(--accent)] font-medium">GFG</span>;
       case 'codeforces':
         return <span className="text-[var(--accent)] font-medium">Codeforces</span>;
+      case 'atcoder':
+        return <span className="text-[var(--accent)] font-medium">AtCoder</span>;
       default:
         return <span className="text-[var(--text)] font-medium capitalize">{platform}</span>;
     }
@@ -249,9 +317,13 @@ export const ProblemsPage: React.FC<ProblemsPageProps> = ({
       <div className="flex flex-wrap items-center gap-2 text-xs">
         {/* Platform filter */}
         <select
+          aria-label="Filter by platform"
           value={selectedPlatform}
           onChange={e => {
-            setSelectedPlatform(e.target.value);
+            const nextPlatform = e.target.value;
+            setSelectedPlatform(nextPlatform);
+            setSelectedTopic('all');
+            setSelectedAtCoderCategory('all');
             setCurrentPage(1);
           }}
           className="px-2.5 py-1.5 bg-[var(--surface)] border border-[var(--border)] rounded-md text-xs text-[var(--text)] focus:outline-none focus:border-[var(--accent)] min-h-[32px] font-medium"
@@ -261,6 +333,7 @@ export const ProblemsPage: React.FC<ProblemsPageProps> = ({
           <option value="codeforces">Codeforces ({platformCounts.codeforces || 0})</option>
           <option value="leetcode">LeetCode ({platformCounts.leetcode || 0})</option>
           <option value="geeksforgeeks">GeeksforGeeks ({platformCounts.geeksforgeeks || 0})</option>
+          <option value="atcoder">AtCoder ({platformCounts.atcoder || 0})</option>
         </select>
 
         {/* Difficulty filter */}
@@ -278,21 +351,41 @@ export const ProblemsPage: React.FC<ProblemsPageProps> = ({
           <option value="hard">Hard ({diffCounts.hard || 0})</option>
         </select>
 
-        {/* Topic filter */}
-        {availableTopics.length > 0 && (
+        {/* Platform-specific Category / Topic filter */}
+        {selectedPlatform === 'atcoder' ? (
           <select
-            value={selectedTopic}
+            aria-label="Filter by AtCoder problem index"
+            value={selectedAtCoderCategory}
             onChange={e => {
-              setSelectedTopic(e.target.value);
+              setSelectedAtCoderCategory(e.target.value);
               setCurrentPage(1);
             }}
-            className="px-2.5 py-1.5 bg-[var(--surface)] border border-[var(--border)] rounded-md text-xs text-[var(--text)] focus:outline-none focus:border-[var(--accent)] min-h-[32px] font-medium max-w-[150px] truncate"
+            className="px-2.5 py-1.5 bg-[var(--surface)] border border-[var(--border)] rounded-md text-xs text-[var(--text)] focus:outline-none focus:border-[var(--accent)] min-h-[32px] font-medium max-w-[180px] truncate"
           >
-            <option value="all">All Topics</option>
-            {availableTopics.map(t => (
-              <option key={t} value={t}>{t}</option>
+            <option value="all">All AtCoder Problems</option>
+            {atcoderCategories.map(({ category, count }) => (
+              <option key={category} value={category}>
+                {category} ({count})
+              </option>
             ))}
           </select>
+        ) : (
+          availableTopics.length > 0 && (
+            <select
+              aria-label="Filter by topic"
+              value={selectedTopic}
+              onChange={e => {
+                setSelectedTopic(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="px-2.5 py-1.5 bg-[var(--surface)] border border-[var(--border)] rounded-md text-xs text-[var(--text)] focus:outline-none focus:border-[var(--accent)] min-h-[32px] font-medium max-w-[150px] truncate"
+            >
+              <option value="all">All Topics</option>
+              {availableTopics.map(t => (
+                <option key={t} value={t}>{t}</option>
+              ))}
+            </select>
+          )
         )}
 
         {/* Reset filters shortcut button */}
@@ -375,13 +468,18 @@ export const ProblemsPage: React.FC<ProblemsPageProps> = ({
                       </span>
                     </td>
                     <td className="py-2.5 px-3.5 text-[var(--muted)] text-[11px]">
-                      {p.topic ? (
-                        <span className="px-1.5 py-0.5 rounded bg-[var(--bg)] border border-[var(--border-subtle)] font-mono">
-                          {p.topic}
-                        </span>
-                      ) : (
-                        <span className="text-[var(--muted)]/40 font-mono">—</span>
-                      )}
+                      {(() => {
+                        const displayTag = p.platform.toLowerCase() === 'atcoder'
+                          ? (p.atcoder_category || classifyAtCoderProblemIndex(p.external_problem_id || p.slug || p.url))
+                          : p.topic;
+                        return displayTag ? (
+                          <span className="px-1.5 py-0.5 rounded bg-[var(--bg)] border border-[var(--border-subtle)] font-mono">
+                            {displayTag}
+                          </span>
+                        ) : (
+                          <span className="text-[var(--muted)]/40 font-mono">—</span>
+                        );
+                      })()}
                     </td>
                     <td className="py-2.5 px-3.5 text-[var(--muted)] font-mono text-[11px] whitespace-nowrap">
                       {formatDate(p.date)}

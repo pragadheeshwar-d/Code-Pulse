@@ -44,6 +44,13 @@ export const PlatformIcon: React.FC<PlatformIconProps> = ({ platform, className 
         </div>
       );
 
+    case 'atcoder':
+      return (
+        <svg viewBox="0 0 24 24" className={`${className} fill-current text-[var(--accent)]`}>
+          <path d="M12 2L3 20h3.6l1.9-4h7l1.9 4H21L12 2zm0 5.4L14.3 13H9.7L12 7.4z" />
+        </svg>
+      );
+
     default:
       return null;
   }

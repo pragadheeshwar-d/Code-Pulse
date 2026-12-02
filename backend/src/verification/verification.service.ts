@@ -49,7 +49,7 @@ export class VerificationService {
     const db = getDb();
 
     // 1. Validate platform
-    const validPlatforms: VerificationPlatform[] = ['leetcode', 'codechef', 'codeforces', 'geeksforgeeks'];
+    const validPlatforms: VerificationPlatform[] = ['leetcode', 'codechef', 'codeforces', 'geeksforgeeks', 'atcoder'];
     if (!validPlatforms.includes(platform)) {
       throw new Error(`Unsupported platform: '${platform}'. Valid platforms are ${validPlatforms.join(', ')}.`);
     }

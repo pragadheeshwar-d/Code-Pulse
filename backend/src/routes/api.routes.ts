@@ -109,7 +109,7 @@ router.get('/platforms', async (req: Request, res: Response) => {
  * POST /api/platforms/connect
  */
 const ConnectSchema = z.object({
-  platform: z.enum(['leetcode', 'codechef', 'geeksforgeeks', 'codeforces']),
+  platform: z.enum(['leetcode', 'codechef', 'geeksforgeeks', 'codeforces', 'atcoder']),
   username: z.string().min(1, 'Profile link or username is required').max(500)
 });
 
@@ -132,17 +132,17 @@ router.post('/platforms/connect', requireAuth, async (req: Request, res: Respons
  * Verification Schemas
  */
 const VerificationStartSchema = z.object({
-  platform: z.enum(['leetcode', 'codechef', 'geeksforgeeks', 'codeforces']),
+  platform: z.enum(['leetcode', 'codechef', 'geeksforgeeks', 'codeforces', 'atcoder']),
   username: z.string().min(1, 'Profile link or username is required').max(500)
 });
 
 const VerificationConfirmSchema = z.object({
-  platform: z.enum(['leetcode', 'codechef', 'geeksforgeeks', 'codeforces']),
+  platform: z.enum(['leetcode', 'codechef', 'geeksforgeeks', 'codeforces', 'atcoder']),
   token: z.string().optional()
 });
 
 const VerificationPlatformQuerySchema = z.object({
-  platform: z.enum(['leetcode', 'codechef', 'geeksforgeeks', 'codeforces'])
+  platform: z.enum(['leetcode', 'codechef', 'geeksforgeeks', 'codeforces', 'atcoder'])
 });
 
 const handleStartVerification = async (req: Request, res: Response) => {
@@ -320,6 +320,18 @@ router.get('/problems', (req: Request, res: Response) => {
 });
 
 /**
+ * GET /api/problems/atcoder-categories
+ */
+router.get('/problems/atcoder-categories', (req: Request, res: Response) => {
+  try {
+    const data = analyticsService.getAtCoderIndexCounts(getUserId(req));
+    res.json({ success: true, data });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+/**
  * GET /api/activity
  */
 router.get('/activity', (req: Request, res: Response) => {
@@ -351,7 +363,7 @@ const GoalSchema = z.object({
   title: z.string().min(1, 'Goal title is required'),
   goal_type: z.enum(['problems_solved', 'active_days', 'contest_rating', 'contest_count', 'platform_solved']),
   target: z.number().positive('Target must be positive'),
-  platform: z.enum(['leetcode', 'codechef', 'geeksforgeeks', 'codeforces']).optional().nullable(),
+  platform: z.enum(['leetcode', 'codechef', 'geeksforgeeks', 'codeforces', 'atcoder']).optional().nullable(),
   start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Start date must be YYYY-MM-DD'),
   end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'End date must be YYYY-MM-DD')
 });

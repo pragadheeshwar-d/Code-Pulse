@@ -167,6 +167,8 @@ export const api = {
   getStats: () => request<DashboardOverview>('/stats'),
   getStatsHistory: (period: string = '30d') => request<ChartPoint[]>(`/stats/history?period=${period}`),
   getProblems: (limit: number = 500) => request<RecentProblem[]>(`/problems?limit=${limit}`),
+  getAtCoderProblemCategories: () =>
+    request<{ total: number; categories: Array<{ category: string; count: number }> }>('/problems/atcoder-categories'),
   getActivity: (platform?: string) => request<HeatmapDay[]>(`/activity${platform && platform !== 'all' ? `?platform=${platform}` : ''}`),
 
   // Goals
@@ -190,6 +192,7 @@ export const api = {
   getCodeChef: () => request<any>('/codechef'),
   getGFG: () => request<any>('/gfg'),
   getCodeforces: () => request<any>('/codeforces'),
+  getAtCoder: () => request<any>('/atcoder'),
   getGitHub: (username?: string) => request<any>(`/github${username ? `?username=${username}` : ''}`),
   connectGitHub: (username: string) =>
     request<any>('/github/connect', {

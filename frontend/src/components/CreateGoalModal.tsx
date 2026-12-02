@@ -142,6 +142,7 @@ export const CreateGoalModal: React.FC<CreateGoalModalProps> = ({
               <option value="codeforces">Codeforces Only</option>
               <option value="codechef">CodeChef Only</option>
               <option value="geeksforgeeks">GeeksforGeeks Only</option>
+              <option value="atcoder">AtCoder Only</option>
             </select>
           </div>
 

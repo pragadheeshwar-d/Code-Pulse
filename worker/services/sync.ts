@@ -23,8 +23,17 @@ export class SyncService {
 
     try {
       const account = await this.db.prepare(`
-        SELECT id, username, is_verified FROM platform_accounts WHERE user_id = ? AND platform = ? AND connection_status = 'connected'
-      `).bind(userId, platform).first<{ id: string; username: string; is_verified?: number }>();
+        SELECT id, username, is_verified, sync_cursor, highest_rating, contest_count, accepted_submissions
+        FROM platform_accounts WHERE user_id = ? AND platform = ? AND connection_status IN ('connected', 'error')
+      `).bind(userId, platform).first<{
+        id: string;
+        username: string;
+        is_verified?: number;
+        sync_cursor?: string | null;
+        highest_rating?: number | null;
+        contest_count?: number;
+        accepted_submissions?: number;
+      }>();
 
       if (!account) {
         throw new Error(`Account not found or not connected for ${platform}`);
@@ -34,20 +43,21 @@ export class SyncService {
         throw new Error(`Platform profile for ${platform} is not verified. Complete ownership verification before synchronizing.`);
       }
 
-      const collector = getCollector(platform);
-      const data = await collector.fetchProfile(account.username);
-
-      const snapshotId = crypto.randomUUID();
       await this.db.prepare(`
-        INSERT INTO stat_snapshots (
-          id, platform_account_id, user_id, platform, total_solved, easy_solved, medium_solved, hard_solved, 
-          rating, rank, current_streak, longest_streak, total_submissions, active_days, recorded_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
-      `).bind(
-        snapshotId, account.id, userId, platform, data.total_solved, data.easy_solved, data.medium_solved, data.hard_solved,
-        data.rating, data.rank, data.current_streak, data.longest_streak, data.total_submissions, data.active_days
-      ).run();
+        UPDATE platform_accounts SET last_attempted_sync_at = datetime('now'), sync_status = 'syncing' WHERE id = ?
+      `).bind(account.id).run();
 
+      const prevSnapshot = await this.db.prepare(`
+        SELECT * FROM stat_snapshots WHERE platform_account_id = ? ORDER BY recorded_at DESC LIMIT 1
+      `).bind(account.id).first<any>();
+
+      const collector = getCollector(platform);
+      const isIncremental = Boolean(account.sync_cursor);
+      const data = await collector.fetchProfile(account.username, {
+        syncCursor: account.sync_cursor || null
+      });
+
+      const MAX_BATCH_SIZE = 50;
       const problemStmts = [];
       for (const p of data.recent_problems) {
         const problemId = `${platform}_${p.external_id}`;
@@ -68,17 +78,66 @@ export class SyncService {
         problemStmts.push(this.db.prepare(`
           INSERT INTO user_problems (id, user_id, problem_id, solved_at, first_seen_at)
           VALUES (?, ?, ?, ?, datetime('now'))
-          ON CONFLICT (user_id, problem_id) DO UPDATE SET
-            solved_at = excluded.solved_at
+          ON CONFLICT (user_id, problem_id) DO NOTHING
         `).bind(
           userProblemId, userId, problemId, p.solved_at
         ));
       }
-      
-      const MAX_BATCH_SIZE = 50;
+
       for (let i = 0; i < problemStmts.length; i += MAX_BATCH_SIZE) {
         await this.db.batch(problemStmts.slice(i, i + MAX_BATCH_SIZE));
       }
+
+      let effectiveTotalSolved = data.total_solved;
+      let effectiveEasy = data.easy_solved;
+      let effectiveMedium = data.medium_solved;
+      let effectiveHard = data.hard_solved;
+      let effectiveTotalSubmissions = data.total_submissions;
+      let effectiveAcceptedSubmissions = data.accepted_submissions ?? 0;
+
+      if (isIncremental && prevSnapshot) {
+        const dbCountRow = await this.db.prepare(`
+          SELECT COUNT(*) as cnt FROM user_problems up
+          JOIN problems p ON p.id = up.problem_id
+          WHERE up.user_id = ? AND p.platform = ?
+        `).bind(userId, platform).first<{ cnt: number }>();
+
+        effectiveTotalSolved = Math.max(data.total_solved, dbCountRow?.cnt || 0, prevSnapshot.total_solved || 0);
+        effectiveEasy = (prevSnapshot.easy_solved || 0) + data.easy_solved;
+        effectiveMedium = (prevSnapshot.medium_solved || 0) + data.medium_solved;
+        effectiveHard = (prevSnapshot.hard_solved || 0) + data.hard_solved;
+        effectiveTotalSubmissions = (prevSnapshot.total_submissions || 0) + data.total_submissions;
+        effectiveAcceptedSubmissions = (prevSnapshot.accepted_submissions || 0) + (data.accepted_submissions || 0);
+      }
+
+      const effectiveAccuracy = effectiveTotalSubmissions > 0
+        ? Math.round((effectiveAcceptedSubmissions / effectiveTotalSubmissions) * 1000) / 10
+        : (data.accuracy ?? prevSnapshot?.accuracy ?? null);
+
+      const effectiveRating = data.rating ?? prevSnapshot?.rating ?? null;
+      const effectiveHighestRating = data.highest_rating ?? account.highest_rating ?? prevSnapshot?.highest_rating ?? null;
+      const effectiveContestCount = Math.max(data.contest_count ?? data.contests.length, account.contest_count ?? 0);
+
+      const snapshotId = crypto.randomUUID();
+      await this.db.prepare(`
+        INSERT INTO stat_snapshots (
+          id, platform_account_id, user_id, platform, total_solved, easy_solved, medium_solved, hard_solved, 
+          rating, highest_rating, rank, accepted_submissions, contest_count, accuracy,
+          verdict_distribution, language_distribution,
+          current_streak, longest_streak, total_submissions, active_days, recorded_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+      `).bind(
+        snapshotId, account.id, userId, platform,
+        effectiveTotalSolved, effectiveEasy, effectiveMedium, effectiveHard,
+        effectiveRating, effectiveHighestRating, data.rank,
+        effectiveAcceptedSubmissions, effectiveContestCount, effectiveAccuracy,
+        data.verdict_distribution ? JSON.stringify(data.verdict_distribution) : null,
+        data.language_distribution ? JSON.stringify(data.language_distribution) : null,
+        data.current_streak,
+        Math.max(data.longest_streak, prevSnapshot?.longest_streak || 0),
+        effectiveTotalSubmissions,
+        Math.max(data.active_days, prevSnapshot?.active_days || 0)
+      ).run();
 
       const activityStmts = [];
       for (const a of data.activities) {
@@ -114,16 +173,19 @@ export class SyncService {
 
         const contestResultId = `${userId}_${contestId}`;
         contestStmts.push(this.db.prepare(`
-          INSERT INTO contest_results (id, user_id, contest_id, rank, problems_solved, rating_before, rating_after, rating_change, recorded_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+          INSERT INTO contest_results (id, user_id, contest_id, rank, problems_solved, rating_before, rating_after, rating_change, performance, recorded_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
           ON CONFLICT (user_id, contest_id) DO UPDATE SET
             rank = excluded.rank,
             problems_solved = excluded.problems_solved,
             rating_before = excluded.rating_before,
             rating_after = excluded.rating_after,
-            rating_change = excluded.rating_change
+            rating_change = excluded.rating_change,
+            performance = COALESCE(excluded.performance, contest_results.performance)
         `).bind(
-          contestResultId, userId, contestId, c.rank || null, c.problems_solved || null, c.rating_before || null, c.rating_after || null, c.rating_change || null
+          contestResultId, userId, contestId,
+          c.rank ?? null, c.problems_solved ?? null, c.rating_before ?? null,
+          c.rating_after ?? null, c.rating_change ?? null, c.performance ?? null
         ));
       }
       for (let i = 0; i < contestStmts.length; i += MAX_BATCH_SIZE) {
@@ -139,9 +201,12 @@ export class SyncService {
               INSERT INTO platform_topics (id, user_id, platform, topic, problem_count, updated_at)
               VALUES (?, ?, ?, ?, ?, datetime('now'))
               ON CONFLICT (user_id, platform, topic) DO UPDATE SET
-                problem_count = excluded.problem_count,
+                problem_count = CASE
+                  WHEN ? THEN platform_topics.problem_count + excluded.problem_count
+                  ELSE excluded.problem_count
+                END,
                 updated_at = datetime('now')
-            `).bind(topicId, userId, platform, topic, count));
+            `).bind(topicId, userId, platform, topic, count, isIncremental ? 1 : 0));
           }
         }
         for (let i = 0; i < topicStmts.length; i += MAX_BATCH_SIZE) {
@@ -150,8 +215,32 @@ export class SyncService {
       }
 
       await this.db.prepare(`
-        UPDATE platform_accounts SET last_synced_at = datetime('now') WHERE id = ?
-      `).bind(account.id).run();
+        UPDATE platform_accounts
+        SET connection_status = 'connected',
+            last_synced_at = datetime('now'),
+            last_error = NULL,
+            highest_rating = COALESCE(?, highest_rating),
+            current_rank = COALESCE(?, current_rank),
+            max_rank = COALESCE(?, max_rank),
+            rating_color = COALESCE(?, rating_color),
+            contest_count = ?,
+            accepted_submissions = ?,
+            sync_cursor = COALESCE(?, sync_cursor),
+            sync_status = 'synced',
+            data_completeness = ?,
+            updated_at = datetime('now')
+        WHERE id = ?
+      `).bind(
+        effectiveHighestRating,
+        data.current_rank ?? null,
+        data.max_rank ?? null,
+        data.rating_color ?? null,
+        effectiveContestCount,
+        effectiveAcceptedSubmissions,
+        data.sync_cursor ?? null,
+        data.data_completeness ? JSON.stringify(data.data_completeness) : null,
+        account.id
+      ).run();
 
       await this.db.prepare(`
         UPDATE sync_logs SET status = 'completed', completed_at = datetime('now') WHERE id = ?
@@ -163,9 +252,11 @@ export class SyncService {
       await this.db.prepare(`
         UPDATE sync_logs SET status = 'failed', error_message = ?, completed_at = datetime('now') WHERE id = ?
       `).bind(error.message, logId).run();
-      
+
       await this.db.prepare(`
-        UPDATE platform_accounts SET last_error = ? WHERE user_id = ? AND platform = ?
+        UPDATE platform_accounts
+        SET connection_status = 'error', sync_status = 'error', last_error = ?, updated_at = datetime('now')
+        WHERE user_id = ? AND platform = ?
       `).bind(error.message, userId, platform).run();
 
       return { success: false, error: error.message };
@@ -174,7 +265,7 @@ export class SyncService {
 
   async syncAll(userId: string) {
     const { results: accounts } = await this.db.prepare(`
-      SELECT platform FROM platform_accounts WHERE user_id = ? AND connection_status = 'connected' AND is_verified = 1
+      SELECT platform FROM platform_accounts WHERE user_id = ? AND connection_status IN ('connected', 'error') AND is_verified = 1
     `).bind(userId).all<{ platform: PlatformType }>();
 
     const results = [];
@@ -186,7 +277,7 @@ export class SyncService {
         results.push({ platform: acc.platform, success: false, error: err.message || 'Sync failed' });
       }
     }
-    
+
     return results;
   }
 }

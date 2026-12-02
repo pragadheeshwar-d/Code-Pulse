@@ -33,6 +33,16 @@ export async function initializeDatabase(db: D1Database): Promise<void> {
       verified_at TEXT,
       last_synced_at TEXT,
       last_error TEXT,
+      highest_rating REAL,
+      current_rank TEXT,
+      max_rank TEXT,
+      rating_color TEXT,
+      contest_count INTEGER NOT NULL DEFAULT 0,
+      accepted_submissions INTEGER NOT NULL DEFAULT 0,
+      sync_cursor TEXT,
+      last_attempted_sync_at TEXT,
+      sync_status TEXT NOT NULL DEFAULT 'idle',
+      data_completeness TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       UNIQUE(user_id, platform)
@@ -97,6 +107,12 @@ export async function initializeDatabase(db: D1Database): Promise<void> {
       longest_streak INTEGER NOT NULL DEFAULT 0,
       total_submissions INTEGER NOT NULL DEFAULT 0,
       active_days INTEGER NOT NULL DEFAULT 0,
+      highest_rating REAL,
+      accepted_submissions INTEGER NOT NULL DEFAULT 0,
+      contest_count INTEGER NOT NULL DEFAULT 0,
+      accuracy REAL,
+      verdict_distribution TEXT,
+      language_distribution TEXT,
       recorded_at TEXT NOT NULL
     )`,
 
@@ -149,6 +165,7 @@ export async function initializeDatabase(db: D1Database): Promise<void> {
       rating_before REAL,
       rating_after REAL,
       rating_change REAL,
+      performance REAL,
       recorded_at TEXT NOT NULL,
       UNIQUE(user_id, contest_id)
     )`,
@@ -245,12 +262,32 @@ export async function initializeDatabase(db: D1Database): Promise<void> {
   await db.batch(statements.map(sql => db.prepare(sql)));
 
   // Safe migration check for existing tables in D1
-  try {
-    await db.prepare('ALTER TABLE platform_accounts ADD COLUMN is_verified INTEGER NOT NULL DEFAULT 0').run();
-  } catch {}
-  try {
-    await db.prepare('ALTER TABLE platform_accounts ADD COLUMN verified_at TEXT').run();
-  } catch {}
+  const d1AlterStatements = [
+    'ALTER TABLE platform_accounts ADD COLUMN is_verified INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE platform_accounts ADD COLUMN verified_at TEXT',
+    'ALTER TABLE platform_accounts ADD COLUMN highest_rating REAL',
+    'ALTER TABLE platform_accounts ADD COLUMN current_rank TEXT',
+    'ALTER TABLE platform_accounts ADD COLUMN max_rank TEXT',
+    'ALTER TABLE platform_accounts ADD COLUMN rating_color TEXT',
+    'ALTER TABLE platform_accounts ADD COLUMN contest_count INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE platform_accounts ADD COLUMN accepted_submissions INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE platform_accounts ADD COLUMN sync_cursor TEXT',
+    'ALTER TABLE platform_accounts ADD COLUMN last_attempted_sync_at TEXT',
+    "ALTER TABLE platform_accounts ADD COLUMN sync_status TEXT NOT NULL DEFAULT 'idle'",
+    'ALTER TABLE platform_accounts ADD COLUMN data_completeness TEXT',
+    'ALTER TABLE stat_snapshots ADD COLUMN highest_rating REAL',
+    'ALTER TABLE stat_snapshots ADD COLUMN accepted_submissions INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE stat_snapshots ADD COLUMN contest_count INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE stat_snapshots ADD COLUMN accuracy REAL',
+    'ALTER TABLE stat_snapshots ADD COLUMN verdict_distribution TEXT',
+    'ALTER TABLE stat_snapshots ADD COLUMN language_distribution TEXT',
+    'ALTER TABLE contest_results ADD COLUMN performance REAL'
+  ];
+  for (const stmt of d1AlterStatements) {
+    try {
+      await db.prepare(stmt).run();
+    } catch {}
+  }
 
   // Triggers executed separately so multi-semicolon trigger bodies don't break statement splitting
   const triggers = [

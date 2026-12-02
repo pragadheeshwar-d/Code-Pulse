@@ -5,12 +5,14 @@ import { LeetCodeVerificationAdapter } from './leetcode.adapter.js';
 import { CodeforcesVerificationAdapter } from './codeforces.adapter.js';
 import { CodeChefVerificationAdapter } from './codechef.adapter.js';
 import { GeeksforGeeksVerificationAdapter } from './geeksforgeeks.adapter.js';
+import { AtCoderVerificationAdapter } from './atcoder.adapter.js';
 
 const adapters: Record<PlatformType, IVerificationAdapter> = {
   leetcode: new LeetCodeVerificationAdapter(),
   codeforces: new CodeforcesVerificationAdapter(),
   codechef: new CodeChefVerificationAdapter(),
-  geeksforgeeks: new GeeksforGeeksVerificationAdapter()
+  geeksforgeeks: new GeeksforGeeksVerificationAdapter(),
+  atcoder: new AtCoderVerificationAdapter()
 };
 
 export function getVerificationAdapter(platform: PlatformType): IVerificationAdapter {
@@ -26,5 +28,6 @@ export {
   LeetCodeVerificationAdapter,
   CodeforcesVerificationAdapter,
   CodeChefVerificationAdapter,
-  GeeksforGeeksVerificationAdapter
+  GeeksforGeeksVerificationAdapter,
+  AtCoderVerificationAdapter
 };

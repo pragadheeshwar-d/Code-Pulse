@@ -60,6 +60,7 @@ export class VerificationService {
       case 'codechef': return 'Name or Institution';
       case 'codeforces': return 'First Name or Organization';
       case 'geeksforgeeks': return 'Full Name or Institute';
+      case 'atcoder': return 'Affiliation';
       default: return 'Bio or Name';
     }
   }
@@ -86,6 +87,11 @@ export class VerificationService {
                `2. Temporarily paste the verification token "${token}" into your "Full Name" or "Institute / Organization" field.\n` +
                `3. Save your changes on GeeksforGeeks.\n` +
                `4. Return to CodePulse and click "Verify Ownership". You can safely revert your details after verification.`;
+      case 'atcoder':
+        return `1. Open AtCoder Settings at https://atcoder.jp/settings\n` +
+               `2. Paste the verification token "${token}" into your "Affiliation" field.\n` +
+               `3. Click "Update" on AtCoder.\n` +
+               `4. Return to CodePulse and click "Verify Ownership". You can safely revert your Affiliation after verification.`;
       default:
         return `Add "${token}" to your profile bio, save, and return to verify.`;
     }
@@ -191,6 +197,31 @@ export class VerificationService {
         return {
           verified: false,
           message: `Verification token "${token}" was not found in your GeeksforGeeks profile.`
+        };
+      }
+
+      if (platform === 'atcoder') {
+        const url = `https://atcoder.jp/users/${encodeURIComponent(username)}`;
+        const res = await fetch(url, {
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) CodePulseOwnershipVerifier/1.0',
+            'Accept-Language': 'en-US,en;q=0.9'
+          }
+        });
+        if (res.status === 404) return { verified: false, message: `AtCoder user '${username}' was not found.` };
+        if (!res.ok) return { verified: false, message: `AtCoder returned HTTP ${res.status}.` };
+        const html = await res.text();
+        const affiliationMatch = html.match(/<th[^>]*>\s*(?:Affiliation|所属)\s*<\/th>\s*<td[^>]*>([\s\S]*?)<\/td>/i);
+        if (affiliationMatch && this.containsToken(affiliationMatch[1], token)) {
+          return { verified: true, field: 'Affiliation' };
+        }
+        const profileTableMatch = html.match(/<table[^>]*class="[^"]*dl-table[^"]*"[^>]*>([\s\S]*?)<\/table>/i);
+        if (profileTableMatch && this.containsToken(profileTableMatch[1], token)) {
+          return { verified: true, field: 'Profile Details' };
+        }
+        return {
+          verified: false,
+          message: `Verification token "${token}" was not found in your AtCoder Affiliation field.`
         };
       }
 

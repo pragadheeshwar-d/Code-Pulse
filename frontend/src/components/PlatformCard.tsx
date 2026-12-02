@@ -52,6 +52,15 @@ export const PlatformCard: React.FC<PlatformCardProps> = ({
           badgeBg: 'bg-[var(--accent)]/10 text-[var(--accent)] border-[var(--accent)]/30',
           iconSvg: <PlatformIcon platform="codeforces" />
         };
+      case 'atcoder':
+        return {
+          name: 'AtCoder',
+          shortName: 'AtCoder',
+          borderColor: 'border-[var(--border)] hover:border-[var(--accent)]/50',
+          accentColor: 'text-[var(--accent)]',
+          badgeBg: 'bg-[var(--accent)]/10 text-[var(--accent)] border-[var(--accent)]/30',
+          iconSvg: <PlatformIcon platform="atcoder" />
+        };
     }
   };
 
@@ -140,9 +149,39 @@ export const PlatformCard: React.FC<PlatformCardProps> = ({
           <div className="flex items-center justify-between">
             <span className="text-[var(--muted)]">Rating</span>
             <span className="font-mono font-semibold text-[var(--text)] tabular-nums">
-              {isConnected && data.stats?.rating !== null && data.stats?.rating !== undefined ? data.stats.rating : '—'}
+              {isConnected && data.stats?.rating !== null && data.stats?.rating !== undefined ? (
+                <>
+                  {data.stats.rating}
+                  {(data.stats.highest_rating ?? data.highest_rating) ? (
+                    <span className="text-[10px] text-[var(--muted)] font-normal ml-1">
+                      (max {data.stats.highest_rating ?? data.highest_rating})
+                    </span>
+                  ) : null}
+                </>
+              ) : '—'}
             </span>
           </div>
+
+          {(data.platform === 'codeforces' || data.platform === 'atcoder') && (
+            <>
+              <div className="flex items-center justify-between">
+                <span className="text-[var(--muted)]">
+                  {data.platform === 'atcoder' ? 'Tier Color' : 'Rank'}
+                </span>
+                <span className="font-mono font-medium text-[var(--text)] capitalize truncate max-w-[130px]">
+                  {isConnected
+                    ? (data.rating_color || data.current_rank || data.stats?.rating_color || data.stats?.current_rank || 'Unrated')
+                    : '—'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-[var(--muted)]">Contests</span>
+                <span className="font-mono font-medium text-[var(--text)] tabular-nums">
+                  {isConnected ? (data.stats?.contest_count ?? data.contest_count ?? 0) : '—'}
+                </span>
+              </div>
+            </>
+          )}
 
           <div className="flex items-center justify-between">
             <span className="text-[var(--muted)]">Current Streak</span>

@@ -1,4 +1,4 @@
-export type PlatformType = 'leetcode' | 'codechef' | 'geeksforgeeks' | 'codeforces';
+export type PlatformType = 'leetcode' | 'codechef' | 'geeksforgeeks' | 'codeforces' | 'atcoder';
 
 export interface User {
   id: string;
@@ -20,6 +20,16 @@ export interface PlatformAccount {
   verified_at?: string | null;
   last_synced_at: string | null;
   last_error?: string | null;
+  highest_rating?: number | null;
+  current_rank?: string | null;
+  max_rank?: string | null;
+  rating_color?: string | null;
+  contest_count?: number;
+  accepted_submissions?: number;
+  sync_cursor?: string | null;
+  last_attempted_sync_at?: string | null;
+  sync_status?: string;
+  data_completeness?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -46,6 +56,7 @@ export interface NormalizedContest {
   rating_before?: number;
   rating_after?: number;
   rating_change?: number;
+  performance?: number;
 }
 
 export interface NormalizedActivity {
@@ -66,7 +77,18 @@ export interface NormalizedProfileData {
   medium_solved: number;
   hard_solved: number;
   rating: number | null;
+  highest_rating?: number | null;
   rank: number | null;
+  current_rank?: string | null;
+  max_rank?: string | null;
+  rating_color?: string | null;
+  contest_count?: number;
+  accepted_submissions?: number;
+  accuracy?: number | null;
+  verdict_distribution?: Record<string, number>;
+  language_distribution?: Record<string, number>;
+  sync_cursor?: string | null;
+  data_completeness?: Record<string, any>;
   current_streak: number;
   longest_streak: number;
   total_submissions: number;
@@ -88,7 +110,13 @@ export interface StatSnapshot {
   medium_solved: number;
   hard_solved: number;
   rating: number | null;
+  highest_rating?: number | null;
   rank: number | null;
+  accepted_submissions?: number;
+  contest_count?: number;
+  accuracy?: number | null;
+  verdict_distribution?: string | null;
+  language_distribution?: string | null;
   current_streak: number;
   longest_streak: number;
   total_submissions: number;

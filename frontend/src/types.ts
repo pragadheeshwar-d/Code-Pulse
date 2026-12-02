@@ -1,4 +1,4 @@
-export type PlatformType = 'leetcode' | 'codechef' | 'geeksforgeeks' | 'codeforces';
+export type PlatformType = 'leetcode' | 'codechef' | 'geeksforgeeks' | 'codeforces' | 'atcoder';
 
 export interface UserProfile {
   id: string;
@@ -26,15 +26,31 @@ export interface PlatformCardData {
   username: string | null;
   profile_url: string | null;
   last_synced_at: string | null;
+  last_attempted_sync_at?: string | null;
+  sync_status?: string;
   connection_status: 'connected' | 'error' | 'not_connected';
   last_error?: string | null;
+  highest_rating?: number | null;
+  current_rank?: string | null;
+  max_rank?: string | null;
+  rating_color?: string | null;
+  contest_count?: number;
+  accepted_submissions?: number;
+  data_completeness?: Record<string, any> | null;
   stats: {
     total_solved: number;
     easy_solved: number;
     medium_solved: number;
     hard_solved: number;
     rating: number | null;
+    highest_rating?: number | null;
     rank: number | null;
+    current_rank?: string | null;
+    max_rank?: string | null;
+    rating_color?: string | null;
+    contest_count?: number;
+    accepted_submissions?: number;
+    accuracy?: number | null;
     current_streak: number;
     longest_streak: number;
     total_submissions: number;
@@ -111,6 +127,9 @@ export interface TopicData {
 export interface RecentProblem {
   id?: string;
   platform: PlatformType;
+  external_problem_id?: string;
+  slug?: string;
+  atcoder_category?: string;
   title: string;
   difficulty: 'Easy' | 'Medium' | 'Hard' | 'Other';
   topic?: string;
@@ -146,6 +165,7 @@ export interface ContestRecord {
   rating_before?: number;
   rating_after?: number;
   rating_change?: number;
+  performance?: number;
 }
 
 export interface SyncLog {
