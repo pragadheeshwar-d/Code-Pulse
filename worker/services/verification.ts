@@ -104,7 +104,12 @@ export class VerificationService {
     return cleanText.includes(cleanToken);
   }
 
-  async verifyAgainstLivePlatform(platform: PlatformType, username: string, token: string): Promise<{ verified: boolean; message?: string; field?: string; transientError?: boolean }> {
+  async verifyAgainstLivePlatform(
+    platform: PlatformType,
+    username: string,
+    token: string,
+    challengeCreatedAt?: string
+  ): Promise<{ verified: boolean; message?: string; field?: string; transientError?: boolean }> {
     try {
       if (platform === 'leetcode') {
         const query = `
@@ -211,10 +216,42 @@ export class VerificationService {
         });
         if (res.status === 404) return { verified: false, message: `AtCoder user '${username}' was not found.` };
         if (res.status === 403) {
+          // Fallback: check Kenkoooo submissions API for a post-challenge CE submission on practice_1 with the token
+          const createdEpoch = challengeCreatedAt
+            ? Math.floor(new Date(challengeCreatedAt).getTime() / 1000)
+            : Math.floor(Date.now() / 1000) - 900;
+          try {
+            const subRes = await fetch(
+              `https://kenkoooo.com/atcoder/atcoder-api/v3/user/submissions?user=${encodeURIComponent(username)}&from_second=${createdEpoch}`
+            );
+            if (subRes.ok) {
+              const subs: any = await subRes.json();
+              if (Array.isArray(subs)) {
+                const matched = subs.find((s: any) =>
+                  s &&
+                  typeof s.user_id === 'string' &&
+                  s.user_id.toLowerCase() === username.toLowerCase() &&
+                  s.problem_id === 'practice_1' &&
+                  s.result === 'CE' &&
+                  typeof s.epoch_second === 'number' &&
+                  s.epoch_second >= createdEpoch &&
+                  typeof s.length === 'number' &&
+                  s.length >= token.length &&
+                  s.length <= token.length + 2
+                );
+                if (matched) {
+                  return { verified: true, field: 'Kenkoooo practice_1 Verification Submission' };
+                }
+              }
+            }
+          } catch {
+            // Fall through to helpful instructions
+          }
+
           return {
             verified: false,
             transientError: true,
-            message: `AtCoder's Cloudflare protection blocked the automated check from Cloudflare Workers (HTTP 403). Please verify your AtCoder account via the local CodePulse server (npm run dev), or retry shortly.`
+            message: `AtCoder blocked the profile check from Cloudflare Workers (HTTP 403). Alternative: Open https://atcoder.jp/contests/practice/submit?taskScreenName=practice_1 , paste ONLY your token ("${token}") as the code, click Submit (Compile Error), wait ~30s for Kenkoooo to index it, and click "Verify Ownership" again.`
           };
         }
         if (!res.ok) return { verified: false, transientError: true, message: `AtCoder returned HTTP ${res.status}.` };
@@ -329,7 +366,7 @@ export class VerificationService {
       }
     }
 
-    const verificationResult = await this.verifyAgainstLivePlatform(platform, challenge.username, expectedToken);
+    const verificationResult = await this.verifyAgainstLivePlatform(platform, challenge.username, expectedToken, challenge.created_at);
 
     if (!verificationResult.verified) {
       if (verificationResult.transientError) {
