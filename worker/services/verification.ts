@@ -104,7 +104,7 @@ export class VerificationService {
     return cleanText.includes(cleanToken);
   }
 
-  async verifyAgainstLivePlatform(platform: PlatformType, username: string, token: string): Promise<{ verified: boolean; message?: string; field?: string }> {
+  async verifyAgainstLivePlatform(platform: PlatformType, username: string, token: string): Promise<{ verified: boolean; message?: string; field?: string; transientError?: boolean }> {
     try {
       if (platform === 'leetcode') {
         const query = `
@@ -204,12 +204,20 @@ export class VerificationService {
         const url = `https://atcoder.jp/users/${encodeURIComponent(username)}`;
         const res = await fetch(url, {
           headers: {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) CodePulseOwnershipVerifier/1.0',
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
             'Accept-Language': 'en-US,en;q=0.9'
           }
         });
         if (res.status === 404) return { verified: false, message: `AtCoder user '${username}' was not found.` };
-        if (!res.ok) return { verified: false, message: `AtCoder returned HTTP ${res.status}.` };
+        if (res.status === 403) {
+          return {
+            verified: false,
+            transientError: true,
+            message: `AtCoder's Cloudflare protection blocked the automated check from Cloudflare Workers (HTTP 403). Please verify your AtCoder account via the local CodePulse server (npm run dev), or retry shortly.`
+          };
+        }
+        if (!res.ok) return { verified: false, transientError: true, message: `AtCoder returned HTTP ${res.status}.` };
         const html = await res.text();
         const affiliationMatch = html.match(/<th[^>]*>\s*(?:Affiliation|所属)\s*<\/th>\s*<td[^>]*>([\s\S]*?)<\/td>/i);
         if (affiliationMatch && this.containsToken(affiliationMatch[1], token)) {
@@ -324,6 +332,12 @@ export class VerificationService {
     const verificationResult = await this.verifyAgainstLivePlatform(platform, challenge.username, expectedToken);
 
     if (!verificationResult.verified) {
+      if (verificationResult.transientError) {
+        // Do not burn user verification attempts on upstream 403/5xx blocks
+        await this.db.prepare(`
+          UPDATE verification_challenges SET attempts = ? WHERE id = ?
+        `).bind(challenge.attempts, challenge.id).run();
+      }
       return {
         success: false,
         verified: false,
