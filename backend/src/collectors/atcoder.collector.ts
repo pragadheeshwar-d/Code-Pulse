@@ -74,6 +74,19 @@ export class AtCoderCollector extends BaseCollector {
         const data = await res.json();
         return Array.isArray(data);
       }
+
+      // Fallback to Kenkoooo AC rank API (resilient when atcoder.jp blocks datacenter/worker IPs with 403)
+      const rankRes = await this.fetchWithRetry(
+        `https://kenkoooo.com/atcoder/atcoder-api/v3/user/ac_rank?user=${encodeURIComponent(clean)}`,
+        {},
+        8000,
+        1
+      );
+      if (rankRes.status === 404) return false;
+      if (rankRes.ok) {
+        const rankData: any = await rankRes.json();
+        return Boolean(rankData && typeof rankData.count === 'number');
+      }
       return false;
     } catch {
       return false;
@@ -123,20 +136,25 @@ export class AtCoderCollector extends BaseCollector {
       throw new Error('AtCoder username is required.');
     }
 
-    // 1. Fetch official contest & rating history
-    const historyUrl = `https://atcoder.jp/users/${encodeURIComponent(clean)}/history/json`;
-    const historyRes = await this.fetchWithRetry(historyUrl, {}, 10000, 2);
-    if (historyRes.status === 404) {
-      throw new Error(`AtCoder user '${clean}' not found.`);
+    // 1. Fetch official contest & rating history (non-fatal if atcoder.jp returns 403/5xx; 404 is fatal)
+    let history: AtCoderHistoryEntry[] = [];
+    let historyAvailable = false;
+    try {
+      const historyUrl = `https://atcoder.jp/users/${encodeURIComponent(clean)}/history/json`;
+      const historyRes = await this.fetchWithRetry(historyUrl, {}, 10000, 2);
+      if (historyRes.status === 404) {
+        throw new Error(`AtCoder user '${clean}' not found.`);
+      }
+      if (historyRes.ok) {
+        const historyJson: unknown = await historyRes.json();
+        if (Array.isArray(historyJson)) {
+          history = historyJson as AtCoderHistoryEntry[];
+          historyAvailable = true;
+        }
+      }
+    } catch (err: any) {
+      if (err?.message?.includes('not found')) throw err;
     }
-    if (!historyRes.ok) {
-      throw new Error(`AtCoder history API error: HTTP ${historyRes.status}`);
-    }
-    const historyJson: unknown = await historyRes.json();
-    if (!Array.isArray(historyJson)) {
-      throw new Error(`Invalid AtCoder history response for '${clean}'.`);
-    }
-    const history = historyJson as AtCoderHistoryEntry[];
 
     // 2. Fetch Kenkoooo AC rank (gives authoritative total unique AC count)
     let acRankCount: number | null = null;
@@ -207,6 +225,10 @@ export class AtCoderCollector extends BaseCollector {
       }
     } catch {
       submissionsComplete = false;
+    }
+
+    if (!historyAvailable && !acRankAvailable && !submissionsComplete) {
+      throw new Error(`Unable to fetch AtCoder profile data for '${clean}' from AtCoder or Kenkoooo.`);
     }
 
     // 4. Optional problem difficulty models
@@ -342,7 +364,7 @@ export class AtCoderCollector extends BaseCollector {
       sync_cursor: maxEpochSeen > 0 ? String(maxEpochSeen) : options?.syncCursor || null,
       data_completeness: {
         submissions_complete: submissionsComplete,
-        history_available: true,
+        history_available: historyAvailable,
         ac_rank_available: acRankAvailable,
         models_available: Boolean(models),
         fetched_pages: fetchedPages,

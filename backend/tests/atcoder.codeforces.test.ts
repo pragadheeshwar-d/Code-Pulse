@@ -77,6 +77,21 @@ describe('AtCoder & Codeforces Integration Suite', () => {
       expect(await collector.validateUsername('nonexistent_xyz')).toBe(false);
     });
 
+    it('falls back to Kenkoooo ac_rank when atcoder.jp returns 403', async () => {
+      const collector = new AtCoderCollector();
+      globalThis.fetch = vi.fn(async (url: any) => {
+        const u = String(url);
+        if (u.includes('atcoder.jp')) return mockResponse('Forbidden', 403);
+        if (u.includes('kenkoooo.com/atcoder/atcoder-api/v3/user/ac_rank?user=Pragadheeshwar')) {
+          return mockResponse({ count: 75, rank: 82980 });
+        }
+        return mockResponse({ error: 'not found' }, 404);
+      }) as any;
+
+      expect(await collector.validateUsername('Pragadheeshwar')).toBe(true);
+      expect(await collector.validateUsername('nonexistent_xyz')).toBe(false);
+    });
+
     it('fetches AtCoder profile, deduplicates accepted problems, and maps contest performance', async () => {
       const collector = new AtCoderCollector();
 
