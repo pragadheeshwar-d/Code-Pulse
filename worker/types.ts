@@ -16,6 +16,9 @@ export type AppEnv = {
     GITHUB_USERNAME?: string;
     GITHUB_CLIENT_ID?: string;
     GITHUB_CLIENT_SECRET?: string;
+    ATCODER_VERIFIER_URL?: string;
+    ATCODER_VERIFIER_SERVICE_SECRET?: string;
+    ATCODER_VERIFIER_SIGNING_SECRET?: string;
   };
   Variables: {
     userId: string;

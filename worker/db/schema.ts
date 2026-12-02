@@ -62,7 +62,22 @@ export async function initializeDatabase(db: D1Database): Promise<void> {
       expires_at TEXT NOT NULL,
       attempts INTEGER NOT NULL DEFAULT 0,
       max_attempts INTEGER NOT NULL DEFAULT 5,
+      status TEXT NOT NULL DEFAULT 'pending',
       consumed_at TEXT,
+      created_at TEXT NOT NULL
+    )`,
+
+    `CREATE TABLE IF NOT EXISTS verification_audit_events (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      challenge_id TEXT,
+      platform TEXT NOT NULL,
+      username TEXT NOT NULL,
+      outcome TEXT NOT NULL,
+      http_status INTEGER,
+      request_id TEXT,
+      latency_ms INTEGER,
+      error_category TEXT,
       created_at TEXT NOT NULL
     )`,
 
@@ -281,7 +296,8 @@ export async function initializeDatabase(db: D1Database): Promise<void> {
     'ALTER TABLE stat_snapshots ADD COLUMN accuracy REAL',
     'ALTER TABLE stat_snapshots ADD COLUMN verdict_distribution TEXT',
     'ALTER TABLE stat_snapshots ADD COLUMN language_distribution TEXT',
-    'ALTER TABLE contest_results ADD COLUMN performance REAL'
+    'ALTER TABLE contest_results ADD COLUMN performance REAL',
+    "ALTER TABLE verification_challenges ADD COLUMN status TEXT NOT NULL DEFAULT 'pending'"
   ];
   for (const stmt of d1AlterStatements) {
     try {

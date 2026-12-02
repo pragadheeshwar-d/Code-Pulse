@@ -197,7 +197,7 @@ export class VerificationService {
 
     // 4. Run platform-specific adapter verification against live public profile
     const adapter = getVerificationAdapter(platform);
-    const verificationResult = await adapter.verifyToken(challenge.username, expectedToken);
+    const verificationResult = await adapter.verifyToken(challenge.username, expectedToken, challenge.created_at);
 
     if (!verificationResult.verified) {
       const attemptsRemaining = Math.max(0, challenge.max_attempts - newAttempts);

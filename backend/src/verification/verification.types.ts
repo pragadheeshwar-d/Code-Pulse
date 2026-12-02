@@ -72,5 +72,5 @@ export interface IVerificationAdapter {
   getExpectedField(): string;
   getInstructions(token: string, username: string): string;
   getSettingsUrl?(username: string): string;
-  verifyToken(username: string, token: string): Promise<VerificationResult>;
+  verifyToken(username: string, token: string, challengeCreatedAt?: string): Promise<VerificationResult>;
 }

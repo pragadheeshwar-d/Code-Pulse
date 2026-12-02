@@ -124,6 +124,16 @@ app.delete('/platforms/:platform', requireAuth, async (c) => {
   }
 });
 
+// Helper to construct VerificationService with optional external AtCoder verifier bindings
+const createVerificationService = (c: any) => {
+  const secret = c.env.BETTER_AUTH_SECRET || c.env.JWT_SECRET || 'codepulse_ownership_verification_default_hmac_secret_2026';
+  return new VerificationService(c.env.DB, secret, {
+    url: c.env.ATCODER_VERIFIER_URL,
+    serviceSecret: c.env.ATCODER_VERIFIER_SERVICE_SECRET,
+    signingSecret: c.env.ATCODER_VERIFIER_SIGNING_SECRET
+  });
+};
+
 // Verification Handlers
 const handleStartVerification = async (c: any) => {
   try {
@@ -134,8 +144,7 @@ const handleStartVerification = async (c: any) => {
     if (!platform || !username) {
       return c.json({ success: false, error: 'Platform and profile link or username are required' }, 400);
     }
-    const secret = c.env.BETTER_AUTH_SECRET || c.env.JWT_SECRET || 'codepulse_ownership_verification_default_hmac_secret_2026';
-    const verificationService = new VerificationService(c.env.DB, secret);
+    const verificationService = createVerificationService(c);
     const result = await verificationService.startVerification(userId, platform, String(username));
     return c.json({ success: true, data: result });
   } catch (err: any) {
@@ -151,8 +160,7 @@ const handleConfirmVerification = async (c: any) => {
     if (!platform) {
       return c.json({ success: false, error: 'Platform is required' }, 400);
     }
-    const secret = c.env.BETTER_AUTH_SECRET || c.env.JWT_SECRET || 'codepulse_ownership_verification_default_hmac_secret_2026';
-    const verificationService = new VerificationService(c.env.DB, secret);
+    const verificationService = createVerificationService(c);
     const result = await verificationService.confirmVerification(userId, platform, body.token);
     if (!result.verified) {
       return c.json({ success: false, verified: false, error: result.message }, 400);
@@ -170,8 +178,7 @@ const handleGetVerificationStatus = async (c: any) => {
     if (!platform) {
       return c.json({ success: false, error: 'Platform query parameter is required' }, 400);
     }
-    const secret = c.env.BETTER_AUTH_SECRET || c.env.JWT_SECRET || 'codepulse_ownership_verification_default_hmac_secret_2026';
-    const verificationService = new VerificationService(c.env.DB, secret);
+    const verificationService = createVerificationService(c);
     const result = await verificationService.getVerificationStatus(userId, platform as any);
     return c.json({ success: true, data: result });
   } catch (err: any) {
@@ -187,8 +194,7 @@ const handleResendVerification = async (c: any) => {
     if (!platform) {
       return c.json({ success: false, error: 'Platform is required' }, 400);
     }
-    const secret = c.env.BETTER_AUTH_SECRET || c.env.JWT_SECRET || 'codepulse_ownership_verification_default_hmac_secret_2026';
-    const verificationService = new VerificationService(c.env.DB, secret);
+    const verificationService = createVerificationService(c);
     const result = await verificationService.resendChallenge(userId, platform);
     return c.json({ success: true, data: result });
   } catch (err: any) {
@@ -204,8 +210,7 @@ const handleCancelVerification = async (c: any) => {
     if (!platform) {
       return c.json({ success: false, error: 'Platform is required' }, 400);
     }
-    const secret = c.env.BETTER_AUTH_SECRET || c.env.JWT_SECRET || 'codepulse_ownership_verification_default_hmac_secret_2026';
-    const verificationService = new VerificationService(c.env.DB, secret);
+    const verificationService = createVerificationService(c);
     const cancelled = await verificationService.cancelChallenge(userId, platform);
     return c.json({ success: true, data: { cancelled } });
   } catch (err: any) {
@@ -227,6 +232,76 @@ app.post('/platforms/verification/resend', requireAuth, handleResendVerification
 
 app.post('/profiles/verification/cancel', requireAuth, handleCancelVerification);
 app.post('/platforms/verification/cancel', requireAuth, handleCancelVerification);
+
+// AtCoder-specific route aliases
+app.post('/platforms/atcoder/connect', requireAuth, async (c) => {
+  try {
+    const userId = c.get('userId');
+    const body = await c.req.json().catch(() => ({}));
+    const rawInput = body.username || body.url || body.profileUrl || body.profile_url;
+    if (!rawInput) {
+      return c.json({ success: false, error: 'AtCoder profile link or username is required' }, 400);
+    }
+    const platformService = new PlatformService(c.env.DB);
+    const data = await platformService.connectPlatform(userId, 'atcoder', String(rawInput));
+    return c.json({ success: true, data });
+  } catch (err: any) {
+    return c.json({ success: false, error: err.message || 'Failed to connect AtCoder account' }, 400);
+  }
+});
+
+app.post('/platforms/atcoder/verification/start', requireAuth, async (c) => {
+  try {
+    const userId = c.get('userId');
+    const body = await c.req.json().catch(() => ({}));
+    const username = body.username || body.url || body.profileUrl || body.profile_url;
+    if (!username) {
+      return c.json({ success: false, error: 'AtCoder profile link or username is required' }, 400);
+    }
+    const verificationService = createVerificationService(c);
+    const result = await verificationService.startVerification(userId, 'atcoder', String(username));
+    return c.json({ success: true, data: result });
+  } catch (err: any) {
+    return c.json({ success: false, error: err.message }, 400);
+  }
+});
+
+app.post('/platforms/atcoder/verification/check', requireAuth, async (c) => {
+  try {
+    const userId = c.get('userId');
+    const body = await c.req.json().catch(() => ({}));
+    const verificationService = createVerificationService(c);
+    const result = await verificationService.confirmVerification(userId, 'atcoder', body.token);
+    if (!result.verified) {
+      return c.json({ success: false, verified: false, error: result.message }, 400);
+    }
+    return c.json({ success: true, data: result });
+  } catch (err: any) {
+    return c.json({ success: false, error: err.message }, 400);
+  }
+});
+
+app.get('/platforms/atcoder/verification/status', requireAuth, async (c) => {
+  try {
+    const userId = c.get('userId');
+    const verificationService = createVerificationService(c);
+    const result = await verificationService.getVerificationStatus(userId, 'atcoder');
+    return c.json({ success: true, data: result });
+  } catch (err: any) {
+    return c.json({ success: false, error: err.message }, 400);
+  }
+});
+
+app.delete('/platforms/atcoder/disconnect', requireAuth, async (c) => {
+  try {
+    const userId = c.get('userId');
+    const platformService = new PlatformService(c.env.DB);
+    await platformService.disconnectPlatform(userId, 'atcoder');
+    return c.json({ success: true, data: { message: 'Disconnected atcoder successfully' } });
+  } catch (err: any) {
+    return c.json({ success: false, error: err.message || 'Failed to disconnect AtCoder' }, 400);
+  }
+});
 
 app.post('/sync', requireAuth, async (c) => {
   try {

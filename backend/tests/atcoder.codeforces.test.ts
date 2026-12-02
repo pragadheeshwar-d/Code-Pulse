@@ -561,6 +561,89 @@ describe('AtCoder & Codeforces Integration Suite', () => {
       expect(unverifiedAgg.categories).toEqual([]);
     });
 
+    it('isolates rating endpoint HTTP 403 and preserves previously stored rating in SyncService', async () => {
+      const db = getDb();
+      const now = new Date().toISOString();
+      const userId = 'user_ac_403_preserve';
+      db.prepare(`INSERT OR IGNORE INTO users (id, name, email, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`).run(userId, 'AC 403 User', 'ac403@test.com', now, now);
+
+      const accId = crypto.randomUUID();
+      db.prepare(`
+        INSERT INTO platform_accounts (id, user_id, platform, username, profile_url, connection_status, is_verified, verified_at, highest_rating, contest_count, created_at, updated_at)
+        VALUES (?, ?, 'atcoder', 'Pragadheeshwar', 'https://atcoder.jp/users/Pragadheeshwar', 'connected', 1, ?, 1250, 3, ?, ?)
+      `).run(accId, userId, now, now, now);
+
+      db.prepare(`
+        INSERT INTO stat_snapshots (id, platform_account_id, user_id, platform, total_solved, easy_solved, medium_solved, hard_solved, rating, highest_rating, contest_count, current_streak, longest_streak, total_submissions, active_days, recorded_at)
+        VALUES (?, ?, ?, 'atcoder', 70, 50, 20, 0, 1100, 1250, 3, 1, 4, 100, 10, ?)
+      `).run(crypto.randomUUID(), accId, userId, now);
+
+      globalThis.fetch = vi.fn(async (url: any) => {
+        const u = String(url);
+        if (u.includes('atcoder.jp/users/Pragadheeshwar/history/json')) return mockResponse('Forbidden', 403);
+        if (u.includes('/ac_rank')) return mockResponse({ count: 75, rank: 82980 });
+        if (u.includes('/streak_rank')) return mockResponse({ count: 4, rank: 62697 });
+        if (u.includes('/user/submissions')) {
+          return mockResponse([
+            { id: 10, epoch_second: 1700000100, problem_id: 'abc449_a', contest_id: 'abc449', user_id: 'Pragadheeshwar', language: 'C++', point: 100, length: 100, result: 'AC' }
+          ]);
+        }
+        return mockResponse({}, 404);
+      }) as any;
+
+      const syncService = new SyncService();
+      const res = await syncService.syncPlatform(userId, 'atcoder');
+      expect(res.success).toBe(true);
+      expect(res.data?.data_completeness?.history_available).toBe(false);
+      expect(res.data?.data_completeness?.history_status).toBe(403);
+      expect(res.data?.data_completeness?.data_source).toBe('kenkoooo_v3');
+
+      const ps = new PlatformService();
+      const platforms = await ps.getPlatformAccountsWithStats(userId);
+      const ac = platforms.find(p => p.platform === 'atcoder');
+      expect(ac?.stats?.total_solved).toBe(75);
+      expect(ac?.stats?.rating).toBe(1100);
+      expect(ac?.highest_rating).toBe(1250);
+      expect(ac?.contest_count).toBe(3);
+    });
+
+    it('verifies AtCoder ownership via Kenkoooo practice_1 CE submission when atcoder.jp returns 403', async () => {
+      const adapter = new AtCoderVerificationAdapter();
+      const token = 'CP-0FC3BCB920CA70DB460EC1C316600443';
+      const createdAt = new Date(1700000000 * 1000).toISOString();
+
+      // Rejects replay (submission before challenge createdAt) and wrong verdict
+      globalThis.fetch = vi.fn(async (url: any) => {
+        const u = String(url);
+        if (u.includes('/user/submissions')) {
+          return mockResponse([
+            { id: 1, epoch_second: 1699999999, problem_id: 'practice_1', contest_id: 'practice', user_id: 'Pragadheeshwar', language: 'C++', point: 0, length: 35, result: 'CE' },
+            { id: 2, epoch_second: 1700000010, problem_id: 'practice_1', contest_id: 'practice', user_id: 'Pragadheeshwar', language: 'C++', point: 100, length: 35, result: 'AC' }
+          ]);
+        }
+        if (u.includes('atcoder.jp/users/')) return mockResponse('Forbidden', 403);
+        return mockResponse({}, 404);
+      }) as any;
+
+      const failRes = await adapter.verifyToken('Pragadheeshwar', token, createdAt);
+      expect(failRes.verified).toBe(false);
+
+      // Accepts post-challenge CE submission on practice_1 with exact token length
+      globalThis.fetch = vi.fn(async (url: any) => {
+        const u = String(url);
+        if (u.includes('/user/submissions')) {
+          return mockResponse([
+            { id: 3, epoch_second: 1700000020, problem_id: 'practice_1', contest_id: 'practice', user_id: 'Pragadheeshwar', language: 'Text', point: 0, length: 35, result: 'CE' }
+          ]);
+        }
+        return mockResponse({}, 404);
+      }) as any;
+
+      const okRes = await adapter.verifyToken('Pragadheeshwar', token, createdAt);
+      expect(okRes.verified).toBe(true);
+      expect(okRes.field_checked).toBe('Kenkoooo practice_1 Verification Submission');
+    });
+
     it('serves GET /api/problems/atcoder-categories over HTTP with auth', async () => {
       const app = createApp();
       const server = app.listen(0);

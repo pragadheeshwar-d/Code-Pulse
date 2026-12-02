@@ -1,7 +1,7 @@
 import { BaseCollector, CollectorFetchOptions } from './base.collector.js';
 import { NormalizedProfileData, NormalizedProblem, NormalizedContest, NormalizedActivity } from '../types/index.js';
 
-interface KenkooooSubmission {
+export interface KenkooooSubmission {
   id: number;
   epoch_second: number;
   problem_id: string;
@@ -14,7 +14,7 @@ interface KenkooooSubmission {
   execution_time?: number;
 }
 
-interface AtCoderHistoryEntry {
+export interface AtCoderHistoryEntry {
   IsRated: boolean;
   Place: number;
   OldRating: number;
@@ -29,6 +29,29 @@ interface AtCoderHistoryEntry {
 
 interface ProblemModelEntry {
   difficulty?: number;
+}
+
+export interface AtCoderAcceptedStatsResult {
+  available: boolean;
+  acCount: number | null;
+  acRank: number | null;
+  streakCount: number | null;
+  streakAvailable: boolean;
+}
+
+export interface AtCoderSubmissionHistoryResult {
+  complete: boolean;
+  submissions: KenkooooSubmission[];
+  fetchedPages: number;
+  error?: string;
+}
+
+export interface AtCoderRatingHistoryResult {
+  available: boolean;
+  httpStatus: number | null;
+  notFound: boolean;
+  history: AtCoderHistoryEntry[];
+  error?: string;
 }
 
 // In-memory TTL cache for problem difficulty models (shared across requests)
@@ -56,40 +79,224 @@ export function clearAtCoderModelsCache(): void {
 export class AtCoderCollector extends BaseCollector {
   readonly platform = 'atcoder' as const;
 
-  async validateUsername(username: string): Promise<boolean> {
+  /**
+   * Sub-collector A: Profile existence via Kenkoooo API (primary) + history JSON (secondary).
+   * Does not depend on HTML scraping of https://atcoder.jp/users/{username}.
+   */
+  async checkProfileExistence(username: string): Promise<boolean> {
     const clean = username.trim();
     if (!clean || !/^[A-Za-z0-9_]{1,32}$/.test(clean)) {
       return false;
     }
 
+    // 1. Primary: Kenkoooo ac_rank API (200 with numeric count for existing users, 404 for missing)
     try {
-      const profileRes = await this.fetchWithRetry(`https://atcoder.jp/users/${encodeURIComponent(clean)}`, {}, 8000, 1);
-      if (profileRes.status === 404) return false;
-      if (profileRes.ok) return true;
-
-      const historyUrl = `https://atcoder.jp/users/${encodeURIComponent(clean)}/history/json`;
-      const res = await this.fetchWithRetry(historyUrl, {}, 8000, 1);
-      if (res.status === 404) return false;
-      if (res.ok) {
-        const data = await res.json();
-        return Array.isArray(data);
-      }
-
-      // Fallback to Kenkoooo AC rank API (resilient when atcoder.jp blocks datacenter/worker IPs with 403)
       const rankRes = await this.fetchWithRetry(
         `https://kenkoooo.com/atcoder/atcoder-api/v3/user/ac_rank?user=${encodeURIComponent(clean)}`,
         {},
         8000,
         1
       );
-      if (rankRes.status === 404) return false;
       if (rankRes.ok) {
         const rankData: any = await rankRes.json();
-        return Boolean(rankData && typeof rankData.count === 'number');
+        if (rankData && typeof rankData.count === 'number') {
+          return true;
+        }
       }
-      return false;
+      if (rankRes.status === 404) {
+        // Note: atcoder.jp/users/<nonexistent>/history/json returns 200 [], so only accept non-empty history
+        try {
+          const histRes = await this.fetchWithRetry(
+            `https://atcoder.jp/users/${encodeURIComponent(clean)}/history/json`,
+            {},
+            6000,
+            0
+          );
+          if (histRes.ok) {
+            const data = await histRes.json();
+            return Array.isArray(data) && data.length > 0;
+          }
+        } catch {
+          // Ignore secondary check failure
+        }
+        return false;
+      }
     } catch {
-      return false;
+      // Fall through to secondary JSON check
+    }
+
+    // 2. Secondary: official AtCoder history JSON (only if non-empty, since nonexistent users return [])
+    try {
+      const historyUrl = `https://atcoder.jp/users/${encodeURIComponent(clean)}/history/json`;
+      const res = await this.fetchWithRetry(historyUrl, {}, 8000, 1);
+      if (res.status === 404) return false;
+      if (res.ok) {
+        const data = await res.json();
+        return Array.isArray(data) && data.length > 0;
+      }
+    } catch {
+      // Non-fatal
+    }
+
+    return false;
+  }
+
+  async validateUsername(username: string): Promise<boolean> {
+    return this.checkProfileExistence(username);
+  }
+
+  /**
+   * Sub-collector B: Accepted problem & streak summary via Kenkoooo API.
+   */
+  async fetchAcceptedProblemStats(username: string): Promise<AtCoderAcceptedStatsResult> {
+    const clean = username.trim();
+    let acCount: number | null = null;
+    let acRank: number | null = null;
+    let available = false;
+    let streakCount: number | null = null;
+    let streakAvailable = false;
+
+    try {
+      const rankRes = await this.fetchWithRetry(
+        `https://kenkoooo.com/atcoder/atcoder-api/v3/user/ac_rank?user=${encodeURIComponent(clean)}`,
+        {},
+        8000,
+        2
+      );
+      if (rankRes.ok) {
+        const rankData: any = await rankRes.json();
+        if (rankData && typeof rankData.count === 'number') {
+          acCount = rankData.count;
+          acRank = typeof rankData.rank === 'number' ? rankData.rank : null;
+          available = true;
+        }
+      }
+    } catch {
+      // Independent error isolation
+    }
+
+    try {
+      const streakRes = await this.fetchWithRetry(
+        `https://kenkoooo.com/atcoder/atcoder-api/v3/user/streak_rank?user=${encodeURIComponent(clean)}`,
+        {},
+        6000,
+        1
+      );
+      if (streakRes.ok) {
+        const streakData: any = await streakRes.json();
+        if (streakData && typeof streakData.count === 'number') {
+          streakCount = streakData.count;
+          streakAvailable = true;
+        }
+      }
+    } catch {
+      // Independent error isolation
+    }
+
+    return { available, acCount, acRank, streakCount, streakAvailable };
+  }
+
+  /**
+   * Sub-collector C: Paginated submission history via Kenkoooo v3 API.
+   */
+  async fetchSubmissionHistory(username: string, fromSecond = 0): Promise<AtCoderSubmissionHistoryResult> {
+    const clean = username.trim();
+    const submissions: KenkooooSubmission[] = [];
+    let complete = true;
+    let fetchedPages = 0;
+    let cursor = fromSecond;
+    const MAX_PAGES = 20;
+
+    try {
+      while (fetchedPages < MAX_PAGES) {
+        const subUrl = `https://kenkoooo.com/atcoder/atcoder-api/v3/user/submissions?user=${encodeURIComponent(clean)}&from_second=${cursor}`;
+        const subRes = await this.fetchWithRetry(subUrl, {}, 12000, 2);
+        if (!subRes.ok) {
+          complete = false;
+          return { complete, submissions, fetchedPages, error: `HTTP ${subRes.status}` };
+        }
+        const batch: unknown = await subRes.json();
+        if (!Array.isArray(batch)) {
+          complete = false;
+          return { complete, submissions, fetchedPages, error: 'Malformed submissions response' };
+        }
+        fetchedPages++;
+        const typedBatch = batch as KenkooooSubmission[];
+        submissions.push(...typedBatch);
+
+        if (typedBatch.length < 500) {
+          break;
+        }
+
+        const maxEpoch = typedBatch.reduce((max, s) => (s.epoch_second > max ? s.epoch_second : max), cursor);
+        if (maxEpoch < cursor) {
+          break;
+        }
+        cursor = maxEpoch + 1;
+        await new Promise(resolve => setTimeout(resolve, 150));
+      }
+      if (fetchedPages >= MAX_PAGES) {
+        complete = false;
+      }
+    } catch (err: any) {
+      complete = false;
+      return { complete, submissions, fetchedPages, error: err?.message || 'Submission fetch failed' };
+    }
+
+    return { complete, submissions, fetchedPages };
+  }
+
+  /**
+   * Sub-collector D & E: Contest participation & rating history from official AtCoder JSON.
+   * Independent error handling: a 403/5xx/timeout here never fails solved-problem sync.
+   */
+  async fetchRatingAndContestHistory(username: string): Promise<AtCoderRatingHistoryResult> {
+    const clean = username.trim();
+    try {
+      const historyUrl = `https://atcoder.jp/users/${encodeURIComponent(clean)}/history/json`;
+      const historyRes = await this.fetchWithRetry(historyUrl, {}, 8000, 1);
+      if (historyRes.status === 404) {
+        return {
+          available: false,
+          httpStatus: 404,
+          notFound: true,
+          history: [],
+          error: `AtCoder user '${clean}' not found.`
+        };
+      }
+      if (!historyRes.ok) {
+        return {
+          available: false,
+          httpStatus: historyRes.status,
+          notFound: false,
+          history: [],
+          error: `HTTP ${historyRes.status}`
+        };
+      }
+      const historyJson: unknown = await historyRes.json();
+      if (!Array.isArray(historyJson)) {
+        return {
+          available: false,
+          httpStatus: historyRes.status,
+          notFound: false,
+          history: [],
+          error: 'Invalid history JSON format'
+        };
+      }
+      return {
+        available: true,
+        httpStatus: historyRes.status,
+        notFound: false,
+        history: historyJson as AtCoderHistoryEntry[]
+      };
+    } catch (err: any) {
+      return {
+        available: false,
+        httpStatus: null,
+        notFound: false,
+        history: [],
+        error: err?.message || 'Rating history request failed'
+      };
     }
   }
 
@@ -136,48 +343,6 @@ export class AtCoderCollector extends BaseCollector {
       throw new Error('AtCoder username is required.');
     }
 
-    // 1. Fetch official contest & rating history (non-fatal if atcoder.jp returns 403/5xx; 404 is fatal)
-    let history: AtCoderHistoryEntry[] = [];
-    let historyAvailable = false;
-    try {
-      const historyUrl = `https://atcoder.jp/users/${encodeURIComponent(clean)}/history/json`;
-      const historyRes = await this.fetchWithRetry(historyUrl, {}, 10000, 2);
-      if (historyRes.status === 404) {
-        throw new Error(`AtCoder user '${clean}' not found.`);
-      }
-      if (historyRes.ok) {
-        const historyJson: unknown = await historyRes.json();
-        if (Array.isArray(historyJson)) {
-          history = historyJson as AtCoderHistoryEntry[];
-          historyAvailable = true;
-        }
-      }
-    } catch (err: any) {
-      if (err?.message?.includes('not found')) throw err;
-    }
-
-    // 2. Fetch Kenkoooo AC rank (gives authoritative total unique AC count)
-    let acRankCount: number | null = null;
-    let acRankAvailable = false;
-    try {
-      const rankRes = await this.fetchWithRetry(
-        `https://kenkoooo.com/atcoder/atcoder-api/v3/user/ac_rank?user=${encodeURIComponent(clean)}`,
-        {},
-        8000,
-        2
-      );
-      if (rankRes.ok) {
-        const rankData: any = await rankRes.json();
-        if (rankData && typeof rankData.count === 'number') {
-          acRankCount = rankData.count;
-          acRankAvailable = true;
-        }
-      }
-    } catch {
-      // Continue even if ac_rank fails
-    }
-
-    // 3. Fetch Kenkoooo submissions (paginated, supports incremental syncCursor)
     let fromSecond = 0;
     if (options?.syncCursor) {
       const parsed = parseInt(options.syncCursor, 10);
@@ -186,55 +351,21 @@ export class AtCoderCollector extends BaseCollector {
       }
     }
 
-    const submissions: KenkooooSubmission[] = [];
-    let submissionsComplete = true;
-    let fetchedPages = 0;
-    const MAX_PAGES = 30; // Up to 15,000 submissions per sync
-
-    try {
-      while (fetchedPages < MAX_PAGES) {
-        const subUrl = `https://kenkoooo.com/atcoder/atcoder-api/v3/user/submissions?user=${encodeURIComponent(clean)}&from_second=${fromSecond}`;
-        const subRes = await this.fetchWithRetry(subUrl, {}, 12000, 2);
-        if (!subRes.ok) {
-          submissionsComplete = false;
-          break;
-        }
-        const batch: unknown = await subRes.json();
-        if (!Array.isArray(batch)) {
-          submissionsComplete = false;
-          break;
-        }
-        fetchedPages++;
-        const typedBatch = batch as KenkooooSubmission[];
-        submissions.push(...typedBatch);
-
-        if (typedBatch.length < 500) {
-          break;
-        }
-
-        const maxEpoch = typedBatch.reduce((max, s) => (s.epoch_second > max ? s.epoch_second : max), fromSecond);
-        if (maxEpoch < fromSecond) {
-          break;
-        }
-        fromSecond = maxEpoch + 1;
-        // Polite rate limiting for Kenkoooo API
-        await new Promise(resolve => setTimeout(resolve, 150));
-      }
-      if (fetchedPages >= MAX_PAGES) {
-        submissionsComplete = false;
-      }
-    } catch {
-      submissionsComplete = false;
+    // Run independent sub-collectors (sequential/bounded to respect Worker CPU & rate limits)
+    const ratingResult = await this.fetchRatingAndContestHistory(clean);
+    if (ratingResult.notFound) {
+      throw new Error(`AtCoder user '${clean}' not found.`);
     }
 
-    if (!historyAvailable && !acRankAvailable && !submissionsComplete) {
-      throw new Error(`Unable to fetch AtCoder profile data for '${clean}' from AtCoder or Kenkoooo.`);
+    const acceptedStats = await this.fetchAcceptedProblemStats(clean);
+    const submissionResult = await this.fetchSubmissionHistory(clean, fromSecond);
+
+    if (!ratingResult.available && !acceptedStats.available && !submissionResult.complete) {
+      throw new Error(`Unable to fetch AtCoder profile data for '${clean}' from Kenkoooo or AtCoder.`);
     }
 
-    // 4. Optional problem difficulty models
     const models = await this.getProblemModels();
 
-    // Process submissions
     const solvedSet = new Set<string>();
     const recent_problems: NormalizedProblem[] = [];
     const topics: Record<string, number> = {};
@@ -248,7 +379,7 @@ export class AtCoderCollector extends BaseCollector {
     let acceptedSubmissions = 0;
     let maxEpochSeen = options?.syncCursor ? parseInt(options.syncCursor, 10) || 0 : 0;
 
-    for (const sub of submissions) {
+    for (const sub of submissionResult.submissions) {
       if (!sub || !sub.problem_id) continue;
       if (typeof sub.epoch_second === 'number' && sub.epoch_second >= maxEpochSeen) {
         maxEpochSeen = sub.epoch_second + 1;
@@ -296,13 +427,11 @@ export class AtCoderCollector extends BaseCollector {
       }
     }
 
-    // Sort recent_problems newest first
     recent_problems.sort((a, b) => (a.solved_at < b.solved_at ? 1 : -1));
 
-    // Process contests & ratings
     let currentRating: number | null = null;
     let highestRating: number | null = null;
-    const contests: NormalizedContest[] = history.map((entry) => {
+    const contests: NormalizedContest[] = ratingResult.history.map((entry) => {
       const contestSlug = (entry.ContestScreenName || '').split('.')[0] || entry.ContestScreenName;
       if (entry.IsRated && typeof entry.NewRating === 'number') {
         currentRating = entry.NewRating;
@@ -327,7 +456,7 @@ export class AtCoderCollector extends BaseCollector {
       };
     });
 
-    const ratingColor = getAtCoderRatingColor(currentRating);
+    const ratingColor = ratingResult.available ? getAtCoderRatingColor(currentRating) : null;
     const activeDates = Object.keys(dateActivityMap).sort();
     const { currentStreak, longestStreak } = this.calculateStreaks(activeDates);
 
@@ -338,8 +467,10 @@ export class AtCoderCollector extends BaseCollector {
       submissions: act.submissions
     }));
 
-    const totalSolved = acRankCount !== null ? Math.max(acRankCount, solvedSet.size) : solvedSet.size;
-    const totalSubmissions = submissions.length;
+    const totalSolved = acceptedStats.acCount !== null
+      ? Math.max(acceptedStats.acCount, solvedSet.size)
+      : solvedSet.size;
+    const totalSubmissions = submissionResult.submissions.length;
     const accuracy = totalSubmissions > 0 ? Math.round((acceptedSubmissions / totalSubmissions) * 1000) / 10 : null;
 
     return {
@@ -354,7 +485,7 @@ export class AtCoderCollector extends BaseCollector {
       highest_rating: highestRating,
       rank: null,
       current_rank: ratingColor,
-      max_rank: getAtCoderRatingColor(highestRating),
+      max_rank: highestRating !== null ? getAtCoderRatingColor(highestRating) : null,
       rating_color: ratingColor,
       contest_count: contests.length,
       accepted_submissions: acceptedSubmissions,
@@ -363,15 +494,18 @@ export class AtCoderCollector extends BaseCollector {
       language_distribution: languageDistribution,
       sync_cursor: maxEpochSeen > 0 ? String(maxEpochSeen) : options?.syncCursor || null,
       data_completeness: {
-        submissions_complete: submissionsComplete,
-        history_available: historyAvailable,
-        ac_rank_available: acRankAvailable,
+        data_source: ratingResult.available ? 'kenkoooo_v3+atcoder_history' : 'kenkoooo_v3',
+        submissions_complete: submissionResult.complete,
+        history_available: ratingResult.available,
+        history_status: ratingResult.httpStatus,
+        ac_rank_available: acceptedStats.available,
+        streak_rank_available: acceptedStats.streakAvailable,
         models_available: Boolean(models),
-        fetched_pages: fetchedPages,
+        fetched_pages: submissionResult.fetchedPages,
         incremental: Boolean(options?.syncCursor)
       },
       current_streak: currentStreak,
-      longest_streak: longestStreak,
+      longest_streak: Math.max(longestStreak, acceptedStats.streakCount ?? 0),
       total_submissions: totalSubmissions,
       active_days: activeDates.length,
       topics,

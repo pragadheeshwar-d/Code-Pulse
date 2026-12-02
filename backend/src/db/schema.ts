@@ -53,7 +53,22 @@ export function initializeDatabase() {
       expires_at TEXT NOT NULL,
       attempts INTEGER NOT NULL DEFAULT 0,
       max_attempts INTEGER NOT NULL DEFAULT 5,
+      status TEXT NOT NULL DEFAULT 'pending',
       consumed_at TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS verification_audit_events (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      challenge_id TEXT,
+      platform TEXT NOT NULL,
+      username TEXT NOT NULL,
+      outcome TEXT NOT NULL,
+      http_status INTEGER,
+      request_id TEXT,
+      latency_ms INTEGER,
+      error_category TEXT,
       created_at TEXT NOT NULL
     );
 
@@ -331,6 +346,15 @@ export function initializeDatabase() {
     const contestResInfo = db.prepare('PRAGMA table_info(contest_results)').all() as Array<{ name: string }>;
     if (!contestResInfo.some(col => col.name === 'performance')) {
       db.exec('ALTER TABLE contest_results ADD COLUMN performance REAL;');
+    }
+  } catch (e) {
+    // Column might already exist
+  }
+
+  try {
+    const vcInfo = db.prepare('PRAGMA table_info(verification_challenges)').all() as Array<{ name: string }>;
+    if (!vcInfo.some(col => col.name === 'status')) {
+      db.exec("ALTER TABLE verification_challenges ADD COLUMN status TEXT NOT NULL DEFAULT 'pending';");
     }
   } catch (e) {
     // Column might already exist

@@ -31,8 +31,109 @@ export interface VerificationStatusData {
   attempts_remaining?: number;
 }
 
+export interface AtCoderVerifierConfig {
+  url?: string;
+  serviceSecret?: string;
+  signingSecret?: string;
+}
+
 export class VerificationService {
-  constructor(private db: D1Database, private secret: string = 'codepulse_ownership_verification_default_hmac_secret_2026') {}
+  constructor(
+    private db: D1Database,
+    private secret: string = 'codepulse_ownership_verification_default_hmac_secret_2026',
+    private verifierConfig?: AtCoderVerifierConfig
+  ) {}
+
+  private async verifySignedVerifierResponse(
+    body: any,
+    expectedChallengeId: string,
+    expectedUsername: string,
+    expectedRequestId: string
+  ): Promise<{ valid: boolean; reason?: string }> {
+    const signingSecret = this.verifierConfig?.signingSecret;
+    if (!signingSecret) {
+      return { valid: false, reason: 'ATCODER_VERIFIER_SIGNING_SECRET is not configured.' };
+    }
+    const payload = body?.payload;
+    const signature = body?.signature;
+    const algorithm = body?.algorithm;
+    if (!payload || typeof signature !== 'string' || algorithm !== 'HMAC-SHA256') {
+      return { valid: false, reason: 'Invalid signed response structure from verifier service.' };
+    }
+    if (payload.challengeId !== expectedChallengeId) {
+      return { valid: false, reason: 'Verifier response challengeId mismatch.' };
+    }
+    if (String(payload.username || '').toLowerCase() !== expectedUsername.toLowerCase()) {
+      return { valid: false, reason: 'Verifier response username mismatch.' };
+    }
+    if (payload.requestId !== expectedRequestId) {
+      return { valid: false, reason: 'Verifier response requestId mismatch.' };
+    }
+    if (!payload.expiresAt || new Date(payload.expiresAt).getTime() <= Date.now()) {
+      return { valid: false, reason: 'Verifier response has expired.' };
+    }
+
+    const canonical = JSON.stringify({
+      challengeId: payload.challengeId,
+      username: payload.username,
+      verified: payload.verified,
+      outcome: payload.outcome,
+      verifiedAt: payload.verifiedAt,
+      expiresAt: payload.expiresAt,
+      requestId: payload.requestId,
+      httpStatus: payload.httpStatus,
+      fieldChecked: payload.fieldChecked
+    });
+
+    const enc = new TextEncoder();
+    const key = await crypto.subtle.importKey(
+      'raw',
+      enc.encode(signingSecret),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign']
+    );
+    const sig = await crypto.subtle.sign('HMAC', key, enc.encode(canonical));
+    const expectedHex = Array.from(new Uint8Array(sig)).map(b => b.toString(16).padStart(2, '0')).join('');
+
+    if (expectedHex.length !== signature.length) {
+      return { valid: false, reason: 'Verifier signature length mismatch.' };
+    }
+    let diff = 0;
+    for (let i = 0; i < expectedHex.length; i++) {
+      diff |= expectedHex.charCodeAt(i) ^ signature.charCodeAt(i);
+    }
+    if (diff !== 0) {
+      return { valid: false, reason: 'Verifier HMAC signature validation failed.' };
+    }
+    return { valid: true };
+  }
+
+  private async recordAuditEvent(
+    userId: string,
+    challengeId: string | null,
+    platform: PlatformType,
+    username: string,
+    outcome: string,
+    httpStatus: number | null,
+    requestId: string | null,
+    latencyMs: number | null,
+    errorCategory: string | null
+  ): Promise<void> {
+    try {
+      await this.db.prepare(`
+        INSERT INTO verification_audit_events (
+          id, user_id, challenge_id, platform, username, outcome,
+          http_status, request_id, latency_ms, error_category, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+      `).bind(
+        crypto.randomUUID(), userId, challengeId, platform, username, outcome,
+        httpStatus, requestId, latencyMs, errorCategory
+      ).run();
+    } catch {
+      // Audit logging must not crash verification flow if table isn't migrated yet
+    }
+  }
 
   private static generatePlainToken(): string {
     const bytes = new Uint8Array(16);
@@ -60,7 +161,7 @@ export class VerificationService {
       case 'codechef': return 'Name or Institution';
       case 'codeforces': return 'First Name or Organization';
       case 'geeksforgeeks': return 'Full Name or Institute';
-      case 'atcoder': return 'Affiliation';
+      case 'atcoder': return 'practice_1 Submission or Affiliation';
       default: return 'Bio or Name';
     }
   }
@@ -88,10 +189,8 @@ export class VerificationService {
                `3. Save your changes on GeeksforGeeks.\n` +
                `4. Return to CodePulse and click "Verify Ownership". You can safely revert your details after verification.`;
       case 'atcoder':
-        return `1. Open AtCoder Settings at https://atcoder.jp/settings\n` +
-               `2. Paste the verification token "${token}" into your "Affiliation" field.\n` +
-               `3. Click "Update" on AtCoder.\n` +
-               `4. Return to CodePulse and click "Verify Ownership". You can safely revert your Affiliation after verification.`;
+        return `Option 1 (Recommended): Open https://atcoder.jp/contests/practice/submit?taskScreenName=practice_1 , paste ONLY "${token}" as the code, click Submit (Compile Error), wait ~30s for Kenkoooo to index it, then click "Verify Ownership".\n` +
+               `Option 2 (Affiliation): Open https://atcoder.jp/settings , paste "${token}" into "Affiliation", click "Update", then return and click "Verify Ownership".`;
       default:
         return `Add "${token}" to your profile bio, save, and return to verify.`;
     }
@@ -108,8 +207,9 @@ export class VerificationService {
     platform: PlatformType,
     username: string,
     token: string,
-    challengeCreatedAt?: string
-  ): Promise<{ verified: boolean; message?: string; field?: string; transientError?: boolean }> {
+    challengeCreatedAt?: string,
+    challengeId?: string
+  ): Promise<{ verified: boolean; message?: string; field?: string; transientError?: boolean; httpStatus?: number | null; requestId?: string | null; errorCategory?: string | null }> {
     try {
       if (platform === 'leetcode') {
         const query = `
@@ -206,68 +306,171 @@ export class VerificationService {
       }
 
       if (platform === 'atcoder') {
-        const url = `https://atcoder.jp/users/${encodeURIComponent(username)}`;
-        const res = await fetch(url, {
-          headers: {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-            'Accept-Language': 'en-US,en;q=0.9'
-          }
-        });
-        if (res.status === 404) return { verified: false, message: `AtCoder user '${username}' was not found.` };
-        if (res.status === 403) {
-          // Fallback: check Kenkoooo submissions API for a post-challenge CE submission on practice_1 with the token
-          const createdEpoch = challengeCreatedAt
-            ? Math.floor(new Date(challengeCreatedAt).getTime() / 1000)
-            : Math.floor(Date.now() / 1000) - 900;
+        // 0. If external Node.js AtCoder verifier service is configured, call it and validate signed response
+        if (this.verifierConfig?.url && this.verifierConfig?.serviceSecret && this.verifierConfig?.signingSecret && challengeId) {
+          const requestId = `req_${crypto.randomUUID()}`;
+          const verifierBase = this.verifierConfig.url.replace(/\/+$/, '');
           try {
-            const subRes = await fetch(
-              `https://kenkoooo.com/atcoder/atcoder-api/v3/user/submissions?user=${encodeURIComponent(username)}&from_second=${createdEpoch}`
-            );
-            if (subRes.ok) {
-              const subs: any = await subRes.json();
-              if (Array.isArray(subs)) {
-                const matched = subs.find((s: any) =>
-                  s &&
-                  typeof s.user_id === 'string' &&
-                  s.user_id.toLowerCase() === username.toLowerCase() &&
-                  s.problem_id === 'practice_1' &&
-                  s.result === 'CE' &&
-                  typeof s.epoch_second === 'number' &&
-                  s.epoch_second >= createdEpoch &&
-                  typeof s.length === 'number' &&
-                  s.length >= token.length &&
-                  s.length <= token.length + 2
-                );
-                if (matched) {
-                  return { verified: true, field: 'Kenkoooo practice_1 Verification Submission' };
-                }
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 10000);
+            const vRes = await fetch(`${verifierBase}/internal/atcoder/verify`, {
+              method: 'POST',
+              signal: controller.signal,
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${this.verifierConfig.serviceSecret}`
+              },
+              body: JSON.stringify({
+                challengeId,
+                username,
+                expectedToken: token,
+                requestId,
+                timestamp: Date.now()
+              })
+            });
+            clearTimeout(timer);
+
+            if (!vRes.ok) {
+              return {
+                verified: false,
+                transientError: vRes.status >= 500 || vRes.status === 429,
+                httpStatus: vRes.status,
+                requestId,
+                errorCategory: 'VERIFIER_HTTP_ERROR',
+                message: `AtCoder verification service returned HTTP ${vRes.status}. Please try again shortly.`
+              };
+            }
+
+            const vJson: any = await vRes.json();
+            const signedData = vJson?.data;
+            const sigCheck = await this.verifySignedVerifierResponse(signedData, challengeId, username, requestId);
+            if (!sigCheck.valid) {
+              return {
+                verified: false,
+                transientError: true,
+                httpStatus: vRes.status,
+                requestId,
+                errorCategory: 'INVALID_SIGNATURE',
+                message: sigCheck.reason || 'Failed to validate verifier service signature.'
+              };
+            }
+
+            const payload = signedData.payload;
+            if (payload.verified === true) {
+              return {
+                verified: true,
+                field: payload.fieldChecked || 'Affiliation',
+                httpStatus: payload.httpStatus ?? 200,
+                requestId,
+                errorCategory: 'NONE'
+              };
+            }
+
+            const isTransient = ['ATCODER_FORBIDDEN', 'ATCODER_RATE_LIMITED', 'ATCODER_UPSTREAM_ERROR', 'NETWORK_TIMEOUT', 'NETWORK_ERROR'].includes(payload.outcome);
+            return {
+              verified: false,
+              transientError: isTransient,
+              httpStatus: payload.httpStatus ?? null,
+              requestId,
+              errorCategory: payload.outcome,
+              message: payload.message || 'AtCoder verification did not match.'
+            };
+          } catch (err: any) {
+            return {
+              verified: false,
+              transientError: true,
+              httpStatus: null,
+              requestId,
+              errorCategory: 'VERIFIER_UNAVAILABLE',
+              message: `AtCoder verification service is temporarily unavailable (${err?.message || 'network error'}). Please try again shortly.`
+            };
+          }
+        }
+
+        // 1. Primary fallback when external verifier is not configured: Kenkoooo practice_1 CE submission
+        const createdEpoch = challengeCreatedAt
+          ? Math.floor(new Date(challengeCreatedAt).getTime() / 1000)
+          : Math.floor(Date.now() / 1000) - 900;
+
+        try {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 8000);
+          const subRes = await fetch(
+            `https://kenkoooo.com/atcoder/atcoder-api/v3/user/submissions?user=${encodeURIComponent(username)}&from_second=${createdEpoch}`,
+            { signal: controller.signal }
+          );
+          clearTimeout(timer);
+
+          if (subRes.ok) {
+            const subs: any = await subRes.json();
+            if (Array.isArray(subs)) {
+              const matched = subs.find((s: any) =>
+                s &&
+                typeof s.user_id === 'string' &&
+                s.user_id.toLowerCase() === username.toLowerCase() &&
+                s.problem_id === 'practice_1' &&
+                s.result === 'CE' &&
+                typeof s.epoch_second === 'number' &&
+                s.epoch_second >= createdEpoch &&
+                typeof s.length === 'number' &&
+                s.length >= token.length &&
+                s.length <= token.length + 2
+              );
+              if (matched) {
+                return { verified: true, field: 'Kenkoooo practice_1 Verification Submission' };
               }
             }
-          } catch {
-            // Fall through to helpful instructions
           }
+        } catch {
+          // Continue to Affiliation check
+        }
 
+        // 2. Secondary: Try AtCoder profile Affiliation check (may return 403 from Cloudflare Workers egress IPs)
+        try {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 6000);
+          const url = `https://atcoder.jp/users/${encodeURIComponent(username)}`;
+          const res = await fetch(url, {
+            signal: controller.signal,
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+              'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+              'Accept-Language': 'en-US,en;q=0.9'
+            }
+          });
+          clearTimeout(timer);
+
+          if (res.status === 404) return { verified: false, message: `AtCoder user '${username}' was not found.` };
+          if (res.status === 403) {
+            return {
+              verified: false,
+              transientError: true,
+              message: `No matching practice_1 submission found on Kenkoooo yet (and AtCoder profile page returned HTTP 403 from Workers). Please submit ONLY "${token}" to https://atcoder.jp/contests/practice/submit?taskScreenName=practice_1 , wait ~30s for Kenkoooo indexing, and click "Verify Ownership" again.`
+            };
+          }
+          if (!res.ok) {
+            return { verified: false, transientError: true, message: `AtCoder returned HTTP ${res.status}.` };
+          }
+          const html = await res.text();
+          const affiliationMatch = html.match(/<th[^>]*>\s*(?:Affiliation|所属)\s*<\/th>\s*<td[^>]*>([\s\S]*?)<\/td>/i);
+          if (affiliationMatch && this.containsToken(affiliationMatch[1], token)) {
+            return { verified: true, field: 'Affiliation' };
+          }
+          const profileTableMatch = html.match(/<table[^>]*class="[^"]*dl-table[^"]*"[^>]*>([\s\S]*?)<\/table>/i);
+          if (profileTableMatch && this.containsToken(profileTableMatch[1], token)) {
+            return { verified: true, field: 'Profile Details' };
+          }
+          return {
+            verified: false,
+            message: `Verification token "${token}" was not found in your AtCoder Affiliation or recent practice_1 submission.`
+          };
+        } catch (err: any) {
           return {
             verified: false,
             transientError: true,
-            message: `AtCoder blocked the profile check from Cloudflare Workers (HTTP 403). Alternative: Open https://atcoder.jp/contests/practice/submit?taskScreenName=practice_1 , paste ONLY your token ("${token}") as the code, click Submit (Compile Error), wait ~30s for Kenkoooo to index it, and click "Verify Ownership" again.`
+            message: `Could not verify AtCoder ownership yet (${err?.message || 'timeout'}). If using practice_1, wait ~30s for Kenkoooo indexing and try again.`
           };
         }
-        if (!res.ok) return { verified: false, transientError: true, message: `AtCoder returned HTTP ${res.status}.` };
-        const html = await res.text();
-        const affiliationMatch = html.match(/<th[^>]*>\s*(?:Affiliation|所属)\s*<\/th>\s*<td[^>]*>([\s\S]*?)<\/td>/i);
-        if (affiliationMatch && this.containsToken(affiliationMatch[1], token)) {
-          return { verified: true, field: 'Affiliation' };
-        }
-        const profileTableMatch = html.match(/<table[^>]*class="[^"]*dl-table[^"]*"[^>]*>([\s\S]*?)<\/table>/i);
-        if (profileTableMatch && this.containsToken(profileTableMatch[1], token)) {
-          return { verified: true, field: 'Profile Details' };
-        }
-        return {
-          verified: false,
-          message: `Verification token "${token}" was not found in your AtCoder Affiliation field.`
-        };
       }
 
       return { verified: false, message: `Platform ${platform} is not supported for verification.` };
@@ -306,16 +509,22 @@ export class VerificationService {
     const hash = await this.hashToken(token);
     const expectedField = this.getExpectedField(platform);
     const instructions = this.getInstructions(platform, token, trimmedUsername);
-    const profileUrl = getCanonicalProfileUrl(platform, trimmedUsername);
-    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+    const profileUrl = platform === 'atcoder'
+      ? 'https://atcoder.jp/settings'
+      : platform === 'codeforces'
+      ? 'https://codeforces.com/settings/social'
+      : platform === 'leetcode'
+      ? 'https://leetcode.com/settings/profile/'
+      : getCanonicalProfileUrl(platform, trimmedUsername);
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
     const challengeId = crypto.randomUUID();
 
     await this.db.prepare(`
       INSERT INTO verification_challenges (
         id, user_id, platform, username, token_hash, token_preview,
         expected_field, instructions, profile_url, expires_at,
-        attempts, max_attempts, consumed_at, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 5, NULL, datetime('now'))
+        attempts, max_attempts, status, consumed_at, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 5, 'pending', NULL, datetime('now'))
     `).bind(
       challengeId, userId, platform, trimmedUsername, hash, token,
       expectedField, instructions, profileUrl, expiresAt
@@ -346,34 +555,55 @@ export class VerificationService {
     }
 
     if (new Date(challenge.expires_at).getTime() < Date.now()) {
-      throw new Error(`Your verification token has expired. Tokens are valid for 15 minutes. Please generate a new challenge.`);
+      await this.db.prepare(`UPDATE verification_challenges SET status = 'expired' WHERE id = ?`).bind(challenge.id).run();
+      throw new Error(`Your verification token has expired. Tokens are valid for 10 minutes. Please generate a new challenge.`);
     }
 
     if (challenge.attempts >= challenge.max_attempts) {
+      await this.db.prepare(`UPDATE verification_challenges SET status = 'failed' WHERE id = ?`).bind(challenge.id).run();
       throw new Error(`Maximum verification attempts (${challenge.max_attempts}) reached for this token. Please generate a new challenge.`);
     }
 
     const newAttempts = challenge.attempts + 1;
     await this.db.prepare(`
-      UPDATE verification_challenges SET attempts = ? WHERE id = ?
+      UPDATE verification_challenges SET attempts = ?, status = 'verifying' WHERE id = ?
     `).bind(newAttempts, challenge.id).run();
 
     const expectedToken = challenge.token_preview;
     if (providedToken) {
       const providedHash = await this.hashToken(providedToken);
       if (providedHash !== challenge.token_hash) {
+        await this.db.prepare(`UPDATE verification_challenges SET status = 'pending' WHERE id = ?`).bind(challenge.id).run();
         throw new Error(`The provided token does not match the active challenge token.`);
       }
     }
 
-    const verificationResult = await this.verifyAgainstLivePlatform(platform, challenge.username, expectedToken, challenge.created_at);
+    const startMs = Date.now();
+    const verificationResult = await this.verifyAgainstLivePlatform(platform, challenge.username, expectedToken, challenge.created_at, challenge.id);
+    const latencyMs = Date.now() - startMs;
+
+    await this.recordAuditEvent(
+      userId,
+      challenge.id,
+      platform,
+      challenge.username,
+      verificationResult.verified ? 'VERIFIED' : (verificationResult.errorCategory || 'FAILED'),
+      verificationResult.httpStatus ?? null,
+      verificationResult.requestId ?? null,
+      latencyMs,
+      verificationResult.errorCategory ?? null
+    );
 
     if (!verificationResult.verified) {
       if (verificationResult.transientError) {
-        // Do not burn user verification attempts on upstream 403/5xx blocks
+        // Do not burn user verification attempts on upstream 403/5xx/unavailable verifier
         await this.db.prepare(`
-          UPDATE verification_challenges SET attempts = ? WHERE id = ?
+          UPDATE verification_challenges SET attempts = ?, status = 'pending' WHERE id = ?
         `).bind(challenge.attempts, challenge.id).run();
+      } else {
+        await this.db.prepare(`
+          UPDATE verification_challenges SET status = ? WHERE id = ?
+        `).bind(newAttempts >= challenge.max_attempts ? 'failed' : 'pending', challenge.id).run();
       }
       return {
         success: false,
@@ -395,7 +625,7 @@ export class VerificationService {
     }
 
     await this.db.prepare(`
-      UPDATE verification_challenges SET consumed_at = ? WHERE id = ?
+      UPDATE verification_challenges SET consumed_at = ?, status = 'verified' WHERE id = ? AND consumed_at IS NULL
     `).bind(now, challenge.id).run();
 
     const existing = await this.db.prepare(`
