@@ -160,7 +160,7 @@ export class VerificationService {
       case 'leetcode': return 'ReadMe';
       case 'codechef': return 'Name or Institution';
       case 'codeforces': return 'First Name or Organization';
-      case 'geeksforgeeks': return 'Full Name or Institute';
+      case 'geeksforgeeks': return 'Institute / Organization or Bio';
       case 'atcoder': return 'practice_1 Submission or Affiliation';
       default: return 'Bio or Name';
     }
@@ -184,8 +184,8 @@ export class VerificationService {
                `3. Click "Save changes" on Codeforces.\n` +
                `4. Return to CodePulse and click "Verify Ownership". You can revert your settings after verification.`;
       case 'geeksforgeeks':
-        return `1. Open your GeeksforGeeks profile at https://www.geeksforgeeks.org/user/${encodeURIComponent(username)}/ and edit your details.\n` +
-               `2. Temporarily paste the verification token "${token}" into your "Full Name" or "Institute / Organization" field.\n` +
+        return `1. Open your GeeksforGeeks profile at https://www.geeksforgeeks.org/profile/edit and scroll to your organization/bio details.\n` +
+               `2. Temporarily paste the verification token "${token}" into your "Institute / Organization" or "Bio" field (do not use Name, which only allows letters).\n` +
                `3. Save your changes on GeeksforGeeks.\n` +
                `4. Return to CodePulse and click "Verify Ownership". You can safely revert your details after verification.`;
       case 'atcoder':
@@ -269,8 +269,11 @@ export class VerificationService {
       }
 
       if (platform === 'codeforces') {
-        const url = `https://codeforces.com/api/user.info?handles=${encodeURIComponent(username)}`;
-        const res = await fetch(url);
+        const url = `https://codeforces.com/api/user.info?handles=${encodeURIComponent(username)}&_t=${Date.now()}`;
+        const res = await fetch(url, {
+          cache: 'no-store',
+          headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' }
+        });
         if (!res.ok) return { verified: false, message: `Codeforces API returned HTTP ${res.status}.` };
         const json: any = await res.json();
         if (json.status !== 'OK' || !Array.isArray(json.result) || json.result.length === 0) {

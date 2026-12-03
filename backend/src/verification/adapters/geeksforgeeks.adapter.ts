@@ -9,12 +9,12 @@ export class GeeksforGeeksVerificationAdapter extends BaseVerificationAdapter {
   }
 
   getExpectedField(): string {
-    return 'Full Name or Institute / Organization';
+    return 'Institute / Organization or Bio';
   }
 
   getInstructions(token: string, username: string): string {
-    return `1. Open your GeeksforGeeks profile at https://www.geeksforgeeks.org/profile/ and edit your details.\n` +
-           `2. Temporarily paste the verification token "${token}" into your "Full Name" or "Institute / Organization" field.\n` +
+    return `1. Open your GeeksforGeeks profile at https://www.geeksforgeeks.org/profile/edit and scroll to your education/organization details.\n` +
+           `2. Temporarily paste the verification token "${token}" into your "Institute / Organization" or "Bio" field (do not use Name, which only allows letters).\n` +
            `3. Save your changes on GeeksforGeeks.\n` +
            `4. Return to CodePulse and click "Verify Ownership". You can safely revert your details after verification.`;
   }

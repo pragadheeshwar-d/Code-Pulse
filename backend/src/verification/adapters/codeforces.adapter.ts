@@ -21,8 +21,11 @@ export class CodeforcesVerificationAdapter extends BaseVerificationAdapter {
 
   async verifyToken(username: string, token: string): Promise<VerificationResult> {
     try {
-      const url = `https://codeforces.com/api/user.info?handles=${encodeURIComponent(username)}`;
-      const res = await this.fetchWithTimeout(url);
+      const url = `https://codeforces.com/api/user.info?handles=${encodeURIComponent(username)}&_t=${Date.now()}`;
+      const res = await this.fetchWithTimeout(url, {
+        cache: 'no-store',
+        headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' }
+      });
 
       if (!res.ok) {
         return {
