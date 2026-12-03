@@ -1,6 +1,8 @@
 import rateLimit from 'express-rate-limit';
 
-export const verifyRateLimiter = rateLimit({
+const rateLimitFn = typeof rateLimit === 'function' ? rateLimit : (rateLimit as any).default;
+
+export const verifyRateLimiter = rateLimitFn({
   windowMs: 60 * 1000, // 1 minute
   max: 60,
   standardHeaders: true,
