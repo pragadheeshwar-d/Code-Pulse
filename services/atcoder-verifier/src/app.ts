@@ -10,7 +10,10 @@ export function createVerifierApp(customConfig?: Partial<VerifierConfig>) {
   const cfg = { ...getConfig(), ...customConfig };
   const app = express();
 
-  app.use(helmet());
+  const helmetMw = typeof helmet === 'function' ? helmet : (helmet as any).default;
+  if (typeof helmetMw === 'function') {
+    app.use(helmetMw());
+  }
   app.use(express.json({ limit: '32kb' }));
 
   const verificationService = new AtCoderVerificationService(
