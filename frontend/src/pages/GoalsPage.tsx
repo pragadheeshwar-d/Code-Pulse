@@ -154,7 +154,7 @@ export const GoalsPage: React.FC<GoalsPageProps> = ({
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-xs">
                       <span className="text-[var(--text)] font-mono font-medium">
-                        {goal.current || 0} / {goal.target}
+                        {isCompleted ? Math.min(goal.current || 0, goal.target) : (goal.current || 0)} / {goal.target}
                       </span>
                       <span className="font-mono font-semibold text-[var(--accent)] text-xs">
                         {progress}%

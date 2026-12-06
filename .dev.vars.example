@@ -9,9 +9,10 @@ SESSION_SECRET=your_super_secret_session_key
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 
-# Resend Email Delivery
-RESEND_API_KEY=
-RESEND_FROM_EMAIL=CodePulse <onboarding@resend.dev>
+# Brevo Email Delivery
+BREVO_API_KEY=
+BREVO_FROM_EMAIL=noreply@codepulse.dev
+BREVO_FROM_NAME=CodePulse
 
 # Optional
 GITHUB_USERNAME=

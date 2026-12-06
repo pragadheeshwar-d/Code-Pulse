@@ -1,11 +1,33 @@
 /**
- * Cloudflare Worker Transactional Email Service (Resend HTTP API)
+ * Cloudflare Worker Transactional Email Service (Brevo HTTP API)
  */
 
 interface SendEmailResult {
   success: boolean;
   id?: string;
   error?: string;
+}
+
+interface BrevoSender {
+  name: string;
+  email: string;
+}
+
+function parseSender(rawFrom?: string, fallbackName = 'CodePulse'): BrevoSender {
+  const trimmed = rawFrom?.trim();
+  if (!trimmed) {
+    return { name: fallbackName, email: 'noreply@codepulse.dev' };
+  }
+
+  const match = trimmed.match(/^"?([^"<]+?)"?\s*<([^>]+)>$/);
+  if (match) {
+    return {
+      name: match[1].trim() || fallbackName,
+      email: match[2].trim()
+    };
+  }
+
+  return { name: fallbackName, email: trimmed };
 }
 
 function escapeHtml(str: string): string {
@@ -62,48 +84,51 @@ function renderEmailLayout(title: string, greeting: string, bodyText: string, ct
 </html>`;
 }
 
-async function sendViaResend(params: {
+async function sendViaBrevo(params: {
   apiKey?: string;
   from?: string;
+  fromName?: string;
   to: string;
+  toName?: string;
   subject: string;
   html: string;
   text: string;
 }): Promise<SendEmailResult> {
   const apiKey = params.apiKey?.trim();
-  const from = params.from?.trim() || 'CodePulse <onboarding@resend.dev>';
+  const sender = parseSender(params.from, params.fromName?.trim() || 'CodePulse');
 
   if (!apiKey) {
-    console.warn(`[Resend] Missing RESEND_API_KEY. Skipping delivery for "${params.subject}" to ${params.to}`);
-    return { success: false, error: 'RESEND_API_KEY is not configured' };
+    console.warn(`[Brevo] Missing BREVO_API_KEY. Skipping delivery for "${params.subject}" to ${params.to}`);
+    return { success: false, error: 'BREVO_API_KEY is not configured' };
   }
 
   try {
-    const res = await fetch('https://api.resend.com/emails', {
+    const res = await fetch('https://api.brevo.com/v3/smtp/email', {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json'
+        accept: 'application/json',
+        'api-key': apiKey,
+        'content-type': 'application/json'
       },
       body: JSON.stringify({
-        from,
-        to: [params.to],
+        sender,
+        to: [{ email: params.to, ...(params.toName ? { name: params.toName } : {}) }],
         subject: params.subject,
-        html: params.html,
-        text: params.text
+        htmlContent: params.html,
+        textContent: params.text
       })
     });
 
     const data: any = await res.json().catch(() => ({}));
     if (!res.ok) {
       const msg = data?.message || data?.error || `HTTP ${res.status}`;
-      console.error(`[Resend API Error] (${res.status}):`, msg);
+      console.error(`[Brevo API Error] (${res.status}):`, msg);
       return { success: false, error: msg };
     }
 
-    return { success: true, id: data?.id };
+    return { success: true, id: data?.messageId };
   } catch (err: any) {
-    console.error('[Resend Exception]:', err?.message || err);
+    console.error('[Brevo Exception]:', err?.message || err);
     return { success: false, error: err?.message || 'Network error' };
   }
 }
@@ -111,6 +136,7 @@ async function sendViaResend(params: {
 export async function sendWorkerVerificationEmail(opts: {
   apiKey?: string;
   from?: string;
+  fromName?: string;
   email: string;
   name?: string;
   url: string;
@@ -127,10 +153,12 @@ export async function sendWorkerVerificationEmail(opts: {
   );
   const text = `${greeting}\n\nVerify your CodePulse account by visiting:\n${opts.url}\n\nThis link expires in 24 hours.`;
 
-  return sendViaResend({
+  return sendViaBrevo({
     apiKey: opts.apiKey,
     from: opts.from,
+    fromName: opts.fromName,
     to: opts.email,
+    toName: opts.name,
     subject,
     html,
     text
@@ -140,6 +168,7 @@ export async function sendWorkerVerificationEmail(opts: {
 export async function sendWorkerPasswordResetEmail(opts: {
   apiKey?: string;
   from?: string;
+  fromName?: string;
   email: string;
   name?: string;
   url: string;
@@ -156,10 +185,12 @@ export async function sendWorkerPasswordResetEmail(opts: {
   );
   const text = `${greeting}\n\nReset your CodePulse password by visiting:\n${opts.url}\n\nThis link expires in 1 hour.`;
 
-  return sendViaResend({
+  return sendViaBrevo({
     apiKey: opts.apiKey,
     from: opts.from,
+    fromName: opts.fromName,
     to: opts.email,
+    toName: opts.name,
     subject,
     html,
     text

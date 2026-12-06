@@ -87,9 +87,11 @@ export class GoalService {
         await this.db.prepare(`UPDATE goals SET status = 'failed', updated_at = datetime('now') WHERE id = ?`).bind(goal.id).run();
       }
 
+      const displayCurrent = status === 'completed' ? Math.min(current, goal.target) : current;
+
       evaluatedGoals.push({
         ...goal,
-        current,
+        current: displayCurrent,
         progress_percentage,
         status
       });

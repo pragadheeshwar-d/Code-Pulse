@@ -194,8 +194,9 @@ app.post('/sign-up/email', async (c) => {
   const verifyLink = `${origin}/api/auth/verify-email?token=${encodeURIComponent(verificationToken)}&callbackURL=${encodeURIComponent(targetCallback)}`;
 
   await sendWorkerVerificationEmail({
-    apiKey: c.env.RESEND_API_KEY,
-    from: c.env.RESEND_FROM_EMAIL,
+    apiKey: c.env.BREVO_API_KEY,
+    from: c.env.BREVO_FROM_EMAIL,
+    fromName: c.env.BREVO_FROM_NAME,
     email: cleanEmail,
     name: cleanName,
     url: verifyLink
@@ -508,8 +509,9 @@ app.post('/forget-password', async (c) => {
     const resetLink = `${baseRedirect}${separator}token=${encodeURIComponent(resetToken)}`;
 
     const emailResult = await sendWorkerPasswordResetEmail({
-      apiKey: c.env.RESEND_API_KEY,
-      from: c.env.RESEND_FROM_EMAIL,
+      apiKey: c.env.BREVO_API_KEY,
+      from: c.env.BREVO_FROM_EMAIL,
+      fromName: c.env.BREVO_FROM_NAME,
       email: cleanEmail,
       name: user.name,
       url: resetLink
@@ -565,8 +567,9 @@ app.post('/send-verification-email', async (c) => {
   const verifyLink = `${origin}/api/auth/verify-email?token=${encodeURIComponent(token)}&callbackURL=${encodeURIComponent(targetCallback)}`;
 
   const emailResult = await sendWorkerVerificationEmail({
-    apiKey: c.env.RESEND_API_KEY,
-    from: c.env.RESEND_FROM_EMAIL,
+    apiKey: c.env.BREVO_API_KEY,
+    from: c.env.BREVO_FROM_EMAIL,
+    fromName: c.env.BREVO_FROM_NAME,
     email: cleanEmail,
     name: existingUser?.name,
     url: verifyLink

@@ -15,6 +15,8 @@ import { MetricCard } from '../components/MetricCard';
 import { ProblemsChart } from '../components/ProblemsChart';
 import { RecentActivityTable } from '../components/RecentActivityTable';
 import { DailyMotivationBanner } from '../components/DailyMotivationBanner';
+import { PracticeHubDashboardSection } from '../components/PracticeHubDashboardSection';
+import { NavItem } from '../components/Sidebar';
 import {
   PlatformCardData,
   DashboardOverview,
@@ -22,7 +24,8 @@ import {
   RecentProblem,
   PlatformType,
   Goal,
-  UserProfile
+  UserProfile,
+  PracticeDashboardSummary
 } from '../types';
 
 interface DashboardPageProps {
@@ -35,6 +38,8 @@ interface DashboardPageProps {
   recentProblems: RecentProblem[];
   insights: string[];
   goals?: Goal[];
+  practiceSummary?: PracticeDashboardSummary | null;
+  onNavigate?: (tab: NavItem) => void;
   onConnectPlatform: (platform: PlatformType) => void;
   onViewAllProblems: () => void;
   onCreateGoal?: () => void;
@@ -52,6 +57,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   recentProblems,
   insights,
   goals = [],
+  practiceSummary = null,
+  onNavigate,
   onConnectPlatform,
   onViewAllProblems,
   onCreateGoal,
@@ -204,6 +211,14 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           </div>
         )}
       </div>
+
+      {/* 3.5 Practice Hub Compact Section */}
+      {onNavigate && (
+        <PracticeHubDashboardSection
+          summary={practiceSummary}
+          onNavigate={onNavigate}
+        />
+      )}
 
       {/* 4. Trajectory Chart & Recent Solves Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">

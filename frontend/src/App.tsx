@@ -19,6 +19,18 @@ const ContestsPage = lazy(() => import('./pages/ContestsPage').then(m => ({ defa
 const ActivityPage = lazy(() => import('./pages/ActivityPage').then(m => ({ default: m.ActivityPage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then(m => ({ default: m.SettingsPage })));
 const GitHubPage = lazy(() => import('./pages/GitHubPage').then(m => ({ default: m.GitHubPage })));
+const PracticeRecommendationsPage = lazy(() =>
+  import('./pages/PracticeRecommendationsPage').then(m => ({ default: m.PracticeRecommendationsPage }))
+);
+const PracticePatternsPage = lazy(() =>
+  import('./pages/PracticePatternsPage').then(m => ({ default: m.PracticePatternsPage }))
+);
+const PracticeCollectionsPage = lazy(() =>
+  import('./pages/PracticeCollectionsPage').then(m => ({ default: m.PracticeCollectionsPage }))
+);
+const PracticeAllProblemsPage = lazy(() =>
+  import('./pages/PracticeAllProblemsPage').then(m => ({ default: m.PracticeAllProblemsPage }))
+);
 
 const PageSkeleton: React.FC = () => (
   <div className="space-y-4 animate-pulse">
@@ -47,7 +59,8 @@ import {
   SyncLog,
   UserProfile,
   UserSettings,
-  PlatformType
+  PlatformType,
+  PracticeDashboardSummary
 } from './types';
 
 const VALID_NAV_ITEMS: NavItem[] = [
@@ -59,12 +72,39 @@ const VALID_NAV_ITEMS: NavItem[] = [
   'contests',
   'activity',
   'github',
-  'settings'
+  'settings',
+  'practice-recommendations',
+  'practice-patterns',
+  'practice-interview',
+  'practice-sets',
+  'practice-problems'
 ];
+
+const NAV_TO_PATH: Record<NavItem, string> = {
+  dashboard: '/',
+  platforms: '/platforms',
+  problems: '/problems',
+  analytics: '/analytics',
+  goals: '/goals',
+  contests: '/contests',
+  activity: '/activity',
+  github: '/github',
+  settings: '/settings',
+  'practice-recommendations': '/practice-hub/recommendations',
+  'practice-patterns': '/practice-hub/patterns',
+  'practice-interview': '/practice-hub/interview',
+  'practice-sets': '/practice-hub/sets',
+  'practice-problems': '/practice-hub/problems'
+};
 
 const getTabFromPathname = (): NavItem => {
   if (typeof window === 'undefined') return 'dashboard';
   const path = window.location.pathname.replace(/^\/+|\/+$/g, '').toLowerCase();
+  if (path === 'practice-hub' || path === 'practice-hub/recommendations') return 'practice-recommendations';
+  if (path === 'practice-hub/patterns') return 'practice-patterns';
+  if (path === 'practice-hub/interview') return 'practice-interview';
+  if (path === 'practice-hub/sets') return 'practice-sets';
+  if (path === 'practice-hub/problems') return 'practice-problems';
   if (VALID_NAV_ITEMS.includes(path as NavItem)) {
     return path as NavItem;
   }
@@ -80,7 +120,7 @@ const MainAppContent: React.FC = () => {
     setCurrentTab(tab);
     setIsMobileMenuOpen(false);
     if (typeof window !== 'undefined') {
-      const newPath = tab === 'dashboard' ? '/' : `/${tab}`;
+      const newPath = NAV_TO_PATH[tab] || `/${tab}`;
       if (window.location.pathname !== newPath) {
         window.history.pushState({ tab }, '', newPath);
       }
@@ -117,6 +157,7 @@ const MainAppContent: React.FC = () => {
   const [contests, setContests] = useState<ContestRecord[]>([]);
   const [syncLogs, setSyncLogs] = useState<SyncLog[]>([]);
   const [insights, setInsights] = useState<string[]>([]);
+  const [practiceSummary, setPracticeSummary] = useState<PracticeDashboardSummary | null>(null);
 
   // Syncing & UI loading state
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
@@ -166,7 +207,8 @@ const MainAppContent: React.FC = () => {
         problemsRes,
         contestsRes,
         analyticsRes,
-        logsRes
+        logsRes,
+        practiceSummaryRes
       ] = await Promise.all([
         api.getProfile().catch(() => null),
         api.getPlatforms().catch(() => []),
@@ -177,7 +219,8 @@ const MainAppContent: React.FC = () => {
         api.getProblems(500).catch(() => []),
         api.getContests().catch(() => []),
         api.getAnalytics().catch(() => null),
-        api.getSyncLogs().catch(() => [])
+        api.getSyncLogs().catch(() => []),
+        api.getPracticeSummary().catch(() => null)
       ]);
 
       if (profileRes) {
@@ -199,6 +242,7 @@ const MainAppContent: React.FC = () => {
         setInsights(analyticsRes.insights || []);
       }
       if (logsRes) setSyncLogs(logsRes);
+      if (practiceSummaryRes) setPracticeSummary(practiceSummaryRes);
     } catch (err) {
       console.error('Error fetching dashboard data:', err);
     }
@@ -472,6 +516,8 @@ const MainAppContent: React.FC = () => {
                 recentProblems={recentProblems}
                 insights={insights}
                 goals={goals}
+                practiceSummary={practiceSummary}
+                onNavigate={handleTabChange}
                 onConnectPlatform={openConnectModal}
                 onViewAllProblems={() => handleTabChange('problems')}
                 onCreateGoal={() => setIsGoalModalOpen(true)}
@@ -543,6 +589,26 @@ const MainAppContent: React.FC = () => {
 
               {currentTab === 'github' && (
                 <GitHubPage user={user} />
+              )}
+
+              {currentTab === 'practice-recommendations' && (
+                <PracticeRecommendationsPage onConnectClick={() => openConnectModal('leetcode')} />
+              )}
+
+              {currentTab === 'practice-patterns' && (
+                <PracticePatternsPage />
+              )}
+
+              {currentTab === 'practice-interview' && (
+                <PracticeCollectionsPage mode="interview" />
+              )}
+
+              {currentTab === 'practice-sets' && (
+                <PracticeCollectionsPage mode="problem_set" />
+              )}
+
+              {currentTab === 'practice-problems' && (
+                <PracticeAllProblemsPage />
               )}
 
               {currentTab === 'settings' && (

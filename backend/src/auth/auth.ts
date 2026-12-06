@@ -6,7 +6,7 @@ dotenv.config({ path: path.resolve(process.cwd(), '../.env') });
 import { betterAuth } from 'better-auth';
 import { bearer } from 'better-auth/plugins';
 import { getDb } from '../db/database.js';
-import { sendVerificationEmail, sendPasswordResetEmail } from '../email/resend.js';
+import { sendVerificationEmail, sendPasswordResetEmail } from '../email/brevo.js';
 
 const isProduction = process.env.NODE_ENV === 'production';
 const backendUrl = process.env.BETTER_AUTH_URL || process.env.BACKEND_URL || 'http://localhost:5000';

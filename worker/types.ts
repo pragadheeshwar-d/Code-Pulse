@@ -9,8 +9,9 @@ export type AppEnv = {
     BETTER_AUTH_URL?: string;
     FRONTEND_URL?: string;
     BACKEND_URL?: string;
-    RESEND_API_KEY?: string;
-    RESEND_FROM_EMAIL?: string;
+    BREVO_API_KEY?: string;
+    BREVO_FROM_EMAIL?: string;
+    BREVO_FROM_NAME?: string;
     GOOGLE_CLIENT_ID?: string;
     GOOGLE_CLIENT_SECRET?: string;
     GITHUB_USERNAME?: string;

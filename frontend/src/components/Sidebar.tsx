@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   LayoutDashboard,
   FileCode2,
@@ -12,7 +12,15 @@ import {
   LogOut,
   LogIn,
   Search,
-  X
+  X,
+  Rocket,
+  ChevronDown,
+  ChevronRight,
+  Sparkles,
+  Grid3X3,
+  Briefcase,
+  BookOpen,
+  Library
 } from 'lucide-react';
 import { UserProfile, PlatformCardData } from '../types';
 import { getAuthToken } from '../services/api';
@@ -27,7 +35,12 @@ export type NavItem =
   | 'contests'
   | 'activity'
   | 'github'
-  | 'settings';
+  | 'settings'
+  | 'practice-recommendations'
+  | 'practice-patterns'
+  | 'practice-interview'
+  | 'practice-sets'
+  | 'practice-problems';
 
 interface NavSection {
   title: string;
@@ -63,6 +76,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   const isLoggedIn = !!user || !!getAuthToken();
   const connectedPlatforms = platforms.filter(p => p.connected);
+  const isPracticeActive = currentTab.startsWith('practice-');
+  const [practiceExpanded, setPracticeExpanded] = useState<boolean>(true);
+
+  useEffect(() => {
+    if (isPracticeActive) {
+      setPracticeExpanded(true);
+    }
+  }, [isPracticeActive]);
+
+  const practiceSubItems: { id: NavItem; label: string; icon: React.ElementType }[] = [
+    { id: 'practice-recommendations', label: 'Smart Recommendations', icon: Sparkles },
+    { id: 'practice-patterns', label: 'DSA Patterns', icon: Grid3X3 },
+    { id: 'practice-interview', label: 'Interview Preparation', icon: Briefcase },
+    { id: 'practice-sets', label: 'Problem Sets', icon: BookOpen },
+    { id: 'practice-problems', label: 'All Problems', icon: Library }
+  ];
 
   const sections: NavSection[] = [
     {
@@ -159,75 +188,137 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* Scrollable Navigation Sections */}
         <div className="p-3 space-y-4 overflow-y-auto flex-1 min-h-0">
           {sections.map(section => (
-            <div key={section.title} className="space-y-1">
-              <span className="px-2.5 text-[10px] font-mono font-semibold text-[var(--muted)] tracking-wider block">
-                {section.title}
-              </span>
-              <nav className="space-y-0.5">
-                {section.items.map(item => {
-                  const Icon = item.icon;
-                  const isActive = currentTab === item.id;
-                  const isPlatformsItem = item.id === 'platforms';
-                  return (
-                    <div key={item.id} className="space-y-0.5">
-                      <button
-                        onClick={() => handleNavClick(item.id)}
-                        className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] ${
-                          isActive
-                            ? 'bg-[var(--surface-active)] text-[var(--text)] font-semibold border border-[var(--border)]'
-                            : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface)]'
-                        }`}
-                      >
-                        <Icon
-                          className={`w-4 h-4 shrink-0 transition-colors ${
-                            isActive ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+            <React.Fragment key={section.title}>
+              <div className="space-y-1">
+                <span className="px-2.5 text-[10px] font-mono font-semibold text-[var(--muted)] tracking-wider block">
+                  {section.title}
+                </span>
+                <nav className="space-y-0.5">
+                  {section.items.map(item => {
+                    const Icon = item.icon;
+                    const isActive = currentTab === item.id;
+                    const isPlatformsItem = item.id === 'platforms';
+                    return (
+                      <div key={item.id} className="space-y-0.5">
+                        <button
+                          onClick={() => handleNavClick(item.id)}
+                          className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] ${
+                            isActive
+                              ? 'bg-[var(--surface-active)] text-[var(--text)] font-semibold border border-[var(--border)]'
+                              : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface)]'
                           }`}
-                        />
-                        <span className="truncate">{item.label}</span>
-                        {isPlatformsItem && connectedPlatforms.length > 0 && (
-                          <span className="ml-auto px-1.5 py-0.2 rounded text-[10px] font-mono font-bold bg-[var(--accent-muted)] text-[var(--accent)] border border-[var(--accent)]/30">
-                            {connectedPlatforms.length}
-                          </span>
-                        )}
-                        {isActive && !isPlatformsItem && (
-                          <span className="ml-auto w-1 h-3 rounded-full bg-[var(--accent)] shrink-0" />
-                        )}
-                      </button>
+                        >
+                          <Icon
+                            className={`w-4 h-4 shrink-0 transition-colors ${
+                              isActive ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+                            }`}
+                          />
+                          <span className="truncate">{item.label}</span>
+                          {isPlatformsItem && connectedPlatforms.length > 0 && (
+                            <span className="ml-auto px-1.5 py-0.2 rounded text-[10px] font-mono font-bold bg-[var(--accent-muted)] text-[var(--accent)] border border-[var(--accent)]/30">
+                              {connectedPlatforms.length}
+                            </span>
+                          )}
+                          {isActive && !isPlatformsItem && (
+                            <span className="ml-auto w-1 h-3 rounded-full bg-[var(--accent)] shrink-0" />
+                          )}
+                        </button>
 
-                      {/* Display connected platforms handles underneath Platforms item */}
-                      {isPlatformsItem && connectedPlatforms.length > 0 && (
-                        <div className="pl-6 pr-2 py-0.5 space-y-0.5">
-                          {connectedPlatforms.map(cp => (
-                            <div
-                              key={cp.platform}
-                              onClick={() => handleNavClick('platforms')}
-                              className="flex items-center justify-between text-[11px] font-mono text-[var(--muted)] hover:text-[var(--text)] transition cursor-pointer px-1 py-0.5 rounded hover:bg-[var(--surface)]"
-                            >
-                              <span className="flex items-center gap-1.5 truncate">
-                                <span
-                                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                                    cp.is_verified ? 'bg-[var(--accent)] animate-pulse' : 'bg-[var(--warm)]'
-                                  }`}
-                                  title={cp.is_verified ? 'Ownership Verified' : 'Ownership Unverified'}
-                                />
-                                <span className="capitalize text-[10px] text-[var(--muted)]">{cp.platform}:</span>
-                              </span>
-                              <span
-                                className={`truncate font-medium text-[10px] max-w-[95px] ${
-                                  cp.is_verified ? 'text-[var(--accent)]' : 'text-[var(--warm)]'
-                                }`}
+                        {/* Display connected platforms handles underneath Platforms item */}
+                        {isPlatformsItem && connectedPlatforms.length > 0 && (
+                          <div className="pl-6 pr-2 py-0.5 space-y-0.5">
+                            {connectedPlatforms.map(cp => (
+                              <div
+                                key={cp.platform}
+                                onClick={() => handleNavClick('platforms')}
+                                className="flex items-center justify-between text-[11px] font-mono text-[var(--muted)] hover:text-[var(--text)] transition cursor-pointer px-1 py-0.5 rounded hover:bg-[var(--surface)]"
                               >
-                                @{cp.username}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
+                                <span className="flex items-center gap-1.5 truncate">
+                                  <span
+                                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                      cp.is_verified ? 'bg-[var(--accent)] animate-pulse' : 'bg-[var(--warm)]'
+                                    }`}
+                                    title={cp.is_verified ? 'Ownership Verified' : 'Ownership Unverified'}
+                                  />
+                                  <span className="capitalize text-[10px] text-[var(--muted)]">{cp.platform}:</span>
+                                </span>
+                                <span
+                                  className={`truncate font-medium text-[10px] max-w-[95px] ${
+                                    cp.is_verified ? 'text-[var(--accent)]' : 'text-[var(--warm)]'
+                                  }`}
+                                >
+                                  @{cp.username}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </nav>
+              </div>
+
+              {/* Expandable Practice Hub directly below Contests (INSIGHTS) and above CONNECTED */}
+              {section.title === 'INSIGHTS' && (
+                <div className="space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => setPracticeExpanded(prev => !prev)}
+                    aria-expanded={practiceExpanded}
+                    className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] ${
+                      isPracticeActive
+                        ? 'text-[var(--text)] font-semibold bg-[var(--surface)]/70'
+                        : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface)]'
+                    }`}
+                  >
+                    <Rocket
+                      className={`w-4 h-4 shrink-0 transition-colors ${
+                        isPracticeActive ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+                      }`}
+                    />
+                    <span className="truncate">Practice Hub</span>
+                    <span className="ml-auto text-[var(--muted)] shrink-0">
+                      {practiceExpanded ? (
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      ) : (
+                        <ChevronRight className="w-3.5 h-3.5" />
                       )}
-                    </div>
-                  );
-                })}
-              </nav>
-            </div>
+                    </span>
+                  </button>
+
+                  {practiceExpanded && (
+                    <nav className="pl-3 space-y-0.5 border-l border-[var(--border-subtle)] ml-4">
+                      {practiceSubItems.map(sub => {
+                        const SubIcon = sub.icon;
+                        const isSubActive = currentTab === sub.id;
+                        return (
+                          <button
+                            key={sub.id}
+                            onClick={() => handleNavClick(sub.id)}
+                            className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] ${
+                              isSubActive
+                                ? 'bg-[var(--surface-active)] text-[var(--text)] font-semibold border border-[var(--border)]'
+                                : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface)]'
+                            }`}
+                          >
+                            <SubIcon
+                              className={`w-3.5 h-3.5 shrink-0 transition-colors ${
+                                isSubActive ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+                              }`}
+                            />
+                            <span className="truncate">{sub.label}</span>
+                            {isSubActive && (
+                              <span className="ml-auto w-1 h-3 rounded-full bg-[var(--accent)] shrink-0" />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </nav>
+                  )}
+                </div>
+              )}
+            </React.Fragment>
           ))}
 
           {/* Settings Nav Item */}

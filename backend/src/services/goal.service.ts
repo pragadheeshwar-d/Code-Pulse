@@ -80,6 +80,8 @@ export class GoalService {
         status = 'expired';
       }
 
+      const displayCurrent = status === 'completed' ? Math.min(current, target) : current;
+
       return {
         id: g.id,
         user_id: g.user_id,
@@ -90,7 +92,7 @@ export class GoalService {
         start_date: g.start_date,
         end_date: g.end_date,
         status,
-        current,
+        current: displayCurrent,
         progress_percentage: progressPercentage,
         created_at: g.created_at,
         updated_at: g.updated_at

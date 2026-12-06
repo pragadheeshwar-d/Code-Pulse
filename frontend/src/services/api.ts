@@ -13,7 +13,14 @@ import {
   UserSettings,
   PlatformType,
   VerificationChallengeData,
-  VerificationStatusData
+  VerificationStatusData,
+  PracticeDashboardSummary,
+  PracticeRecommendationsResponse,
+  PracticePatternsResponse,
+  PracticeCollection,
+  PracticeProblem,
+  PracticeStatus,
+  CatalogCoverageReport
 } from '../types';
 
 const rawApiBase = import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL || '/api';
@@ -202,5 +209,73 @@ export const api = {
   disconnectGitHub: () =>
     request<{ disconnected: boolean }>('/github', {
       method: 'DELETE'
+    }),
+
+  // Smart Practice Hub
+  getPracticeSummary: () => request<PracticeDashboardSummary>('/practice/summary'),
+  getPracticeRecommendations: () => request<PracticeRecommendationsResponse>('/practice/recommendations'),
+  getPracticePatterns: () => request<PracticePatternsResponse>('/practice/patterns'),
+  getPracticePatternProblems: (
+    slug: string,
+    params: Record<string, string | number | undefined> = {}
+  ) => {
+    const qs = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== '' && v !== 'all') qs.set(k, String(v));
+    });
+    const queryStr = qs.toString();
+    return request<{
+      items: PracticeProblem[];
+      pagination: { page: number; limit: number; total: number; totalPages: number };
+    }>(`/practice/patterns/${encodeURIComponent(slug)}/problems${queryStr ? `?${queryStr}` : ''}`);
+  },
+  getPracticeCollections: (type: 'problem_set' | 'interview') =>
+    request<PracticeCollection[]>(`/practice/collections?type=${type}`),
+  getPracticeCollectionProblems: (
+    slug: string,
+    params: Record<string, string | number | undefined> = {}
+  ) => {
+    const qs = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== '' && v !== 'all') qs.set(k, String(v));
+    });
+    const queryStr = qs.toString();
+    return request<{
+      items: PracticeProblem[];
+      pagination: { page: number; limit: number; total: number; totalPages: number };
+      facets: { topics: string[]; patterns: Array<{ slug: string; name: string }> };
+    }>(`/practice/collections/${encodeURIComponent(slug)}/problems${queryStr ? `?${queryStr}` : ''}`);
+  },
+  getPracticeProblems: (params: Record<string, string | number | undefined> = {}) => {
+    const qs = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== '' && v !== 'all') qs.set(k, String(v));
+    });
+    const queryStr = qs.toString();
+    return request<{
+      items: PracticeProblem[];
+      pagination: { page: number; limit: number; total: number; totalPages: number };
+      facets: {
+        platforms: Array<{ slug: string; name: string; count: number }>;
+        topics: string[];
+        companies: string[];
+        patterns: Array<{ slug: string; name: string }>;
+        collections: Array<{ slug: string; title: string; type: string }>;
+      };
+    }>(`/practice/problems${queryStr ? `?${queryStr}` : ''}`);
+  },
+  updatePracticeProgress: (problem_id: string, status: PracticeStatus, notes?: string) =>
+    request<{ problem_id: string; status: PracticeStatus; updated_at: string }>('/practice/progress', {
+      method: 'POST',
+      body: JSON.stringify({ problem_id, status, notes })
+    }),
+  getPracticeCatalogCoverage: () => request<CatalogCoverageReport>('/practice/catalog/coverage'),
+  syncPracticeCatalog: (
+    platform: 'all' | 'leetcode' | 'codechef' | 'geeksforgeeks' | 'codeforces' | 'atcoder' = 'all',
+    mode: 'full' | 'incremental' = 'full'
+  ) =>
+    request<{ result: any; coverage: CatalogCoverageReport }>('/practice/catalog/sync', {
+      method: 'POST',
+      body: JSON.stringify({ platform, mode })
     })
 };

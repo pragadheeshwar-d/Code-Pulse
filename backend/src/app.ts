@@ -1,4 +1,6 @@
 import express from 'express';
+import path from 'path';
+import fs from 'fs';
 import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
@@ -124,6 +126,22 @@ export function createApp() {
   // 8. Domain & Application API Routers
   app.use('/api', domainRouter);
   app.use('/api', apiRouter);
+
+  // 8b. Optional Single-Port Static Frontend Serving (for InstaBox / VPS / Docker)
+  const frontendCandidates = [
+    path.resolve(process.cwd(), 'frontend/dist'),
+    path.resolve(process.cwd(), '../frontend/dist')
+  ];
+  const frontendDistPath = frontendCandidates.find((p) => fs.existsSync(path.join(p, 'index.html')));
+  if (process.env.SERVE_FRONTEND === 'true' && frontendDistPath) {
+    app.use(express.static(frontendDistPath));
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api') || req.path === '/health') {
+        return next();
+      }
+      res.sendFile(path.join(frontendDistPath, 'index.html'));
+    });
+  }
 
   // 9. 404 & Error Handlers
   app.use(notFoundHandler);

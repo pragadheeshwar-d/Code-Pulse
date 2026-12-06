@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import { betterAuth } from 'better-auth';
 import { bearer } from 'better-auth/plugins';
-import { sendVerificationEmail, sendPasswordResetEmail } from '../src/email/resend.js';
+import { sendVerificationEmail, sendPasswordResetEmail } from '../src/email/brevo.js';
 
 describe('CodePulse Production Authentication System', () => {
   let db: DatabaseSync;
@@ -253,7 +253,7 @@ describe('CodePulse Production Authentication System', () => {
     expect(newLoginRes.token).toBeDefined();
   });
 
-  it('7. Resend utility gracefully logs in development without API key', async () => {
+  it('7. Brevo utility gracefully logs in development without API key', async () => {
     const verResult = await sendVerificationEmail({
       email: 'mock@codepulse.dev',
       name: 'Mock Tester',

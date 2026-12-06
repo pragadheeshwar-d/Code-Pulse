@@ -5,6 +5,7 @@ import { SyncService } from '../services/sync.service.js';
 import { AnalyticsService } from '../services/analytics.service.js';
 import { GoalService } from '../services/goal.service.js';
 import { VerificationService } from '../verification/verification.service.js';
+import practiceRoutes from './practice.routes.js';
 import { getDb } from '../db/database.js';
 import { PlatformType } from '../types/index.js';
 
@@ -438,5 +439,7 @@ router.get('/sync-logs', (req: Request, res: Response) => {
     res.status(500).json({ success: false, error: err.message });
   }
 });
+
+router.use('/practice', practiceRoutes);
 
 export default router;

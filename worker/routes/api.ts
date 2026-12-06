@@ -6,6 +6,7 @@ import { SyncService } from '../services/sync';
 import { AnalyticsService } from '../services/analytics';
 import { GoalService } from '../services/goal';
 import { VerificationService } from '../services/verification';
+import practiceRoutes from './practice';
 import type { AppEnv, PlatformType } from '../types';
 
 const app = new Hono<AppEnv>();
@@ -427,5 +428,7 @@ app.get('/sync-logs', async (c) => {
   ).bind(userId).all();
   return c.json({ success: true, data: results });
 });
+
+app.route('/practice', practiceRoutes);
 
 export default app;

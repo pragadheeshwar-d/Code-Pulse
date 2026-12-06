@@ -77,7 +77,9 @@ export const GoalsWidget: React.FC<GoalsWidgetProps> = ({
               <div className="space-y-1">
                 <div className="flex justify-between text-[11px] text-[var(--muted)]">
                   <span>
-                    <strong className="text-[var(--text)] font-mono">{goal.current || 0}</strong> / {goal.target}
+                    <strong className="text-[var(--text)] font-mono">
+                      {goal.status === 'completed' ? Math.min(goal.current || 0, goal.target) : (goal.current || 0)}
+                    </strong> / {goal.target}
                   </span>
                   <span className="font-mono text-[var(--warm)] font-semibold">
                     {goal.progress_percentage || 0}%

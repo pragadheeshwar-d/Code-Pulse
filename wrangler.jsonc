@@ -22,7 +22,8 @@
     "BETTER_AUTH_URL": "https://codepulse.praga.workers.dev",
     "FRONTEND_URL": "https://codepulse.praga.workers.dev",
     "BACKEND_URL": "https://codepulse.praga.workers.dev",
-    "RESEND_FROM_EMAIL": "CodePulse <onboarding@resend.dev>"
+    "BREVO_FROM_EMAIL": "noreply@codepulse.dev",
+    "BREVO_FROM_NAME": "CodePulse"
   },
   "triggers": {
     "crons": ["0 */12 * * *"]
