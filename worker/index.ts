@@ -39,10 +39,12 @@ app.use(
 
 app.onError((err, c) => {
   console.error('[Worker Error]:', err);
+  const msg = err.message || 'An unexpected server error occurred';
   return c.json({
     success: false,
-    error: err.message || 'An unexpected server error occurred'
-  }, 400);
+    message: msg,
+    error: msg
+  }, 500);
 });
 
 app.get('/health', (c) => c.json({ status: 'ok', timestamp: new Date().toISOString() }));
