@@ -11,7 +11,7 @@ const app = new Hono<AppEnv>();
 
 let dbInitialized = false;
 
-app.use('*', async (c, next) => {
+app.use('/api/*', async (c, next) => {
   if (!dbInitialized && c.env?.DB) {
     try {
       await initializeDatabase(c.env.DB);
@@ -20,6 +20,10 @@ app.use('*', async (c, next) => {
       console.error('[DB Init Error]:', err);
     }
   }
+  await next();
+});
+
+app.use('*', async (c, next) => {
   await next();
   c.header('X-Content-Type-Options', 'nosniff');
   c.header('X-Frame-Options', 'DENY');

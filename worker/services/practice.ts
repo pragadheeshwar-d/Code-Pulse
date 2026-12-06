@@ -45,6 +45,7 @@ export interface PracticeRecommendation {
 }
 
 let catalogSeededInIsolate = false;
+let companyMappingsBackfilledInIsolate = false;
 
 function normalizeKey(str: string): string {
   return str.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -96,6 +97,15 @@ export class PracticeService {
   async ensureCatalogSeeded(): Promise<void> {
     if (catalogSeededInIsolate) return;
 
+    const seedMarker = await this.db
+      .prepare("SELECT status, total_indexed FROM catalog_sync_state WHERE platform = '__seed_v1__' LIMIT 1")
+      .first<{ status: string; total_indexed: number }>();
+
+    if (seedMarker && seedMarker.status === 'completed' && seedMarker.total_indexed >= PRACTICE_PROBLEMS.length) {
+      catalogSeededInIsolate = true;
+      return;
+    }
+
     const [existing, blindCount, sqlCount] = await Promise.all([
       this.db.prepare('SELECT COUNT(*) as cnt FROM practice_problems').first<{ cnt: number }>(),
       this.db.prepare("SELECT COUNT(*) as cnt FROM practice_collection_problems WHERE collection_id = 'col_blind_75'").first<{ cnt: number }>(),
@@ -110,6 +120,14 @@ export class PracticeService {
       sqlCount &&
       sqlCount.cnt >= 50
     ) {
+      const now = new Date().toISOString();
+      await this.db
+        .prepare(
+          `INSERT OR REPLACE INTO catalog_sync_state (platform, status, total_indexed, last_synced_at, updated_at)
+           VALUES ('__seed_v1__', 'completed', ?, ?, ?)`
+        )
+        .bind(PRACTICE_PROBLEMS.length, now, now)
+        .run();
       catalogSeededInIsolate = true;
       return;
     }
@@ -365,6 +383,15 @@ export class PracticeService {
     for (let i = 0; i < stmts.length; i += 80) {
       await this.db.batch(stmts.slice(i, i + 80));
     }
+
+    const doneAt = new Date().toISOString();
+    await this.db
+      .prepare(
+        `INSERT OR REPLACE INTO catalog_sync_state (platform, status, total_indexed, last_synced_at, updated_at)
+         VALUES ('__seed_v1__', 'completed', ?, ?, ?)`
+      )
+      .bind(PRACTICE_PROBLEMS.length, doneAt, doneAt)
+      .run();
 
     catalogSeededInIsolate = true;
   }
@@ -964,6 +991,8 @@ export class PracticeService {
   }
 
   private async backfillCompanyMappings(): Promise<void> {
+    if (companyMappingsBackfilledInIsolate) return;
+
     const { results: unmapped } = await this.db
       .prepare(
         `SELECT id, company_tags, source_attribution
@@ -974,7 +1003,10 @@ export class PracticeService {
       )
       .all<{ id: string; company_tags: string; source_attribution: string | null }>();
 
-    if (!unmapped || unmapped.length === 0) return;
+    if (!unmapped || unmapped.length === 0) {
+      companyMappingsBackfilledInIsolate = true;
+      return;
+    }
 
     const now = new Date().toISOString();
     const stmts: D1PreparedStatement[] = [];
@@ -1002,6 +1034,9 @@ export class PracticeService {
     }
     for (let i = 0; i < stmts.length; i += 80) {
       await this.db.batch(stmts.slice(i, i + 80));
+    }
+    if (unmapped.length < 500) {
+      companyMappingsBackfilledInIsolate = true;
     }
   }
 
@@ -1098,21 +1133,31 @@ export class PracticeService {
           .all<{ platform: string; status: string; total_reported_by_platform: number | null; failed_pages: number | null; last_synced_at: string | null }>(),
         this.db
           .prepare(
-            `SELECT pp.platform, COUNT(DISTINCT pp.id) as solved_cnt
-             FROM practice_problems pp
-             LEFT JOIN user_practice_progress upp ON upp.problem_id = pp.id AND upp.user_id = ?
-             WHERE pp.platform IN ('codeforces', 'codechef', 'geeksforgeeks')
-               AND (upp.status = 'solved' OR EXISTS (
-                 SELECT 1 FROM user_problems up JOIN problems p ON up.problem_id = p.id
-                 WHERE up.user_id = ? AND p.platform = pp.platform AND p.external_problem_id = pp.external_problem_id
-               ))
-             GROUP BY pp.platform`
+            `SELECT pp.platform, pp.external_problem_id
+             FROM user_practice_progress upp
+             JOIN practice_problems pp ON pp.id = upp.problem_id
+             WHERE upp.user_id = ? AND upp.status = 'solved'
+               AND pp.platform IN ('codeforces', 'codechef', 'geeksforgeeks')`
           )
-          .bind(userId, userId)
-          .all<{ platform: string; solved_cnt: number }>()
+          .bind(userId)
+          .all<{ platform: string; external_problem_id: string | null }>()
       ]);
       const syncMap = new Map(syncStates.map(s => [s.platform, s]));
-      const platSolvedMap = new Map(platSolvedRows.map(r => [r.platform, r.solved_cnt]));
+      const platSolvedSets = new Map<string, Set<string>>();
+      for (const r of platSolvedRows) {
+        if (!platSolvedSets.has(r.platform)) platSolvedSets.set(r.platform, new Set());
+        if (r.external_problem_id) platSolvedSets.get(r.platform)!.add(r.external_problem_id);
+      }
+      for (const sr of syncedRows) {
+        if (sr.platform === 'codeforces' || sr.platform === 'codechef' || sr.platform === 'geeksforgeeks') {
+          if (!platSolvedSets.has(sr.platform)) platSolvedSets.set(sr.platform, new Set());
+          platSolvedSets.get(sr.platform)!.add(sr.external_problem_id);
+        }
+      }
+      const platSolvedMap = new Map<string, number>();
+      for (const [plat, set] of platSolvedSets.entries()) {
+        platSolvedMap.set(plat, set.size);
+      }
 
       const userManualSolved = new Set(manualSolvedRows.map(r => r.problem_id));
       const userSyncedKeys = new Set<string>();
