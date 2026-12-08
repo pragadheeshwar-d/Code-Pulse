@@ -1,3 +1,14 @@
+export interface GitHubContributionDay {
+  date: string;
+  count: number;
+  level: 0 | 1 | 2 | 3 | 4;
+}
+
+export interface GitHubContributionsData {
+  totalContributions: number;
+  days: GitHubContributionDay[];
+}
+
 export interface GitHubUserProfile {
   login: string;
   html_url?: string;
@@ -153,4 +164,73 @@ export async function fetchGitHubUserProfile(username: string): Promise<GitHubFe
   }
 
   return { ok: true, data: data as GitHubUserProfile };
+}
+
+/**
+ * Fetches a user's public 52-week GitHub contribution calendar.
+ * Non-fatal: returns null if GitHub's contributions fragment is unavailable.
+ */
+export async function fetchGitHubContributions(
+  username: string
+): Promise<GitHubContributionsData | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), GITHUB_TIMEOUT_MS);
+
+  try {
+    const res = await fetch(
+      `https://github.com/users/${encodeURIComponent(username)}/contributions`,
+      {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) CodePulse/1.0',
+          'Accept': 'text/html'
+        },
+        signal: controller.signal
+      }
+    );
+    if (!res.ok) return null;
+
+    const html = await res.text();
+    const tooltipCounts = new Map<string, number>();
+    const tipRegex = /<tool-tip[^>]*for="([^"]+)"[^>]*>([^<]+)<\/tool-tip>/gi;
+    for (const m of html.matchAll(tipRegex)) {
+      const id = m[1];
+      const text = m[2].trim();
+      const numMatch = text.match(/^(\d+)\s+contribution/i);
+      tooltipCounts.set(id, numMatch ? parseInt(numMatch[1], 10) : 0);
+    }
+
+    const days: GitHubContributionDay[] = [];
+    const cellRegex = /<td[^>]*class="[^"]*ContributionCalendar-day[^"]*"[^>]*>/gi;
+    for (const m of html.matchAll(cellRegex)) {
+      const tag = m[0];
+      const dateMatch = tag.match(/data-date="(\d{4}-\d{2}-\d{2})"/);
+      const levelMatch = tag.match(/data-level="([0-4])"/);
+      const idMatch = tag.match(/id="([^"]+)"/);
+      if (!dateMatch) continue;
+
+      const date = dateMatch[1];
+      const level = (levelMatch ? Number(levelMatch[1]) : 0) as 0 | 1 | 2 | 3 | 4;
+      const tipCount = idMatch ? tooltipCounts.get(idMatch[1]) : undefined;
+      const count = tipCount !== undefined ? tipCount : level > 0 ? level : 0;
+
+      days.push({ date, count, level });
+    }
+
+    if (days.length === 0) return null;
+    days.sort((a, b) => a.date.localeCompare(b.date));
+
+    const totalMatch = html.match(/([\d,]+)\s+contributions?\s+in\s+the\s+last\s+year/i);
+    const parsedTotal = totalMatch
+      ? parseInt(totalMatch[1].replace(/,/g, ''), 10)
+      : days.reduce((sum, d) => sum + d.count, 0);
+
+    return {
+      totalContributions: Number.isFinite(parsedTotal) ? parsedTotal : days.reduce((sum, d) => sum + d.count, 0),
+      days
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }

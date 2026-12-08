@@ -312,7 +312,8 @@ export const ConnectModal: React.FC<ConnectModalProps> = ({
                   <span>How Ownership Verification Works:</span>
                 </div>
                 <p className="text-[11px] text-[var(--muted)] leading-relaxed">
-                  We will generate a unique security token (`CP-...`). You will briefly add it to your {currentConfig.name} {selectedPlatform === 'leetcode' ? 'ReadMe section' : 'profile settings'} to prove ownership, then click verify.
+                  We&apos;ll give you a one-time code to paste into your {currentConfig.name}{' '}
+                  {selectedPlatform === 'leetcode' ? 'ReadMe section' : 'profile settings'}. Save it, click Verify, and remove it right after.
                 </p>
               </div>
 
@@ -337,10 +338,10 @@ export const ConnectModal: React.FC<ConnectModalProps> = ({
                 <button
                   type="submit"
                   disabled={loading || !inputValue.trim()}
-                  className="flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg text-xs sm:text-sm font-bold bg-[var(--primary)] hover:opacity-90 disabled:opacity-40 text-[var(--on-primary)] transition-all shadow-sm min-h-[44px] active:scale-[0.98]"
+                  className="liquid-btn flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-gradient-to-r from-[var(--accent)] to-[var(--neon-violet)] hover:opacity-95 disabled:opacity-45 text-white transition-all shadow-[0_4px_16px_rgba(124,58,237,0.3)] min-h-[44px] active:scale-[0.98]"
                 >
-                  {loading && <Loader2 className="w-4 h-4 animate-spin text-[var(--on-primary)]" />}
-                  <span>{loading ? 'Resolving Profile...' : 'Generate Verification Challenge →'}</span>
+                  {loading && <Loader2 className="w-4 h-4 animate-spin text-white" />}
+                  <span>{loading ? 'Checking Profile...' : 'Get Verification Code →'}</span>
                 </button>
               </div>
             </form>
@@ -446,9 +447,9 @@ export const ConnectModal: React.FC<ConnectModalProps> = ({
               <div className="p-3 bg-[var(--danger)]/10 border border-[var(--danger)]/30 rounded-lg flex items-start gap-2.5 text-xs text-[var(--danger)]">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <div className="space-y-1">
-                  <p className="font-medium">{error}</p>
+                  <p className="font-medium">{error.replace(/\.\.+/g, '.')}</p>
                   <p className="text-[11px] opacity-80">
-                    Ensure your profile is public, you clicked "Save" on {currentConfig.name}, and wait 5 seconds before checking again.
+                    Make sure your {currentConfig.name} profile is public and saved, then wait 5 seconds before retrying.
                   </p>
                 </div>
               </div>

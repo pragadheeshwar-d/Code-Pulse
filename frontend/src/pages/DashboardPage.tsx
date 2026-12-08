@@ -150,7 +150,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         )}
 
         {/* 3. Today's Focus Card */}
-        <div className={`${loginStreak ? 'xl:col-span-5' : 'xl:col-span-12'} glass-panel p-5 rounded-2xl flex flex-col justify-between`}>
+        <div className={`${loginStreak ? 'xl:col-span-5' : 'xl:col-span-12'} glass-panel p-5 rounded-2xl flex flex-col`}>
           <div className="flex items-center justify-between pb-3 border-b border-[var(--border)]">
           <div className="flex items-center gap-2">
             <Target className="w-4 h-4 text-[var(--accent)]" />
@@ -170,7 +170,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         </div>
 
         {todayGoal ? (
-          <div className="pt-3.5 space-y-3">
+          <div className="pt-4 flex-1 flex flex-col justify-center space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
                 <h4 className="text-sm font-semibold text-[var(--text)] font-sans">
@@ -213,17 +213,20 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             </div>
           </div>
         ) : (
-          <div className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-            <div>
-              <p className="font-medium text-[var(--text)]">No active coding goals</p>
-              <p className="text-[var(--muted)] mt-0.5">
+          <div className="flex-1 flex flex-col items-center justify-center text-center py-6 px-2 gap-3 text-xs">
+            <div className="w-10 h-10 rounded-xl bg-[var(--accent-muted)] border border-[var(--accent)]/25 flex items-center justify-center">
+              <Target className="w-5 h-5 text-[var(--accent)]" />
+            </div>
+            <div className="space-y-1 max-w-xs">
+              <p className="font-semibold text-sm text-[var(--text)]">No active coding goals</p>
+              <p className="text-[var(--muted)] leading-relaxed">
                 Set a daily problem count, rating milestone, or contest target to track progression.
               </p>
             </div>
             {onCreateGoal && (
               <button
                 onClick={onCreateGoal}
-                className="liquid-btn border-chase flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-[var(--accent)] to-[var(--neon-violet)] text-white font-semibold text-xs shadow-sm transition shrink-0 self-start sm:self-auto"
+                className="liquid-btn border-chase flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[var(--accent)] to-[var(--neon-violet)] text-white font-semibold text-xs shadow-sm transition"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Create goal</span>

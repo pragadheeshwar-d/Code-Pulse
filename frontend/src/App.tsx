@@ -737,12 +737,7 @@ const MainAppContent: React.FC = () => {
                   selectedPlatform={activityPlatform}
                   onSelectPlatform={setActivityPlatform}
                   overview={overview}
-                  onConnectClick={() => openConnectModal('leetcode')}
                   recentProblems={recentProblems}
-                  chartData={chartData}
-                  period={chartPeriod}
-                  onPeriodChange={setChartPeriod}
-                  hasConnectedPlatforms={platforms.some(p => p.connected)}
                   onViewAllProblems={() => handleTabChange('problems')}
                 />
               )}

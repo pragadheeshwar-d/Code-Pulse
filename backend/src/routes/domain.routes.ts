@@ -3,7 +3,7 @@ import { AuthenticatedRequest, resolveAuth, requireAuth, DEFAULT_USER_ID } from 
 import { AnalyticsService } from '../services/analytics.service.js';
 import { PlatformService } from '../services/platform.service.js';
 import { getDb } from '../db/database.js';
-import { fetchGitHubUserProfile } from '../utils/github.js';
+import { fetchGitHubUserProfile, fetchGitHubContributions } from '../utils/github.js';
 
 const router = Router();
 const analyticsService = new AnalyticsService();
@@ -205,6 +205,7 @@ router.get('/github', async (req: AuthenticatedRequest, res: Response) => {
       }
 
       const ghData = ghResult.data;
+      const contributionsData = await fetchGitHubContributions(ghData.login);
       res.json({
         success: true,
         data: {
@@ -217,7 +218,9 @@ router.get('/github', async (req: AuthenticatedRequest, res: Response) => {
           following: ghData.following,
           public_gists: ghData.public_gists,
           avatar_url: ghData.avatar_url,
-          bio: ghData.bio
+          bio: ghData.bio,
+          total_contributions: contributionsData?.totalContributions ?? null,
+          contributions: contributionsData?.days ?? []
         }
       });
       return;
@@ -264,6 +267,7 @@ router.post('/github/connect', requireAuth, async (req: AuthenticatedRequest, re
     }
 
     const ghData = ghResult.data;
+    const contributionsData = await fetchGitHubContributions(ghData.login);
     const db = getDb();
     const now = new Date().toISOString();
     const accountId = `pa_github_${userId}`;
@@ -292,7 +296,9 @@ router.post('/github/connect', requireAuth, async (req: AuthenticatedRequest, re
         following: ghData.following,
         public_gists: ghData.public_gists,
         avatar_url: ghData.avatar_url,
-        bio: ghData.bio
+        bio: ghData.bio,
+        total_contributions: contributionsData?.totalContributions ?? null,
+        contributions: contributionsData?.days ?? []
       }
     });
   } catch (err: any) {

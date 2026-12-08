@@ -155,7 +155,9 @@ export const PlatformCard: React.FC<PlatformCardProps> = ({
           </div>
 
           <div className="flex items-center justify-between">
-            <span className="text-[var(--muted)]">Rating</span>
+            <span className="text-[var(--muted)]">
+              {data.platform === 'geeksforgeeks' ? 'Coding Score' : 'Rating'}
+            </span>
             <span className="font-mono font-semibold text-[var(--text)] tabular-nums">
               {isConnected && data.stats?.rating !== null && data.stats?.rating !== undefined ? (
                 <>
@@ -169,27 +171,6 @@ export const PlatformCard: React.FC<PlatformCardProps> = ({
               ) : '—'}
             </span>
           </div>
-
-          {(data.platform === 'codeforces' || data.platform === 'atcoder') && (
-            <>
-              <div className="flex items-center justify-between">
-                <span className="text-[var(--muted)]">
-                  {data.platform === 'atcoder' ? 'Tier Color' : 'Rank'}
-                </span>
-                <span className="font-mono font-medium text-[var(--text)] capitalize truncate max-w-[130px]">
-                  {isConnected
-                    ? (data.rating_color || data.current_rank || data.stats?.rating_color || data.stats?.current_rank || 'Unrated')
-                    : '—'}
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-[var(--muted)]">Contests</span>
-                <span className="font-mono font-medium text-[var(--text)] tabular-nums">
-                  {isConnected ? (data.stats?.contest_count ?? data.contest_count ?? 0) : '—'}
-                </span>
-              </div>
-            </>
-          )}
 
           <div className="flex items-center justify-between">
             <span className="text-[var(--muted)]">Current Streak</span>

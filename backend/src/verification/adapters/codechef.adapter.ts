@@ -100,7 +100,7 @@ export class CodeChefVerificationAdapter extends BaseVerificationAdapter {
         platform: this.platform,
         username,
         field_checked: this.getExpectedField(),
-        details: `Verification token "${token}" was not found in your CodeChef profile. Ensure you added the token to your Name or Institution in CodeChef settings and saved.`
+        details: 'Verification code was not found in your CodeChef profile. Paste it into your Name or Institution field and save changes before verifying'
       };
     } catch (err: any) {
       return {

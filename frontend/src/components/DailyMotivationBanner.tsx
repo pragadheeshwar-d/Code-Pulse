@@ -68,9 +68,13 @@ export const DailyMotivationBanner: React.FC<DailyMotivationBannerProps> = ({
       data-testid="daily-motivation-banner"
       className="glass-panel relative overflow-hidden rounded-2xl border border-[var(--accent)]/25 p-4 sm:p-5 transition-all duration-300 min-h-[96px] flex flex-col justify-center antigravity-float-subtle float-delay-1"
     >
-      {/* Background Graphic: Atmospheric Mountain Peak & Climber Illustration */}
+      {/* Background Graphic: Theme-Matched Violet/Cyan Mountain Peak & Climber Illustration */}
       <div
-        className="absolute right-0 top-0 bottom-0 w-64 sm:w-80 md:w-96 pointer-events-none select-none overflow-hidden opacity-20 dark:opacity-90"
+        className="absolute right-0 top-0 bottom-0 w-64 sm:w-80 md:w-96 pointer-events-none select-none overflow-hidden opacity-25 dark:opacity-85"
+        style={{
+          maskImage: 'linear-gradient(to right, transparent 0%, black 45%)',
+          WebkitMaskImage: 'linear-gradient(to right, transparent 0%, black 45%)'
+        }}
         aria-hidden="true"
       >
         <svg
@@ -81,26 +85,18 @@ export const DailyMotivationBanner: React.FC<DailyMotivationBannerProps> = ({
           xmlns="http://www.w3.org/2000/svg"
         >
           <defs>
-            {/* Smooth horizontal gradient to blend seamlessly into banner background */}
-            <linearGradient id="fadeIntoBanner" x1="0" y1="0" x2="1" y2="0">
-              <stop offset="0%" stopColor="#0b1a13" stopOpacity="1" />
-              <stop offset="35%" stopColor="#0b1a13" stopOpacity="0.8" />
-              <stop offset="70%" stopColor="#0b1a13" stopOpacity="0.2" />
-              <stop offset="100%" stopColor="#0b1a13" stopOpacity="0" />
-            </linearGradient>
-
-            {/* Glowing Moon Halo Gradient */}
+            {/* Glowing Violet-Cyan Moon Halo Gradient */}
             <radialGradient id="moonGlow" cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stopColor="#34d399" stopOpacity="0.85" />
-              <stop offset="30%" stopColor="#10b981" stopOpacity="0.45" />
-              <stop offset="60%" stopColor="#059669" stopOpacity="0.15" />
-              <stop offset="100%" stopColor="#047857" stopOpacity="0" />
+              <stop offset="0%" stopColor="#00F0FF" stopOpacity="0.85" />
+              <stop offset="35%" stopColor="#8B5CF6" stopOpacity="0.45" />
+              <stop offset="65%" stopColor="#6D28D9" stopOpacity="0.18" />
+              <stop offset="100%" stopColor="#4C1D95" stopOpacity="0" />
             </radialGradient>
 
             {/* Atmosphere Sky Gradient */}
             <radialGradient id="skyAura" cx="75%" cy="35%" r="65%">
-              <stop offset="0%" stopColor="#10b981" stopOpacity="0.22" />
-              <stop offset="60%" stopColor="#064e3b" stopOpacity="0.05" />
+              <stop offset="0%" stopColor="#7C3AED" stopOpacity="0.24" />
+              <stop offset="60%" stopColor="#312E81" stopOpacity="0.06" />
               <stop offset="100%" stopColor="#000000" stopOpacity="0" />
             </radialGradient>
           </defs>
@@ -108,57 +104,55 @@ export const DailyMotivationBanner: React.FC<DailyMotivationBannerProps> = ({
           {/* Atmospheric background glow */}
           <rect x="0" y="0" width="320" height="120" fill="url(#skyAura)" />
 
-          {/* Glowing Green Moon with Concentric Halos */}
+          {/* Glowing Cyan-Violet Moon with Concentric Halos */}
           <circle cx="236" cy="42" r="38" fill="url(#moonGlow)" />
-          <circle cx="236" cy="42" r="16" fill="#a7f3d0" fillOpacity="0.4" />
-          <circle cx="236" cy="42" r="10" fill="#ecfdf5" fillOpacity="0.85" />
+          <circle cx="236" cy="42" r="16" fill="#C4B5FD" fillOpacity="0.4" />
+          <circle cx="236" cy="42" r="10" fill="#E0F2FE" fillOpacity="0.85" />
 
           {/* Star specks */}
-          <circle cx="160" cy="22" r="1" fill="#6ee7b7" fillOpacity="0.6" />
-          <circle cx="195" cy="15" r="1.2" fill="#6ee7b7" fillOpacity="0.8" />
-          <circle cx="280" cy="25" r="1" fill="#6ee7b7" fillOpacity="0.7" />
-          <circle cx="295" cy="50" r="0.8" fill="#6ee7b7" fillOpacity="0.5" />
-          <circle cx="140" cy="40" r="0.8" fill="#6ee7b7" fillOpacity="0.4" />
+          <circle cx="160" cy="22" r="1" fill="#A78BFA" fillOpacity="0.7" />
+          <circle cx="195" cy="15" r="1.2" fill="#00F0FF" fillOpacity="0.8" />
+          <circle cx="280" cy="25" r="1" fill="#C4B5FD" fillOpacity="0.75" />
+          <circle cx="295" cy="50" r="0.8" fill="#00F0FF" fillOpacity="0.6" />
+          <circle cx="140" cy="40" r="0.8" fill="#A78BFA" fillOpacity="0.45" />
 
-          {/* Distant Mountain Silhouettes (Deep teal-emerald) */}
+          {/* Distant Mountain Silhouettes (Deep indigo-violet) */}
           <path
             d="M100 120 L150 78 L180 92 L220 62 L260 88 L300 68 L320 80 L320 120 Z"
-            fill="#09261a"
-            fillOpacity="0.75"
+            fill="#312E81"
+            fillOpacity="0.55"
           />
 
           {/* Middle Mountain Ridge */}
           <path
             d="M130 120 L175 80 L205 95 L235 55 L270 82 L320 50 L320 120 Z"
-            fill="#061f14"
-            fillOpacity="0.9"
+            fill="#1E1B4B"
+            fillOpacity="0.78"
           />
 
           {/* Foreground Mountain Summit with Peak */}
           <path
             d="M150 120 L212 48 L250 85 L285 60 L320 90 L320 120 Z"
-            fill="#03130c"
+            fill="#13102E"
+            fillOpacity="0.92"
           />
 
           {/* Climber on the Summit Peak (Holding Flag) */}
           {/* Flag Pole & Flag */}
-          <line x1="218" y1="48" x2="218" y2="24" stroke="#34d399" strokeWidth="1.5" strokeLinecap="round" />
-          <path d="M218 24 L232 29 L218 35 Z" fill="#10b981" />
+          <line x1="218" y1="48" x2="218" y2="24" stroke="#A78BFA" strokeWidth="1.5" strokeLinecap="round" />
+          <path d="M218 24 L232 29 L218 35 Z" fill="#00F0FF" />
 
           {/* Climber Silhouette */}
           {/* Head */}
-          <circle cx="212" cy="38" r="2.2" fill="#020805" />
+          <circle cx="212" cy="38" r="2.2" fill="#0B091D" />
           {/* Torso & Backpack */}
-          <path d="M210 40 L214 40 L213 45 L209 45 Z" fill="#020805" />
+          <path d="M210 40 L214 40 L213 45 L209 45 Z" fill="#0B091D" />
           {/* Raised Arm to Flagpole */}
-          <line x1="213" y1="41" x2="218" y2="36" stroke="#020805" strokeWidth="1.2" strokeLinecap="round" />
+          <line x1="213" y1="41" x2="218" y2="36" stroke="#0B091D" strokeWidth="1.2" strokeLinecap="round" />
           {/* Left Leg */}
-          <line x1="210" y1="45" x2="208" y2="50" stroke="#020805" strokeWidth="1.4" strokeLinecap="round" />
+          <line x1="210" y1="45" x2="208" y2="50" stroke="#0B091D" strokeWidth="1.4" strokeLinecap="round" />
           {/* Right Leg on Peak */}
-          <line x1="212" y1="45" x2="214" y2="49" stroke="#020805" strokeWidth="1.4" strokeLinecap="round" />
-
-          {/* Left-edge smooth fade overlay */}
-          <rect x="0" y="0" width="160" height="120" fill="url(#fadeIntoBanner)" />
+          <line x1="212" y1="45" x2="214" y2="49" stroke="#0B091D" strokeWidth="1.4" strokeLinecap="round" />
         </svg>
       </div>
 
@@ -200,7 +194,7 @@ export const DailyMotivationBanner: React.FC<DailyMotivationBannerProps> = ({
             </h3>
             <p className="text-xs text-[var(--muted)] font-medium mt-0.5 flex items-center gap-1">
               <span>You&apos;re doing great!</span>
-              <span className="text-emerald-400">💚</span>
+              <span className="text-[var(--accent)]">✨</span>
             </p>
           </div>
         </div>

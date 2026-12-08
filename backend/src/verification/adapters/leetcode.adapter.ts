@@ -94,7 +94,7 @@ export class LeetCodeVerificationAdapter extends BaseVerificationAdapter {
         platform: this.platform,
         username,
         field_checked: this.getExpectedField(),
-        details: `Verification token "${token}" was not found in your LeetCode "ReadMe" section. Make sure you pasted it into the ReadMe field at https://leetcode.com/settings/profile/ and saved changes on LeetCode before clicking verify.`
+        details: 'Verification code was not found in your LeetCode ReadMe. Paste it into your ReadMe section and save changes before verifying'
       };
     } catch (err: any) {
       return {

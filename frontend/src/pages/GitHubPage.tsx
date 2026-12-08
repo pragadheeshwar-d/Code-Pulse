@@ -1,17 +1,20 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   ExternalLink,
   RefreshCw,
   CheckCircle2,
   AlertCircle,
-  Users,
-  FolderGit2,
   GitCommit,
-  GitBranch,
-  Star
+  Calendar
 } from 'lucide-react';
 import { api } from '../services/api';
 import { UserProfile } from '../types';
+
+interface GitHubContributionDay {
+  date: string;
+  count: number;
+  level: 0 | 1 | 2 | 3 | 4;
+}
 
 interface GitHubPageProps {
   user: UserProfile | null;
@@ -22,6 +25,7 @@ export const GitHubPage: React.FC<GitHubPageProps> = () => {
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [selectedDay, setSelectedDay] = useState<GitHubContributionDay | null>(null);
 
   const fetchGitHub = async (userToFetch?: string) => {
     setLoading(true);
@@ -83,6 +87,66 @@ export const GitHubPage: React.FC<GitHubPageProps> = () => {
 
   const ghUser = data?.login || data?.username;
   const isConnected = !!(data && (data.login || data.username || data.connected));
+
+  const contributionDays: GitHubContributionDay[] = Array.isArray(data?.contributions)
+    ? data.contributions
+    : [];
+
+  const { weeks, monthLabels, totalContributions } = useMemo(() => {
+    if (contributionDays.length === 0) {
+      return { weeks: [] as Array<Array<GitHubContributionDay | null>>, monthLabels: [] as Array<{ label: string; colIndex: number }>, totalContributions: 0 };
+    }
+
+    const firstDate = new Date(`${contributionDays[0].date}T00:00:00Z`);
+    const leadingBlanks = Number.isNaN(firstDate.getTime()) ? 0 : firstDate.getUTCDay();
+    const padded: Array<GitHubContributionDay | null> = [
+      ...Array.from({ length: leadingBlanks }, () => null),
+      ...contributionDays
+    ];
+
+    const cols: Array<Array<GitHubContributionDay | null>> = [];
+    for (let i = 0; i < padded.length; i += 7) {
+      const slice = padded.slice(i, i + 7);
+      while (slice.length < 7) slice.push(null);
+      cols.push(slice);
+    }
+
+    const labels: Array<{ label: string; colIndex: number }> = [];
+    let lastMonth = '';
+    cols.forEach((col, colIndex) => {
+      const firstValid = col.find((d) => d !== null);
+      if (!firstValid) return;
+      const dt = new Date(`${firstValid.date}T00:00:00Z`);
+      if (Number.isNaN(dt.getTime())) return;
+      const mLabel = dt.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' });
+      if (mLabel !== lastMonth) {
+        labels.push({ label: mLabel, colIndex });
+        lastMonth = mLabel;
+      }
+    });
+
+    const total =
+      typeof data?.total_contributions === 'number'
+        ? data.total_contributions
+        : contributionDays.reduce((sum, d) => sum + d.count, 0);
+
+    return { weeks: cols, monthLabels: labels, totalContributions: total };
+  }, [contributionDays, data?.total_contributions]);
+
+  const getLevelClass = (level: 0 | 1 | 2 | 3 | 4) => {
+    switch (level) {
+      case 1:
+        return 'bg-[#9be9a8] border-[#9be9a8] dark:bg-[#0e4429] dark:border-[#0e4429]';
+      case 2:
+        return 'bg-[#40c463] border-[#40c463] dark:bg-[#006d32] dark:border-[#006d32]';
+      case 3:
+        return 'bg-[#30a14e] border-[#30a14e] dark:bg-[#26a641] dark:border-[#26a641]';
+      case 4:
+        return 'bg-[#216e39] border-[#216e39] dark:bg-[#39d353] dark:border-[#39d353] dark:shadow-[0_0_6px_rgba(57,211,83,0.45)]';
+      default:
+        return 'bg-[#ebedf0] border-black/5 dark:bg-[#161b22] dark:border-[#21262d]';
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -202,11 +266,116 @@ export const GitHubPage: React.FC<GitHubPageProps> = () => {
             </div>
           </div>
 
+          {/* GitHub Contribution Heatmap */}
+          <div className="p-4 bg-[var(--bg)] border border-[var(--border-subtle)] rounded-xl space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                <h4 className="text-xs font-mono font-semibold uppercase tracking-wider text-[var(--text)]">
+                  Contribution Heatmap
+                </h4>
+                {weeks.length > 0 && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-[var(--accent-muted)] text-[var(--accent)] border border-[var(--accent)]/25">
+                    {totalContributions.toLocaleString()} contributions in the last year
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5 text-[10px] font-mono text-[var(--muted)]">
+                <span>Less</span>
+                {([0, 1, 2, 3, 4] as const).map((lvl) => (
+                  <span
+                    key={lvl}
+                    className={`w-2.5 h-2.5 rounded-[3px] border ${getLevelClass(lvl)}`}
+                  />
+                ))}
+                <span>More</span>
+              </div>
+            </div>
+
+            {weeks.length > 0 ? (
+              <div className="overflow-x-auto pb-1 touch-scroll">
+                <div className="inline-block min-w-full">
+                  {/* Month Labels */}
+                  <div className="flex items-center pl-7 mb-1 text-[10px] font-mono text-[var(--muted)] h-4 relative">
+                    {monthLabels.map((m) => (
+                      <span
+                        key={`${m.label}-${m.colIndex}`}
+                        className="absolute"
+                        style={{ left: `${28 + m.colIndex * 14}px` }}
+                      >
+                        {m.label}
+                      </span>
+                    ))}
+                  </div>
+
+                  <div className="flex items-start gap-1.5">
+                    {/* Weekday Labels */}
+                    <div className="grid grid-rows-7 gap-[3px] text-[9px] font-mono text-[var(--muted)] pr-1 select-none">
+                      <span className="h-[11px] leading-[11px]" />
+                      <span className="h-[11px] leading-[11px]">Mon</span>
+                      <span className="h-[11px] leading-[11px]" />
+                      <span className="h-[11px] leading-[11px]">Wed</span>
+                      <span className="h-[11px] leading-[11px]" />
+                      <span className="h-[11px] leading-[11px]">Fri</span>
+                      <span className="h-[11px] leading-[11px]" />
+                    </div>
+
+                    {/* 52-Week Grid */}
+                    <div className="flex gap-[3px]">
+                      {weeks.map((week, wIdx) => (
+                        <div key={wIdx} className="grid grid-rows-7 gap-[3px]">
+                          {week.map((day, dIdx) =>
+                            day ? (
+                              <button
+                                key={day.date}
+                                type="button"
+                                onClick={() => setSelectedDay((prev) => (prev?.date === day.date ? null : day))}
+                                title={`${day.count} contribution${day.count === 1 ? '' : 's'} on ${day.date}`}
+                                aria-label={`${day.count} contributions on ${day.date}`}
+                                className={`w-[11px] h-[11px] rounded-[2.5px] border transition-transform hover:scale-125 ${getLevelClass(day.level)} ${
+                                  selectedDay?.date === day.date ? 'ring-1 ring-[var(--text)]' : ''
+                                }`}
+                              />
+                            ) : (
+                              <span key={`empty-${wIdx}-${dIdx}`} className="w-[11px] h-[11px]" />
+                            )
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <p className="text-xs text-[var(--muted)] font-mono py-3">
+                Click <strong>Update Handle</strong> to load your 52-week GitHub contribution heatmap.
+              </p>
+            )}
+
+            {selectedDay && (
+              <div className="pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between text-xs font-mono text-[var(--muted)]">
+                <span>
+                  <strong className="text-[var(--text)]">{selectedDay.date}</strong>:{' '}
+                  <strong className="text-[var(--accent)]">{selectedDay.count}</strong> contribution
+                  {selectedDay.count === 1 ? '' : 's'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedDay(null)}
+                  className="text-[11px] hover:text-[var(--text)]"
+                >
+                  Clear
+                </button>
+              </div>
+            )}
+          </div>
+
           {/* Cross-reference notice */}
           <div className="p-3 rounded-lg bg-[var(--bg)] border border-[var(--border-subtle)] flex items-center gap-2.5 text-xs text-[var(--muted)] font-mono">
             <GitCommit className="w-4 h-4 text-[var(--accent)] shrink-0" />
             <span>
-              Connected to CodePulse. Public repositories and profile activity are synchronized with your telemetry dashboard.
+              Every commit, repo, and contribution day—tracked in CodePulse.
             </span>
           </div>
         </div>

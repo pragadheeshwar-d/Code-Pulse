@@ -83,7 +83,7 @@ export class CodeforcesVerificationAdapter extends BaseVerificationAdapter {
         platform: this.platform,
         username,
         field_checked: this.getExpectedField(),
-        details: `Verification token "${token}" was not found in your Codeforces "First Name" or "Organization" field. Ensure you clicked "Save changes" on Codeforces before verifying.`
+        details: 'Verification code was not found in your Codeforces First Name or Organization. Paste it there and save changes before verifying'
       };
     } catch (err: any) {
       return {

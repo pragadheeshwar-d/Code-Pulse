@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, RefreshCw, Trash2, ExternalLink, AlertCircle, ShieldCheck, ShieldAlert } from 'lucide-react';
+import { X, RefreshCw, Trash2, ExternalLink, AlertCircle, ShieldAlert } from 'lucide-react';
 import { PlatformCardData, PlatformType } from '../types';
 import { PlatformIcon } from './PlatformIcon';
 
@@ -100,19 +100,7 @@ export const PlatformDetailModal: React.FC<PlatformDetailModalProps> = ({
         </div>
 
         {/* Verification Status Banner */}
-        {platformData.is_verified ? (
-          <div className="mb-4 p-2.5 bg-[var(--accent)]/10 border border-[var(--accent)]/30 rounded-lg flex items-center justify-between text-xs text-[var(--accent)]">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 shrink-0" />
-              <span className="font-semibold">Ownership Cryptographically Verified</span>
-            </div>
-            {platformData.verified_at && (
-              <span className="text-[10px] text-[var(--muted)] font-mono">
-                {new Date(platformData.verified_at).toLocaleDateString()}
-              </span>
-            )}
-          </div>
-        ) : (
+        {!platformData.is_verified && (
           <div className="mb-4 p-3 bg-[var(--warm)]/10 border border-[var(--warm)]/30 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-[var(--warm)]">
             <div className="flex items-start gap-2">
               <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />

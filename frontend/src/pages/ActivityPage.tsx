@@ -1,21 +1,15 @@
 import React, { useState } from 'react';
 import { Calendar, Flame, CheckCircle2, ExternalLink } from 'lucide-react';
 import { ActivityHeatmap } from '../components/ActivityHeatmap';
-import { ProblemsChart } from '../components/ProblemsChart';
 import { RecentActivityTable } from '../components/RecentActivityTable';
-import { HeatmapDay, DashboardOverview, RecentProblem, ChartPoint } from '../types';
+import { HeatmapDay, DashboardOverview, RecentProblem } from '../types';
 
 interface ActivityPageProps {
   activityData: HeatmapDay[];
   selectedPlatform: string;
   onSelectPlatform: (p: string) => void;
   overview: DashboardOverview | null;
-  onConnectClick: () => void;
   recentProblems?: RecentProblem[];
-  chartData?: ChartPoint[];
-  period?: string;
-  onPeriodChange?: (period: string) => void;
-  hasConnectedPlatforms?: boolean;
   onViewAllProblems?: () => void;
 }
 
@@ -24,15 +18,9 @@ export const ActivityPage: React.FC<ActivityPageProps> = ({
   selectedPlatform,
   onSelectPlatform,
   overview,
-  onConnectClick,
   recentProblems = [],
-  chartData = [],
-  period = '30d',
-  onPeriodChange = () => {},
-  hasConnectedPlatforms = false,
   onViewAllProblems = () => {}
 }) => {
-  const activeDaysList = activityData.filter(d => d.count > 0).sort((a, b) => b.date.localeCompare(a.date));
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
 
   const selectedDayData = activityData.find(d => d.date === selectedDate) || null;
@@ -101,14 +89,26 @@ export const ActivityPage: React.FC<ActivityPageProps> = ({
         </div>
       </div>
 
-      {/* 3. Heatmap Component with cell click support */}
-      <ActivityHeatmap
-        activityData={activityData}
-        selectedPlatform={selectedPlatform}
-        onSelectPlatform={onSelectPlatform}
-        selectedDay={selectedDate}
-        onSelectDay={d => setSelectedDate(prev => prev === d ? null : d)}
-      />
+      {/* 3. Heatmap & Recent Submissions Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start">
+        <div className="lg:col-span-2">
+          <ActivityHeatmap
+            activityData={activityData}
+            selectedPlatform={selectedPlatform}
+            onSelectPlatform={onSelectPlatform}
+            selectedDay={selectedDate}
+            onSelectDay={d => setSelectedDate(prev => prev === d ? null : d)}
+          />
+        </div>
+
+        <div className="lg:col-span-1">
+          <RecentActivityTable
+            problems={recentProblems}
+            onViewAllClick={onViewAllProblems}
+            limit={6}
+          />
+        </div>
+      </div>
 
       {/* 4. Selected Day Detail View (Phase 10 requirement) */}
       {selectedDayData && (
@@ -174,79 +174,6 @@ export const ActivityPage: React.FC<ActivityPageProps> = ({
           )}
         </div>
       )}
-
-      {/* 4.5 Problems Solved Trajectory & Recent Submissions */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        <div className="lg:col-span-2">
-          <ProblemsChart
-            data={chartData}
-            period={period}
-            onPeriodChange={onPeriodChange}
-            hasConnectedPlatforms={hasConnectedPlatforms}
-            onConnectClick={onConnectClick}
-          />
-        </div>
-
-        <div className="lg:col-span-1">
-          <RecentActivityTable
-            problems={recentProblems}
-            onViewAllClick={onViewAllProblems}
-            limit={6}
-          />
-        </div>
-      </div>
-
-      {/* 5. Chronological Day-by-Day Activity Log */}
-      <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-4">
-        <h3 className="font-semibold text-xs font-mono uppercase tracking-wider text-[var(--text)] mb-3">
-          Daily Activity Log
-        </h3>
-
-        {activeDaysList.length > 0 ? (
-          <div className="divide-y divide-[var(--border-subtle)] max-h-80 overflow-y-auto pr-1 touch-scroll font-mono text-xs">
-            {activeDaysList.map((day, idx) => (
-              <button
-                key={idx}
-                onClick={() => setSelectedDate(prev => prev === day.date ? null : day.date)}
-                className={`w-full py-2.5 px-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-left rounded-md transition-colors ${
-                  selectedDate === day.date
-                    ? 'bg-[var(--surface-hover)] border border-[var(--border)]'
-                    : 'hover:bg-[var(--surface-hover)]'
-                }`}
-              >
-                <div className="flex items-center gap-2.5 flex-wrap">
-                  <div className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0" />
-                  <span className="text-[var(--text)] font-medium">{day.date}</span>
-                  <div className="flex items-center gap-1 flex-wrap">
-                    {day.platforms.map((p, pIdx) => (
-                      <span
-                        key={pIdx}
-                        className="px-1.5 py-0.2 rounded text-[10px] bg-[var(--bg)] text-[var(--muted)] border border-[var(--border)] capitalize"
-                      >
-                        {p}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-3 text-[var(--muted)] text-[11px]">
-                  <span>
-                    <strong className="text-[var(--text)]">{day.problems_solved}</strong> solved
-                  </span>
-                  <span>•</span>
-                  <span>
-                    <strong className="text-[var(--text)]">{day.submissions}</strong> submissions
-                  </span>
-                </div>
-              </button>
-            ))}
-          </div>
-        ) : (
-          <p className="text-xs text-[var(--muted)] py-6 text-center font-mono">
-            No active submissions recorded for this timeframe. Connect a platform to start tracking.
-          </p>
-        )}
-      </div>
     </div>
   );
 };

@@ -99,7 +99,7 @@ export class GeeksforGeeksVerificationAdapter extends BaseVerificationAdapter {
         platform: this.platform,
         username,
         field_checked: this.getExpectedField(),
-        details: `Verification token "${token}" was not found in your GeeksforGeeks profile. Make sure you saved your changes with the token in your Institute / Organization or Bio field.`
+        details: 'Verification code was not found in your GeeksforGeeks profile. Paste it into your Institute / Organization or Bio field and save changes before verifying'
       };
     } catch (err: any) {
       return {

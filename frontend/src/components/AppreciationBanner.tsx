@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import { Sparkles, Flame, X, Award } from 'lucide-react';
 
 export interface AppreciationPayload {
   id: number;
@@ -26,11 +25,11 @@ export const AppreciationBanner: React.FC<AppreciationBannerProps> = ({
 
     const autoCloseTimer = setTimeout(() => {
       setClosing(true);
-    }, 6500);
+    }, 2000);
 
     const removeTimer = setTimeout(() => {
       onDismiss();
-    }, 7000);
+    }, 2500);
 
     return () => {
       clearTimeout(autoCloseTimer);
@@ -40,9 +39,9 @@ export const AppreciationBanner: React.FC<AppreciationBannerProps> = ({
 
   if (!celebration) return null;
 
-  const handleClose = () => {
+  const handleSkip = () => {
     setClosing(true);
-    setTimeout(onDismiss, 320);
+    setTimeout(onDismiss, 350);
   };
 
   return (
@@ -50,73 +49,73 @@ export const AppreciationBanner: React.FC<AppreciationBannerProps> = ({
       role="status"
       aria-live="polite"
       data-testid="appreciation-celebration"
-      className={`fixed top-4 right-4 z-50 max-w-sm w-[calc(100vw-2rem)] transition-all duration-500 ease-out ${
-        closing
-          ? 'opacity-0 translate-y-[-10px] scale-95 pointer-events-none'
-          : 'opacity-100 translate-y-0 scale-100 animate-liquid-reveal'
+      onClick={handleSkip}
+      className={`fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#070815] transition-all duration-500 ease-out cursor-pointer select-none ${
+        closing ? 'opacity-0 scale-105 pointer-events-none' : 'opacity-100 scale-100'
       }`}
     >
-      <div className="glass-modal relative overflow-hidden rounded-2xl p-4 border border-[var(--accent)]/40 shadow-[0_18px_50px_rgba(0,240,255,0.22)]">
-        {/* Ambient Celebration Glow */}
+      {/* Full-page ambient fire + violet aura */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            'radial-gradient(circle at 50% 46%, rgba(251,146,60,0.22), rgba(124,58,237,0.16) 35%, rgba(7,8,21,0.95) 72%)'
+        }}
+      />
+
+      <div className="relative z-10 flex flex-col items-center justify-center">
+        {/* Intense Center Glow */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -top-10 -right-10 w-36 h-36 rounded-full blur-2xl animate-celebration-pulse"
+          className="absolute w-64 h-64 rounded-full blur-3xl animate-celebration-pulse"
           style={{
-            background: 'radial-gradient(circle, rgba(0, 240, 255, 0.36), rgba(124, 58, 237, 0.22), transparent 70%)'
+            background:
+              'radial-gradient(circle, rgba(251,146,60,0.55), rgba(245,158,11,0.25), transparent 70%)'
           }}
         />
 
-        {/* Floating Sparkle SVG Ribbons */}
-        <svg
+        {/* Rising Spark Embers */}
+        <span
           aria-hidden="true"
-          className="pointer-events-none absolute right-8 top-2 w-16 h-16 opacity-80 animate-sparkle-drift"
-          viewBox="0 0 64 64"
-          fill="none"
+          className="absolute -left-10 bottom-16 text-2xl animate-ember-rise"
         >
-          <path d="M18 14L20 20L26 22L20 24L18 30L16 24L10 22L16 20L18 14Z" fill="#00F0FF" fillOpacity="0.85" />
-          <path d="M46 24L47.5 28.5L52 30L47.5 31.5L46 36L44.5 31.5L40 30L44.5 28.5L46 24Z" fill="#A855F7" fillOpacity="0.9" />
-          <circle cx="34" cy="14" r="2.2" fill="#FBBF24" fillOpacity="0.9" />
-          <circle cx="52" cy="48" r="1.8" fill="#00F0FF" fillOpacity="0.75" />
-        </svg>
+          ✨
+        </span>
+        <span
+          aria-hidden="true"
+          className="absolute -right-10 bottom-14 text-xl animate-ember-rise"
+          style={{ animationDelay: '0.3s' }}
+        >
+          ✨
+        </span>
+        <span
+          aria-hidden="true"
+          className="absolute left-4 bottom-24 text-lg animate-ember-rise"
+          style={{ animationDelay: '0.6s' }}
+        >
+          🔥
+        </span>
 
-        <div className="relative z-10 flex items-start gap-3">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#00F0FF]/25 to-[#7C3AED]/30 border border-[var(--accent)]/40 flex items-center justify-center shrink-0 shadow-[0_0_20px_rgba(0,240,255,0.25)]">
-            {celebration.milestone ? (
-              <Award className="w-5 h-5 text-[var(--warm)]" />
-            ) : (
-              <Flame className="w-5 h-5 text-[var(--accent)]" />
-            )}
-          </div>
-
-          <div className="flex-1 min-w-0 pr-5">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[var(--accent-muted)] text-[var(--accent)] border border-[var(--accent)]/30 inline-flex items-center gap-1">
-                <Sparkles className="w-2.5 h-2.5" />
-                <span>{celebration.streakDays}d Streak</span>
-              </span>
-              {celebration.milestone && (
-                <span className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[var(--warm-muted)] text-[var(--warm)] border border-[var(--warm)]/30">
-                  Milestone
-                </span>
-              )}
-            </div>
-
-            <h4 className="text-sm font-bold text-[var(--text)] mt-1.5 leading-snug">
-              {celebration.title}
-            </h4>
-            <p className="text-xs text-[var(--muted)] mt-0.5 leading-relaxed">
-              {celebration.message}
-            </p>
-          </div>
-
-          <button
-            type="button"
-            onClick={handleClose}
-            aria-label="Dismiss celebration"
-            className="absolute top-0 right-0 p-1 rounded-lg text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] transition-colors"
+        {/* Big Igniting Emoji */}
+        <div className="relative animate-fire-ignite">
+          <span
+            className="block text-[96px] sm:text-[120px] leading-none animate-flame-flicker drop-shadow-[0_0_40px_rgba(251,146,60,0.9)]"
+            role="img"
+            aria-label="Fire streak"
           >
-            <X className="w-4 h-4" />
-          </button>
+            {celebration.milestone ? '🏆' : '🔥'}
+          </span>
+        </div>
+
+        {/* Streak Counter */}
+        <div className="relative mt-6 text-center space-y-1.5">
+          <div className="text-2xl sm:text-3xl font-bold font-mono tracking-tight text-white">
+            {celebration.streakDays}-Day Streak!
+          </div>
+          <div className="text-xs font-mono uppercase tracking-widest text-amber-300/80">
+            CodePulse Daily Spark
+          </div>
         </div>
       </div>
     </div>

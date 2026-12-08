@@ -73,11 +73,6 @@ export const Logo: React.FC<LogoProps> = ({
             <span className={`font-extrabold tracking-tight text-[var(--text)] font-sans ${textSizes[size]}`}>
               CODE<span className="text-[var(--accent)]">PULSE</span>
             </span>
-            {showVersion && (
-              <span className="px-1.5 py-0.5 text-[9px] font-mono uppercase bg-[var(--accent-muted)] text-[var(--accent)] border border-[var(--accent)]/25 rounded font-bold tracking-widest shrink-0">
-                v1.0
-              </span>
-            )}
           </div>
 
           {showSubtitle && (

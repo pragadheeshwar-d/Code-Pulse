@@ -146,7 +146,7 @@ export class AtCoderVerificationAdapter extends BaseVerificationAdapter {
         platform: this.platform,
         username,
         field_checked: this.getExpectedField(),
-        details: `Verification token "${token}" was not found in your AtCoder "Affiliation" field or recent practice_1 submission.`
+        details: 'Verification code was not found in your AtCoder Affiliation or recent practice_1 submission. Save or submit the code before verifying'
       };
     } catch (err: any) {
       return {

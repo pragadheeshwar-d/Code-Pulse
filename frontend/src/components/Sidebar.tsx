@@ -187,8 +187,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="flex flex-col min-h-0 flex-1 overflow-hidden">
             {/* Brand Header */}
             <div
-              className={`px-3.5 py-3.5 border-b border-[var(--border)] flex items-center ${
-                collapsed ? 'justify-center flex-col gap-2' : 'justify-between'
+              className={`border-b border-[var(--border)] flex items-center ${
+                collapsed ? 'px-1.5 py-2.5 justify-center flex-col gap-1.5' : 'px-3.5 py-3.5 justify-between'
               } shrink-0`}
             >
               {collapsed ? (
@@ -224,7 +224,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
 
             {/* Quick Search / Command Palette shortcut trigger */}
-            <div className="p-3 pb-1.5 shrink-0">
+            <div className={`${collapsed ? 'p-1.5 pb-1' : 'p-3 pb-1.5'} shrink-0`}>
               <button
                 onClick={() => {
                   if (onOpenCommandPalette) onOpenCommandPalette();
@@ -235,24 +235,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   collapsed ? 'justify-center px-2 py-2' : 'justify-between px-2.5 py-2'
                 } rounded-xl text-xs text-[var(--muted)] hover:text-[var(--text)] hover:border-[var(--accent)]/40 transition-all shadow-sm`}
               >
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 min-w-0">
                   <Search className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                  {!collapsed && <span className="truncate">Search...</span>}
+                  {!collapsed && <span className="truncate">Jump to page or action...</span>}
                 </div>
-                {!collapsed && <kbd className="text-[10px] shrink-0 font-mono">⌘K</kbd>}
+                {!collapsed && (
+                  <kbd className="text-[10px] shrink-0 font-mono">
+                    {typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform) ? '⌘K' : 'Ctrl+K'}
+                  </kbd>
+                )}
               </button>
             </div>
 
             {/* Scrollable Navigation Sections with Fluid Sliding Active Pill */}
             <div
               ref={navContainerRef}
-              className="relative p-3 space-y-4 overflow-y-auto flex-1 min-h-0 no-scrollbar"
+              className={`relative ${collapsed ? 'px-1.5 py-2 space-y-2' : 'p-3 space-y-4'} overflow-y-auto flex-1 min-h-0 no-scrollbar`}
             >
               {/* Sliding Active Pill */}
               {pillStyle.visible && (
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute left-3 right-3 rounded-xl bg-[var(--primary)] shadow-[0_6px_20px_rgba(79,70,229,0.22)] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] z-0"
+                  className={`pointer-events-none absolute ${collapsed ? 'left-1.5 right-1.5' : 'left-3 right-3'} rounded-xl bg-[var(--primary)] shadow-[0_6px_20px_rgba(79,70,229,0.22)] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] z-0`}
                   style={{
                     top: `${pillStyle.top}px`,
                     height: `${pillStyle.height}px`
@@ -370,38 +374,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
           </div>
 
-          {/* Bottom Section: Streak Card + User Profile */}
-          <div className="p-3 border-t border-[var(--border)] space-y-2 backdrop-blur-xl shrink-0">
-            {!collapsed && loginStreak > 0 && (
-              <button
-                type="button"
-                onClick={onCelebrateStreak}
-                className="liquid-btn glass-pill w-full p-2.5 rounded-xl flex items-center justify-between text-left hover:border-[var(--accent)]/40 transition-all"
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="w-6 h-6 rounded-lg bg-[var(--warm-muted)] text-[var(--warm)] flex items-center justify-center shrink-0">
-                    <Flame className="w-3.5 h-3.5" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-[11px] font-semibold text-[var(--text)] leading-tight tabular-nums">
-                      {loginStreak}-Day Streak
-                    </div>
-                    <div className="text-[10px] text-[var(--muted)] truncate">Tap to celebrate</div>
-                  </div>
-                </div>
-                <Sparkles className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-              </button>
-            )}
+          {/* Bottom Section: User Profile */}
+          <div className={`${collapsed ? 'p-1.5 space-y-1.5' : 'p-3 space-y-2'} border-t border-[var(--border)] backdrop-blur-xl shrink-0`}>
 
             {/* Collapsed quick controls */}
             {collapsed && (
-              <div className="flex flex-col items-center gap-1.5 pb-1">
+              <div className="flex flex-col items-center gap-1">
                 <button
                   type="button"
                   onClick={toggleTheme}
                   aria-label="Toggle theme"
                   title="Toggle Dark / Light theme (D)"
-                  className="liquid-btn elastic-pill glass-pill w-9 h-9 rounded-xl flex items-center justify-center text-[var(--text)]"
+                  className="liquid-btn elastic-pill glass-pill w-8 h-8 rounded-xl flex items-center justify-center text-[var(--text)]"
                 >
                   {isDark ? <Moon className="w-4 h-4 text-[var(--accent)]" /> : <Sun className="w-4 h-4 text-[var(--warm)]" />}
                 </button>
@@ -411,7 +395,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     onClick={onOpenShortcuts}
                     aria-label="Keyboard shortcuts"
                     title="Keyboard shortcuts (?)"
-                    className="liquid-btn elastic-pill glass-pill w-9 h-9 rounded-xl flex items-center justify-center text-[var(--muted)] hover:text-[var(--text)]"
+                    className="liquid-btn elastic-pill glass-pill w-8 h-8 rounded-xl flex items-center justify-center text-[var(--muted)] hover:text-[var(--text)]"
                   >
                     <HelpCircle className="w-4 h-4" />
                   </button>
@@ -574,8 +558,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     <>
       {/* 1. Desktop Persistent Glassy Sidebar V10 */}
       <aside
-        className={`hidden lg:flex shrink-0 overflow-hidden z-20 lg:my-4 lg:ml-4 lg:h-[calc(100%-2rem)] lg:rounded-[28px] lg:border lg:border-[var(--border)] lg:shadow-[var(--glass-shadow)] transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-          isCollapsed ? 'w-[78px]' : 'w-[308px] xl:w-[322px]'
+        className={`hidden lg:flex shrink-0 overflow-hidden z-20 lg:my-4 lg:ml-4 lg:h-[calc(100%-2rem)] lg:border lg:border-[var(--border)] lg:shadow-[var(--glass-shadow)] transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          isCollapsed ? 'w-[62px] lg:rounded-[22px]' : 'w-[308px] xl:w-[322px] lg:rounded-[28px]'
         }`}
       >
         {renderContent(false)}

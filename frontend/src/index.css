@@ -609,6 +609,64 @@ kbd {
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
 }
 
+/* Daily Streak Fire Ignition Animations */
+@keyframes fireIgnite {
+  0% {
+    opacity: 0;
+    transform: scale(0.35) translateY(20px);
+    filter: brightness(0.6) blur(4px);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(1.14) translateY(-4px);
+    filter: brightness(1.35) blur(0px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+    filter: brightness(1) blur(0px);
+  }
+}
+
+@keyframes flameFlicker {
+  0%, 100% {
+    transform: scaleY(1) scaleX(1) rotate(-1deg);
+  }
+  33% {
+    transform: scaleY(1.07) scaleX(0.96) rotate(1.5deg);
+  }
+  66% {
+    transform: scaleY(0.96) scaleX(1.04) rotate(-1.5deg);
+  }
+}
+
+@keyframes emberRise {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.6);
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-42px) scale(1.1);
+  }
+}
+
+.animate-fire-ignite {
+  animation: fireIgnite 0.7s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-flame-flicker {
+  animation: flameFlicker 1.4s ease-in-out infinite;
+  transform-origin: center bottom;
+}
+
+.animate-ember-rise {
+  animation: emberRise 1.8s ease-out infinite;
+}
+
 /* Accessibility: Respect user motion preferences */
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after {

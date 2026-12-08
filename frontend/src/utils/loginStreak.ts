@@ -14,7 +14,7 @@ export interface CheckInResult {
   message: string;
 }
 
-export const STREAK_MILESTONES = [1, 3, 7, 14, 30, 60, 100];
+export const STREAK_MILESTONES = [1, 3, 7, 14, 30, 60, 100, 180, 365, 500];
 
 function getStorageKey(userKey?: string | null): string {
   const safe = (userKey || 'guest').toLowerCase().replace(/[^a-z0-9@._-]/g, '_');
@@ -81,6 +81,9 @@ function saveLoginStreakState(userKey: string | null | undefined, state: LoginSt
 }
 
 function getEncouragingMessage(streak: number, milestone: number | null): string {
+  if (milestone === 500) return '500-day immortal! Extraordinary dedication to daily coding.';
+  if (milestone === 365) return '365-day full year streak! A whole year of daily momentum.';
+  if (milestone === 180) return '180-day half-year streak! Half a year of unstoppable consistency.';
   if (milestone === 100) return '100-day legend! Unstoppable consistency across every session.';
   if (milestone === 60) return '60 days strong! Your daily engineering habit is rock-solid.';
   if (milestone === 30) return '30-day milestone unlocked! A full month of daily momentum.';
