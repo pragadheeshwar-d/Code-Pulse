@@ -1,0 +1,15 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "codepulse-failover-proxy",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-09-28",
+  "triggers": {
+    "crons": ["*/2 * * * *"]
+  },
+  "vars": {
+    "FAILURE_THRESHOLD": "3",
+    "RECOVERY_THRESHOLD": "3",
+    "PROBE_TIMEOUT_MS": "6000",
+    "WAKE_RETRY_DELAY_MS": "3000"
+  }
+}

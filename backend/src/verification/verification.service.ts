@@ -16,7 +16,24 @@ export class VerificationService {
   private syncService = new SyncService();
 
   private static getVerificationSecret(): string {
-    return process.env.VERIFICATION_HMAC_SECRET || process.env.JWT_SECRET || 'codepulse_ownership_verification_default_hmac_secret_2026';
+    const secret =
+      process.env.VERIFICATION_HMAC_SECRET ||
+      process.env.JWT_SECRET ||
+      process.env.BETTER_AUTH_SECRET;
+    if (!secret) {
+      if (process.env.NODE_ENV === 'production') {
+        throw new Error(
+          '[Security Exception] Missing mandatory VERIFICATION_HMAC_SECRET or JWT_SECRET in production runtime.'
+        );
+      }
+      return 'codepulse_ownership_verification_dev_hmac_secret_2026';
+    }
+    if (process.env.NODE_ENV === 'production' && secret.length < 32) {
+      throw new Error(
+        '[Security Exception] VERIFICATION_HMAC_SECRET / JWT_SECRET must be at least 32 characters in production.'
+      );
+    }
+    return secret;
   }
 
   /**

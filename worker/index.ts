@@ -70,7 +70,9 @@ export default {
     const syncService = new SyncService(db);
     
     try {
-      const { results: users } = await db.prepare('SELECT id FROM users').all<{ id: string }>();
+      const { results: users } = await db.prepare(
+        `SELECT DISTINCT user_id as id FROM platform_accounts WHERE connection_status IN ('connected', 'error') AND is_verified = 1`
+      ).all<{ id: string }>();
       
       for (const user of users) {
         try {

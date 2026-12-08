@@ -1,7 +1,9 @@
-import { describe, it, expect, beforeEach, afterAll } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from 'vitest';
 import { createApp } from '../src/app.js';
 import { initializeDatabase } from '../src/db/schema.js';
 import { closeDb, getDb } from '../src/db/database.js';
+
+const realFetch = globalThis.fetch;
 
 describe('Integration Tests: API Endpoints & State Integrity', () => {
   let app: any;
@@ -36,6 +38,10 @@ describe('Integration Tests: API Endpoints & State Integrity', () => {
       db.exec('PRAGMA foreign_keys = ON;');
     } catch {}
     app = createApp();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   afterAll(() => {
@@ -180,6 +186,27 @@ describe('Integration Tests: API Endpoints & State Integrity', () => {
   });
 
   it('persists GitHub handle via POST /api/github/connect and deletes via DELETE /api/github', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.startsWith('https://api.github.com/users/')) {
+        const handle = decodeURIComponent(url.replace('https://api.github.com/users/', ''));
+        return new Response(
+          JSON.stringify({
+            login: handle,
+            html_url: `https://github.com/${handle}`,
+            public_repos: 5,
+            followers: 50,
+            following: 1,
+            public_gists: 0,
+            avatar_url: `https://avatars.githubusercontent.com/${handle}`,
+            bio: null
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return realFetch(input, init);
+    });
+
     const server = app.listen(0);
     const port = server.address().port;
     const authorization = await createSession(port);

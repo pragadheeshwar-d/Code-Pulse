@@ -13,15 +13,9 @@ import {
   LogIn,
   Search,
   X,
-  Rocket,
-  ChevronDown,
-  ChevronRight,
   ChevronLeft,
+  ChevronRight,
   Sparkles,
-  Grid3X3,
-  Briefcase,
-  BookOpen,
-  Library,
   RefreshCw,
   HelpCircle,
   Flame,
@@ -42,12 +36,7 @@ export type NavItem =
   | 'contests'
   | 'activity'
   | 'github'
-  | 'settings'
-  | 'practice-recommendations'
-  | 'practice-patterns'
-  | 'practice-interview'
-  | 'practice-sets'
-  | 'practice-problems';
+  | 'settings';
 
 interface NavSection {
   title: string;
@@ -97,8 +86,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const isDark = theme === 'dark';
   const isLoggedIn = !!user || !!getAuthToken();
   const connectedPlatforms = platforms.filter(p => p.connected);
-  const isPracticeActive = currentTab.startsWith('practice-');
-  const [practiceExpanded, setPracticeExpanded] = useState<boolean>(true);
 
   // Sliding active pill geometry inside the scrollable nav container
   const navContainerRef = useRef<HTMLDivElement | null>(null);
@@ -108,12 +95,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     height: 34,
     visible: false
   });
-
-  useEffect(() => {
-    if (isPracticeActive) {
-      setPracticeExpanded(true);
-    }
-  }, [isPracticeActive]);
 
   const measureActivePill = () => {
     const container = navContainerRef.current;
@@ -140,15 +121,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       cancelAnimationFrame(raf);
       window.clearTimeout(timer);
     };
-  }, [currentTab, practiceExpanded, isCollapsed, connectedPlatforms.length]);
-
-  const practiceSubItems: { id: NavItem; label: string; icon: React.ElementType }[] = [
-    { id: 'practice-recommendations', label: 'Smart Recommendations', icon: Sparkles },
-    { id: 'practice-patterns', label: 'DSA Patterns', icon: Grid3X3 },
-    { id: 'practice-interview', label: 'Interview Prep', icon: Briefcase },
-    { id: 'practice-sets', label: 'Problem Sets', icon: BookOpen },
-    { id: 'practice-problems', label: 'All Problems', icon: Library }
-  ];
+  }, [currentTab, isCollapsed, connectedPlatforms.length]);
 
   const sections: NavSection[] = [
     {
@@ -367,78 +340,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       })}
                     </nav>
                   </div>
-
-                  {/* Expandable Practice Hub */}
-                  {section.title === 'INSIGHTS' && (
-                    <div className="space-y-1 relative z-10">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (collapsed && onToggleCollapse) {
-                            onToggleCollapse();
-                            setPracticeExpanded(true);
-                          } else {
-                            setPracticeExpanded(prev => !prev);
-                          }
-                        }}
-                        aria-expanded={practiceExpanded}
-                        title="Practice Hub"
-                        className={`w-full flex items-center ${
-                          collapsed ? 'justify-center px-2 py-2' : 'gap-2.5 px-2.5 py-1.5'
-                        } rounded-xl text-xs font-medium transition-colors text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] ${
-                          isPracticeActive
-                            ? 'text-[var(--text)] font-semibold bg-[var(--surface-hover)]'
-                            : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)]'
-                        }`}
-                      >
-                        <Rocket
-                          className={`w-4 h-4 shrink-0 transition-colors ${
-                            isPracticeActive ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
-                          }`}
-                        />
-                        {!collapsed && <span className="truncate">Practice Hub</span>}
-                        {!collapsed && (
-                          <span className="ml-auto text-[var(--muted)] shrink-0">
-                            {practiceExpanded ? (
-                              <ChevronDown className="w-3.5 h-3.5" />
-                            ) : (
-                              <ChevronRight className="w-3.5 h-3.5" />
-                            )}
-                          </span>
-                        )}
-                      </button>
-
-                      {practiceExpanded && !collapsed && (
-                        <nav className="pl-3 space-y-0.5 border-l border-[var(--border-subtle)] ml-4">
-                          {practiceSubItems.map(sub => {
-                            const SubIcon = sub.icon;
-                            const isSubActive = currentTab === sub.id;
-                            return (
-                              <button
-                                key={sub.id}
-                                ref={el => {
-                                  itemRefs.current[sub.id] = el;
-                                }}
-                                onClick={() => handleNavClick(sub.id)}
-                                className={`relative w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors duration-200 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] ${
-                                  isSubActive
-                                    ? 'text-[var(--on-primary)] font-semibold'
-                                    : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)]'
-                                }`}
-                              >
-                                <SubIcon
-                                  className={`w-3.5 h-3.5 shrink-0 transition-colors ${
-                                    isSubActive ? 'text-[var(--on-primary)]' : 'text-[var(--muted)]'
-                                  }`}
-                                />
-                                <span className="truncate">{sub.label}</span>
-                              </button>
-                            );
-                          })}
-                        </nav>
-                      )}
-                    </div>
-                  )}
                 </React.Fragment>
               ))}
 

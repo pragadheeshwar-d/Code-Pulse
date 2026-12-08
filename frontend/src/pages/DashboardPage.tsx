@@ -15,7 +15,6 @@ import { MetricCard } from '../components/MetricCard';
 import { ProblemsChart } from '../components/ProblemsChart';
 import { RecentActivityTable } from '../components/RecentActivityTable';
 import { DailyMotivationBanner } from '../components/DailyMotivationBanner';
-import { PracticeHubDashboardSection } from '../components/PracticeHubDashboardSection';
 import { LoginStreakWidget } from '../components/LoginStreakWidget';
 import { LoginStreakState } from '../utils/loginStreak';
 import { NavItem } from '../components/Sidebar';
@@ -26,8 +25,7 @@ import {
   RecentProblem,
   PlatformType,
   Goal,
-  UserProfile,
-  PracticeDashboardSummary
+  UserProfile
 } from '../types';
 
 interface DashboardPageProps {
@@ -40,7 +38,6 @@ interface DashboardPageProps {
   recentProblems: RecentProblem[];
   insights: string[];
   goals?: Goal[];
-  practiceSummary?: PracticeDashboardSummary | null;
   loginStreak?: LoginStreakState;
   onCelebrateStreak?: () => void;
   onSimulateNextDay?: () => void;
@@ -63,7 +60,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   recentProblems,
   insights,
   goals = [],
-  practiceSummary = null,
   loginStreak,
   onCelebrateStreak,
   onSimulateNextDay,
@@ -239,14 +235,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         )}
         </div>
       </div>
-
-      {/* 3.5 Practice Hub Compact Section */}
-      {onNavigate && (
-        <PracticeHubDashboardSection
-          summary={practiceSummary}
-          onNavigate={onNavigate}
-        />
-      )}
 
       {/* 4. Trajectory Chart & Recent Solves Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">

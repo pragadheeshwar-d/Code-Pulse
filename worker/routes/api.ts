@@ -424,7 +424,7 @@ app.get('/sync-logs', async (c) => {
   const userId = c.get('userId');
   const db = c.env.DB;
   const { results } = await db.prepare(
-    'SELECT * FROM sync_logs WHERE user_id = ? ORDER BY started_at DESC LIMIT 50'
+    'SELECT id, user_id, platform, status, started_at, completed_at, error_message FROM sync_logs WHERE user_id = ? ORDER BY started_at DESC LIMIT 50'
   ).bind(userId).all();
   return c.json({ success: true, data: results });
 });

@@ -46,6 +46,14 @@ export interface PracticeRecommendation {
 
 let catalogSeededInIsolate = false;
 let companyMappingsBackfilledInIsolate = false;
+let cachedPatternCatalogStats: {
+  fetchedAt: number;
+  totalUnique: number;
+  byPattern: Map<string, { total_count: number; beginner_count: number; intermediate_count: number; advanced_count: number }>;
+} | null = null;
+let cachedPracticeTopics: { fetchedAt: number; names: string[] } | null = null;
+let cachedPlatformCounts: { fetchedAt: number; counts: Map<string, number> } | null = null;
+const CATALOG_CACHE_TTL_MS = 10 * 60 * 1000;
 
 function normalizeKey(str: string): string {
   return str.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -785,55 +793,142 @@ export class PracticeService {
   async getPatterns(userId: string) {
     await this.ensureCatalogSeeded();
 
-    const syncedExistsSql = `EXISTS (
-      SELECT 1 FROM user_problems up
-      JOIN problems p ON up.problem_id = p.id
-      WHERE up.user_id = ? AND p.platform = pp.platform
-        AND (p.external_problem_id = pp.external_problem_id OR LOWER(p.slug) = LOWER(pp.slug) OR LOWER(p.title) = LOWER(pp.title))
-    )`;
+    // 1. Load or reuse cached catalog-wide pattern counts (non-user-specific)
+    const now = Date.now();
+    if (!cachedPatternCatalogStats || now - cachedPatternCatalogStats.fetchedAt > CATALOG_CACHE_TTL_MS) {
+      const [{ results: aggRows }, globalRow] = await Promise.all([
+        this.db
+          .prepare(
+            `SELECT
+               COALESCE(pm.pattern_slug, pp.pattern_slug) as pattern_slug,
+               COUNT(DISTINCT pp.id) as total_count,
+               SUM(CASE WHEN pp.difficulty = 'Easy' THEN 1 ELSE 0 END) as beginner_count,
+               SUM(CASE WHEN pp.difficulty = 'Medium' THEN 1 ELSE 0 END) as intermediate_count,
+               SUM(CASE WHEN pp.difficulty = 'Hard' THEN 1 ELSE 0 END) as advanced_count
+             FROM practice_problems pp
+             LEFT JOIN problem_patterns pm ON pm.problem_id = pp.id
+             GROUP BY COALESCE(pm.pattern_slug, pp.pattern_slug)`
+          )
+          .all<{
+            pattern_slug: string;
+            total_count: number;
+            beginner_count: number;
+            intermediate_count: number;
+            advanced_count: number;
+          }>(),
+        this.db
+          .prepare(`SELECT COUNT(*) as total_unique FROM practice_problems`)
+          .first<{ total_unique: number }>()
+      ]);
 
-    const [{ results: aggRows }, globalRow] = await Promise.all([
+      cachedPatternCatalogStats = {
+        fetchedAt: now,
+        totalUnique: globalRow?.total_unique || 0,
+        byPattern: new Map(aggRows.map(r => [r.pattern_slug, r]))
+      };
+    }
+
+    // 2. Fetch only this user's manual progress and synced problems
+    const [{ results: manualRows }, { results: syncedRows }] = await Promise.all([
+      this.db
+        .prepare(`SELECT problem_id, status FROM user_practice_progress WHERE user_id = ?`)
+        .bind(userId)
+        .all<{ problem_id: string; status: string }>(),
       this.db
         .prepare(
-          `SELECT
-             COALESCE(pm.pattern_slug, pp.pattern_slug) as pattern_slug,
-             COUNT(DISTINCT pp.id) as total_count,
-             SUM(CASE WHEN pp.difficulty = 'Easy' THEN 1 ELSE 0 END) as beginner_count,
-             SUM(CASE WHEN pp.difficulty = 'Medium' THEN 1 ELSE 0 END) as intermediate_count,
-             SUM(CASE WHEN pp.difficulty = 'Hard' THEN 1 ELSE 0 END) as advanced_count,
-             SUM(CASE WHEN (upp.status = 'solved' OR (COALESCE(upp.status, 'unsolved') != 'revision' AND ${syncedExistsSql})) THEN 1 ELSE 0 END) as solved_count
-           FROM practice_problems pp
-           LEFT JOIN problem_patterns pm ON pm.problem_id = pp.id
-           LEFT JOIN user_practice_progress upp ON upp.problem_id = pp.id AND upp.user_id = ?
-           GROUP BY COALESCE(pm.pattern_slug, pp.pattern_slug)`
+          `SELECT p.platform, p.external_problem_id, p.slug, p.title
+           FROM user_problems up
+           JOIN problems p ON up.problem_id = p.id
+           WHERE up.user_id = ?`
         )
-        .bind(userId, userId)
-        .all<{
-          pattern_slug: string;
-          total_count: number;
-          beginner_count: number;
-          intermediate_count: number;
-          advanced_count: number;
-          solved_count: number;
-        }>(),
-      this.db
-        .prepare(
-          `SELECT
-             COUNT(*) as total_unique,
-             SUM(CASE WHEN (upp.status = 'solved' OR (COALESCE(upp.status, 'unsolved') != 'revision' AND ${syncedExistsSql})) THEN 1 ELSE 0 END) as total_solved
-           FROM practice_problems pp
-           LEFT JOIN user_practice_progress upp ON upp.problem_id = pp.id AND upp.user_id = ?`
-        )
-        .bind(userId, userId)
-        .first<{ total_unique: number; total_solved: number }>()
+        .bind(userId)
+        .all<{ platform: string; external_problem_id: string; slug: string | null; title: string }>()
     ]);
 
-    const aggMap = new Map(aggRows.map(r => [r.pattern_slug, r]));
+    const revisionIds = new Set(manualRows.filter(r => r.status === 'revision').map(r => r.problem_id));
+    const solvedProblemIds = new Set(manualRows.filter(r => r.status === 'solved').map(r => r.problem_id));
+
+    // Match synced problems against practice_problems using indexed lookups in chunks
+    if (syncedRows.length > 0) {
+      const extIds = Array.from(new Set(syncedRows.map(r => r.external_problem_id).filter(Boolean)));
+      const slugs = Array.from(new Set(syncedRows.map(r => r.slug?.toLowerCase()).filter(Boolean) as string[]));
+      const syncedKeys = new Set<string>();
+      const syncedSlugs = new Set<string>();
+      const syncedTitles = new Set<string>();
+      for (const sr of syncedRows) {
+        syncedKeys.add(`${sr.platform}:${sr.external_problem_id}`.toLowerCase());
+        if (sr.slug) syncedSlugs.add(`${sr.platform}:${sr.slug.toLowerCase()}`);
+        if (sr.title) syncedTitles.add(`${sr.platform}:${sr.title.toLowerCase()}`);
+      }
+
+      const matchedCandidateIds = new Set<string>();
+      for (let i = 0; i < extIds.length; i += 60) {
+        const chunk = extIds.slice(i, i + 60);
+        const placeholders = chunk.map(() => '?').join(', ');
+        const { results } = await this.db
+          .prepare(`SELECT id, platform, external_problem_id FROM practice_problems WHERE external_problem_id IN (${placeholders})`)
+          .bind(...chunk)
+          .all<{ id: string; platform: string; external_problem_id: string }>();
+        for (const r of results) {
+          if (syncedKeys.has(`${r.platform}:${r.external_problem_id}`.toLowerCase())) {
+            matchedCandidateIds.add(r.id);
+          }
+        }
+      }
+
+      for (let i = 0; i < slugs.length; i += 60) {
+        const chunk = slugs.slice(i, i + 60);
+        const placeholders = chunk.map(() => '?').join(', ');
+        const { results } = await this.db
+          .prepare(`SELECT id, platform, slug FROM practice_problems WHERE LOWER(slug) IN (${placeholders})`)
+          .bind(...chunk)
+          .all<{ id: string; platform: string; slug: string | null }>();
+        for (const r of results) {
+          if (r.slug && syncedSlugs.has(`${r.platform}:${r.slug.toLowerCase()}`)) {
+            matchedCandidateIds.add(r.id);
+          }
+        }
+      }
+
+      // Also check static PRACTICE_PROBLEMS for title matches (0 DB reads)
+      for (const prob of PRACTICE_PROBLEMS) {
+        if (syncedTitles.has(`${prob.platform}:${prob.title.toLowerCase()}`)) {
+          matchedCandidateIds.add(prob.id);
+        }
+      }
+
+      for (const id of matchedCandidateIds) {
+        if (!revisionIds.has(id)) {
+          solvedProblemIds.add(id);
+        }
+      }
+    }
+
+    // 3. Map solved problem IDs to their pattern_slugs
+    const solvedByPattern = new Map<string, Set<string>>();
+    const allSolvedIds = Array.from(solvedProblemIds);
+    for (let i = 0; i < allSolvedIds.length; i += 60) {
+      const chunk = allSolvedIds.slice(i, i + 60);
+      const placeholders = chunk.map(() => '?').join(', ');
+      const { results } = await this.db
+        .prepare(
+          `SELECT pp.id, COALESCE(pm.pattern_slug, pp.pattern_slug) as pattern_slug
+           FROM practice_problems pp
+           LEFT JOIN problem_patterns pm ON pm.problem_id = pp.id
+           WHERE pp.id IN (${placeholders})`
+        )
+        .bind(...chunk)
+        .all<{ id: string; pattern_slug: string }>();
+      for (const r of results) {
+        if (!solvedByPattern.has(r.pattern_slug)) solvedByPattern.set(r.pattern_slug, new Set());
+        solvedByPattern.get(r.pattern_slug)!.add(r.id);
+      }
+    }
 
     const patterns = PRACTICE_PATTERNS.map(pat => {
-      const agg = aggMap.get(pat.slug);
+      const agg = cachedPatternCatalogStats!.byPattern.get(pat.slug);
       const totalCount = agg?.total_count || 0;
-      const solvedCount = agg?.solved_count || 0;
+      const solvedCount = solvedByPattern.get(pat.slug)?.size || 0;
       return {
         ...pat,
         solvedCount,
@@ -845,11 +940,14 @@ export class PracticeService {
       };
     });
 
+    const totalIndexedUniqueProblems = cachedPatternCatalogStats!.totalUnique;
+    const totalVerifiedSolved = solvedProblemIds.size;
+
     return {
       summary: {
-        totalIndexedUniqueProblems: globalRow?.total_unique || 0,
-        totalVerifiedSolved: globalRow?.total_solved || 0,
-        totalUnsolved: Math.max(0, (globalRow?.total_unique || 0) - (globalRow?.total_solved || 0)),
+        totalIndexedUniqueProblems,
+        totalVerifiedSolved,
+        totalUnsolved: Math.max(0, totalIndexedUniqueProblems - totalVerifiedSolved),
         totalPatterns: patterns.length
       },
       patterns
@@ -871,7 +969,15 @@ export class PracticeService {
   ) {
     await this.ensureCatalogSeeded();
 
-    const conditions: string[] = ['(pm.pattern_slug = ? OR pp.pattern_slug = ?)'];
+    // Drive from indexed UNION of practice_problems(pattern_slug) and problem_patterns(pattern_slug)
+    // to avoid scanning all of practice_problems while preserving 1 row per problem.
+    const conditions: string[] = [
+      `pp.id IN (
+        SELECT id FROM practice_problems WHERE pattern_slug = ?
+        UNION
+        SELECT problem_id FROM problem_patterns WHERE pattern_slug = ?
+      )`
+    ];
     const params: any[] = [patternSlug, patternSlug];
 
     if (filters.platform && filters.platform !== 'all') {
@@ -895,7 +1001,8 @@ export class PracticeService {
         AND (p.external_problem_id = pp.external_problem_id OR LOWER(p.slug) = LOWER(pp.slug) OR LOWER(p.title) = LOWER(pp.title))
     )`;
 
-    if (filters.status && filters.status !== 'all') {
+    const needsProgressInCount = Boolean(filters.status && filters.status !== 'all');
+    if (needsProgressInCount) {
       if (filters.status === 'solved') {
         conditions.push(`(upp.status = 'solved' OR ${syncedExistsSql})`);
         params.push(userId);
@@ -921,36 +1028,40 @@ export class PracticeService {
     const limit = Math.min(100, Math.max(1, filters.limit || 20));
     const offset = (page - 1) * limit;
 
-    const countRow = await this.db
-      .prepare(
-        `SELECT COUNT(DISTINCT pp.id) as total
+    // user_practice_progress has UNIQUE(user_id, problem_id), so COUNT(*) is exact without DISTINCT.
+    const countSql = needsProgressInCount
+      ? `SELECT COUNT(*) as total
          FROM practice_problems pp
-         LEFT JOIN problem_patterns pm ON pm.problem_id = pp.id
          LEFT JOIN user_practice_progress upp ON upp.problem_id = pp.id AND upp.user_id = ?
          ${whereClause}`
-      )
-      .bind(userId, ...params)
-      .first<{ total: number }>();
+      : `SELECT COUNT(*) as total
+         FROM practice_problems pp
+         ${whereClause}`;
+
+    const countBindParams = needsProgressInCount ? [userId, ...params] : params;
+
+    const [countRow, { results: rows }] = await Promise.all([
+      this.db.prepare(countSql).bind(...countBindParams).first<{ total: number }>(),
+      this.db
+        .prepare(
+          `SELECT pp.id, pp.canonical_key, pp.platform, pp.external_problem_id, pp.title, pp.slug,
+                  pp.url, pp.difficulty, pp.topic, pp.pattern_slug, pp.company_tags, pp.source_attribution,
+                  upp.status as manual_status,
+                  upp.solved_at as manual_solved_at,
+                  upp.last_practiced_at as manual_last_practiced_at,
+                  CASE WHEN ${syncedExistsSql} THEN 1 ELSE 0 END as is_synced_solved
+           FROM practice_problems pp
+           LEFT JOIN user_practice_progress upp ON upp.problem_id = pp.id AND upp.user_id = ?
+           ${whereClause}
+           ORDER BY ${orderBy}
+           LIMIT ? OFFSET ?`
+        )
+        .bind(userId, userId, ...params, limit, offset)
+        .all<any>()
+    ]);
 
     const total = countRow?.total || 0;
     const totalPages = Math.max(1, Math.ceil(total / limit));
-
-    const { results: rows } = await this.db
-      .prepare(
-        `SELECT DISTINCT pp.*,
-                upp.status as manual_status,
-                upp.solved_at as manual_solved_at,
-                upp.last_practiced_at as manual_last_practiced_at,
-                CASE WHEN ${syncedExistsSql} THEN 1 ELSE 0 END as is_synced_solved
-         FROM practice_problems pp
-         LEFT JOIN problem_patterns pm ON pm.problem_id = pp.id
-         LEFT JOIN user_practice_progress upp ON upp.problem_id = pp.id AND upp.user_id = ?
-         ${whereClause}
-         ORDER BY ${orderBy}
-         LIMIT ? OFFSET ?`
-      )
-      .bind(userId, userId, ...params, limit, offset)
-      .all<any>();
 
     const items: EnrichedPracticeProblem[] = rows.map(r => {
       let companyTags: string[] = [];
@@ -1046,36 +1157,33 @@ export class PracticeService {
     }
     if (col.slug === 'frequently-practiced-interview') {
       return {
-        sql: 'EXISTS (SELECT 1 FROM problem_companies pc2 WHERE pc2.problem_id = pp.id)',
+        sql: 'pp.id IN (SELECT problem_id FROM problem_companies)',
         params: []
       };
     }
     if (col.slug === 'service-based-companies') {
       return {
-        sql: `EXISTS (
-          SELECT 1 FROM problem_companies pc2
-          WHERE pc2.problem_id = pp.id
-            AND pc2.company_slug IN ('tcs-nqt', 'infosys', 'accenture', 'cognizant', 'wipro', 'capgemini', 'hcl', 'tech-mahindra')
+        sql: `pp.id IN (
+          SELECT problem_id FROM problem_companies
+          WHERE company_slug IN ('tcs-nqt', 'infosys', 'accenture', 'cognizant', 'wipro', 'capgemini', 'hcl', 'tech-mahindra')
         )`,
         params: []
       };
     }
     if (col.slug === 'product-based-companies') {
       return {
-        sql: `EXISTS (
-          SELECT 1 FROM problem_companies pc2
-          WHERE pc2.problem_id = pp.id
-            AND pc2.company_slug IN ('amazon-sde', 'google', 'microsoft', 'adobe', 'oracle', 'walmart', 'atlassian', 'flipkart', 'uber', 'salesforce', 'zoho')
+        sql: `pp.id IN (
+          SELECT problem_id FROM problem_companies
+          WHERE company_slug IN ('amazon-sde', 'google', 'microsoft', 'adobe', 'oracle', 'walmart', 'atlassian', 'flipkart', 'uber', 'salesforce', 'zoho')
         )`,
         params: []
       };
     }
     if (col.slug === 'startup-interviews') {
       return {
-        sql: `EXISTS (
-          SELECT 1 FROM problem_companies pc2
-          WHERE pc2.problem_id = pp.id
-            AND pc2.company_slug IN ('flipkart', 'uber', 'atlassian', 'zoho', 'startup')
+        sql: `pp.id IN (
+          SELECT problem_id FROM problem_companies
+          WHERE company_slug IN ('flipkart', 'uber', 'atlassian', 'zoho', 'startup')
         )`,
         params: []
       };
@@ -1570,7 +1678,8 @@ export class PracticeService {
         AND (p.external_problem_id = pp.external_problem_id OR LOWER(p.slug) = LOWER(pp.slug) OR LOWER(p.title) = LOWER(pp.title))
     )`;
 
-    if (filters.status && filters.status !== 'all') {
+    const needsProgressInCount = Boolean(filters.status && filters.status !== 'all');
+    if (needsProgressInCount) {
       if (filters.status === 'solved') {
         conditions.push(`(upp.status = 'solved' OR ${syncedExistsSql})`);
         params.push(userId);
@@ -1603,25 +1712,34 @@ export class PracticeService {
     const limit = Math.min(100, Math.max(1, filters.limit || 20));
     const offset = (page - 1) * limit;
 
-    const countRow = await this.db
-      .prepare(
-        `SELECT COUNT(DISTINCT pp.id) as total
-         FROM practice_problems pp
-         ${pcpJoinSql}
-         ${joinSql}
-         LEFT JOIN user_practice_progress upp ON upp.problem_id = pp.id AND upp.user_id = ?
-         ${whereClause}`
-      )
-      .bind(...pcpParams, ...joinParams, userId, ...params)
-      .first<{ total: number }>();
+    // pcp (UNIQUE(collection_id, problem_id)), pc (UNIQUE(problem_id, company_slug)), and upp (UNIQUE(user_id, problem_id))
+    // each match at most 1 row per practice_problems row, so COUNT(*) and SELECT without DISTINCT are exact.
+    const countUppJoin = needsProgressInCount
+      ? 'LEFT JOIN user_practice_progress upp ON upp.problem_id = pp.id AND upp.user_id = ?'
+      : '';
+    const countBindParams = needsProgressInCount
+      ? [...pcpParams, ...joinParams, userId, ...params]
+      : [...pcpParams, ...joinParams, ...params];
 
-    const total = countRow?.total || 0;
-    const totalPages = Math.max(1, Math.ceil(total / limit));
+    const nowTs = Date.now();
+    const needTopicsFetch = !cachedPracticeTopics || nowTs - cachedPracticeTopics.fetchedAt > CATALOG_CACHE_TTL_MS;
 
-    const [{ results: rows }, { results: topicRows }] = await Promise.all([
+    const [countRow, { results: rows }, topicQueryRes] = await Promise.all([
       this.db
         .prepare(
-          `SELECT DISTINCT pp.*,
+          `SELECT COUNT(*) as total
+           FROM practice_problems pp
+           ${pcpJoinSql}
+           ${joinSql}
+           ${countUppJoin}
+           ${whereClause}`
+        )
+        .bind(...countBindParams)
+        .first<{ total: number }>(),
+      this.db
+        .prepare(
+          `SELECT pp.id, pp.canonical_key, pp.platform, pp.external_problem_id, pp.title, pp.slug,
+                  pp.url, pp.difficulty, pp.topic, pp.pattern_slug, pp.company_tags, pp.source_attribution,
                   pcp.section_name as section_name,
                   pcp.step_number as step_number,
                   pc.classification as company_classification,
@@ -1641,8 +1759,20 @@ export class PracticeService {
         )
         .bind(userId, ...pcpParams, ...joinParams, userId, ...params, limit, offset)
         .all<any>(),
-      this.db.prepare('SELECT name FROM practice_topics ORDER BY name ASC').all<{ name: string }>()
+      needTopicsFetch
+        ? this.db.prepare('SELECT name FROM practice_topics ORDER BY name ASC').all<{ name: string }>()
+        : Promise.resolve(null)
     ]);
+
+    if (topicQueryRes) {
+      cachedPracticeTopics = {
+        fetchedAt: nowTs,
+        names: topicQueryRes.results.map(t => t.name)
+      };
+    }
+
+    const total = countRow?.total || 0;
+    const totalPages = Math.max(1, Math.ceil(total / limit));
 
     const items = rows.map(r => {
       let companyTags: string[] = [];
@@ -1685,7 +1815,7 @@ export class PracticeService {
       items,
       pagination: { page, limit, total, totalPages },
       facets: {
-        topics: topicRows.map(t => t.name),
+        topics: cachedPracticeTopics!.names,
         patterns: PRACTICE_PATTERNS.map(p => ({ slug: p.slug, name: p.name }))
       }
     };
@@ -1755,7 +1885,8 @@ export class PracticeService {
       WHERE up.user_id = ? AND p.platform = pp.platform AND (p.external_problem_id = pp.external_problem_id OR LOWER(p.slug) = LOWER(pp.slug) OR LOWER(p.title) = LOWER(pp.title))
     )`;
 
-    if (filters.status && filters.status !== 'all') {
+    const needsProgressInCount = Boolean(filters.status && filters.status !== 'all');
+    if (needsProgressInCount) {
       if (filters.status === 'solved') {
         conditions.push(`(upp.status = 'solved' OR ${syncedExistsSql})`);
         params.push(userId);
@@ -1774,35 +1905,62 @@ export class PracticeService {
     const limit = Math.min(100, Math.max(1, filters.limit || 25));
     const offset = (page - 1) * limit;
 
-    const countRow = await this.db
-      .prepare(
-        `SELECT COUNT(*) as total
+    const countSql = needsProgressInCount
+      ? `SELECT COUNT(*) as total
          FROM practice_problems pp
          LEFT JOIN user_practice_progress upp ON upp.problem_id = pp.id AND upp.user_id = ?
          ${whereClause}`
-      )
-      .bind(userId, ...params)
-      .first<{ total: number }>();
+      : `SELECT COUNT(*) as total
+         FROM practice_problems pp
+         ${whereClause}`;
+    const countBindParams = needsProgressInCount ? [userId, ...params] : params;
+
+    const nowTs = Date.now();
+    const needPlatformCounts = !cachedPlatformCounts || nowTs - cachedPlatformCounts.fetchedAt > CATALOG_CACHE_TTL_MS;
+    const needTopicsFetch = !cachedPracticeTopics || nowTs - cachedPracticeTopics.fetchedAt > CATALOG_CACHE_TTL_MS;
+
+    const [countRow, { results: rows }, platQueryRes, topicQueryRes] = await Promise.all([
+      this.db.prepare(countSql).bind(...countBindParams).first<{ total: number }>(),
+      this.db
+        .prepare(
+          `SELECT pp.id, pp.canonical_key, pp.platform, pp.external_problem_id, pp.title, pp.slug,
+                  pp.url, pp.difficulty, pp.topic, pp.topic_tags, pp.pattern_slug, pp.company_tags, pp.source_attribution,
+                  upp.status as manual_status,
+                  upp.source as manual_source,
+                  upp.solved_at as manual_solved_at,
+                  upp.last_practiced_at as manual_last_practiced_at,
+                  CASE WHEN ${syncedExistsSql} THEN 1 ELSE 0 END as is_synced_solved
+           FROM practice_problems pp
+           LEFT JOIN user_practice_progress upp ON upp.problem_id = pp.id AND upp.user_id = ?
+           ${whereClause}
+           ORDER BY pp.created_at DESC, pp.title ASC
+           LIMIT ? OFFSET ?`
+        )
+        .bind(userId, userId, ...params, limit, offset)
+        .all<any>(),
+      needPlatformCounts
+        ? this.db.prepare('SELECT platform as slug, COUNT(*) as count FROM practice_problems GROUP BY platform').all<{ slug: string; count: number }>()
+        : Promise.resolve(null),
+      needTopicsFetch
+        ? this.db.prepare('SELECT name FROM practice_topics ORDER BY name ASC').all<{ name: string }>()
+        : Promise.resolve(null)
+    ]);
+
+    if (platQueryRes) {
+      cachedPlatformCounts = {
+        fetchedAt: nowTs,
+        counts: new Map(platQueryRes.results.map(p => [p.slug, p.count]))
+      };
+    }
+    if (topicQueryRes) {
+      cachedPracticeTopics = {
+        fetchedAt: nowTs,
+        names: topicQueryRes.results.map(t => t.name)
+      };
+    }
 
     const total = countRow?.total || 0;
     const totalPages = Math.max(1, Math.ceil(total / limit));
-
-    const { results: rows } = await this.db
-      .prepare(
-        `SELECT pp.*,
-                upp.status as manual_status,
-                upp.source as manual_source,
-                upp.solved_at as manual_solved_at,
-                upp.last_practiced_at as manual_last_practiced_at,
-                CASE WHEN ${syncedExistsSql} THEN 1 ELSE 0 END as is_synced_solved
-         FROM practice_problems pp
-         LEFT JOIN user_practice_progress upp ON upp.problem_id = pp.id AND upp.user_id = ?
-         ${whereClause}
-         ORDER BY pp.created_at DESC, pp.title ASC
-         LIMIT ? OFFSET ?`
-      )
-      .bind(userId, userId, ...params, limit, offset)
-      .all<any>();
 
     const items: EnrichedPracticeProblem[] = rows.map(r => {
       let companyTags: string[] = [];
@@ -1845,18 +2003,13 @@ export class PracticeService {
       } as any;
     });
 
-    const [{ results: platRows }, { results: topicRows }] = await Promise.all([
-      this.db.prepare('SELECT platform as slug, COUNT(*) as count FROM practice_problems GROUP BY platform').all<{ slug: string; count: number }>(),
-      this.db.prepare('SELECT name FROM practice_topics ORDER BY name ASC').all<{ name: string }>()
-    ]);
-
-    const platCountMap = new Map(platRows.map(p => [p.slug, p.count]));
+    const platCountMap = cachedPlatformCounts!.counts;
     const platforms = PRACTICE_PLATFORMS.map(pl => ({
       slug: pl.slug,
       name: pl.name,
       count: platCountMap.get(pl.slug) || 0
     }));
-    const topics = topicRows.map(t => t.name);
+    const topics = cachedPracticeTopics!.names;
     const companies = Array.from(new Set(PRACTICE_PROBLEMS.flatMap(p => p.company_tags))).sort();
 
     return {
@@ -1909,17 +2062,17 @@ export class PracticeService {
   }
 
   async getDashboardSummary(userId: string) {
-    const [recData, patternsRes, interviewCols, problemSets] = await Promise.all([
+    const [recData, patternsRes] = await Promise.all([
       this.getRecommendations(userId),
-      this.getPatterns(userId),
-      this.getCollections(userId, 'interview'),
-      this.getCollections(userId, 'problem_set')
+      this.getPatterns(userId)
     ]);
 
     const { summary, patterns } = patternsRes;
     const topRec = recData.recommendations[0] || null;
     const totalPatternSolved = summary.totalVerifiedSolved;
     const totalPatternProblems = summary.totalIndexedUniqueProblems;
+    const interviewCount = PRACTICE_COLLECTIONS.filter(c => c.collection_type === 'interview').length;
+    const problemSetCount = PRACTICE_COLLECTIONS.filter(c => c.collection_type === 'problem_set').length;
 
     return {
       historyStatus: recData.historyStatus,
@@ -1937,11 +2090,11 @@ export class PracticeService {
           totalPatternProblems > 0 ? Math.round((totalPatternSolved / totalPatternProblems) * 100) : 0
       },
       interviewSummary: {
-        totalCollections: interviewCols.length,
+        totalCollections: interviewCount,
         featuredCompanies: ['TCS NQT', 'Infosys', 'Amazon SDE', 'Google', 'Microsoft', 'Zoho']
       },
       problemSetsSummary: {
-        totalSets: problemSets.length,
+        totalSets: problemSetCount,
         plans: ['30-Day DSA', '60-Day Placement', '90-Day Interview']
       },
       allProblemsSummary: {

@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { resolveAuth, requireAuth } from '../middleware/auth';
 import { AnalyticsService } from '../services/analytics';
 import { PlatformService } from '../services/platform';
+import { fetchWorkerGitHubUserProfile } from '../services/github';
 import type { AppEnv } from '../types';
 
 const app = new Hono<AppEnv>();
@@ -138,45 +139,36 @@ app.get('/github', async (c) => {
     });
   }
 
-  try {
-    const ghRes = await fetch(`https://api.github.com/users/${encodeURIComponent(username)}`, {
-      headers: {
-        'User-Agent': 'CodePulse-App',
-        'Accept': 'application/vnd.github.v3+json'
-      }
-    });
-
-    if (!ghRes.ok) {
-      return c.json({
-        success: true,
-        data: {
-          configured: true,
-          username,
-          connected: false,
-          error: `GitHub user ${username} not found (${ghRes.status})`
-        }
-      });
-    }
-
-    const ghData = (await ghRes.json()) as any;
+  const ghResult = await fetchWorkerGitHubUserProfile(username);
+  if (!ghResult.ok) {
     return c.json({
       success: true,
       data: {
         configured: true,
-        connected: true,
-        username: ghData.login,
-        profile_url: ghData.html_url,
-        public_repos: ghData.public_repos,
-        followers: ghData.followers,
-        following: ghData.following,
-        public_gists: ghData.public_gists,
-        avatar_url: ghData.avatar_url,
-        bio: ghData.bio
+        username,
+        connected: false,
+        error: ghResult.error,
+        code: ghResult.code
       }
     });
-  } catch (err: any) {
-    return c.json({ success: false, error: err.message }, 500);
   }
+
+  const ghData = ghResult.data;
+  return c.json({
+    success: true,
+    data: {
+      configured: true,
+      connected: true,
+      username: ghData.login,
+      profile_url: ghData.html_url,
+      public_repos: ghData.public_repos,
+      followers: ghData.followers,
+      following: ghData.following,
+      public_gists: ghData.public_gists,
+      avatar_url: ghData.avatar_url,
+      bio: ghData.bio
+    }
+  });
 });
 
 app.post('/github/connect', requireAuth, async (c) => {
@@ -190,18 +182,19 @@ app.post('/github/connect', requireAuth, async (c) => {
 
   const cleanUsername = username.trim().replace(/^@+/, '');
   try {
-    const ghRes = await fetch(`https://api.github.com/users/${encodeURIComponent(cleanUsername)}`, {
-      headers: {
-        'User-Agent': 'CodePulse-App',
-        'Accept': 'application/vnd.github.v3+json'
+    const ghResult = await fetchWorkerGitHubUserProfile(cleanUsername);
+    if (!ghResult.ok) {
+      if (ghResult.retryAfterSeconds !== undefined) {
+        c.header('Retry-After', String(ghResult.retryAfterSeconds));
       }
-    });
-
-    if (!ghRes.ok) {
-      return c.json({ success: false, error: `GitHub user "${cleanUsername}" not found` }, 404);
+      return c.json({
+        success: false,
+        error: ghResult.error,
+        code: ghResult.code
+      }, ghResult.httpStatus);
     }
 
-    const ghData = (await ghRes.json()) as any;
+    const ghData = ghResult.data;
     const now = new Date().toISOString();
     const accountId = `pa_github_${userId}`;
     const profileUrl = ghData.html_url || `https://github.com/${cleanUsername}`;

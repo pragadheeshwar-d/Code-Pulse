@@ -1,16 +1,16 @@
 import { DatabaseSync } from 'node:sqlite';
 import path from 'path';
 import fs from 'fs';
-import { fileURLToPath } from 'url';
+import { openTursoReplica, syncTursoReplica } from './turso.js';
 
 let dbInstance: DatabaseSync | null = null;
 
 export function getDbPath(): string {
   if (process.env.DATABASE_PATH) {
-    const customPath = path.resolve(process.cwd(), process.env.DATABASE_PATH);
-    if (fs.existsSync(customPath)) {
-      return customPath;
+    if (process.env.DATABASE_PATH === ':memory:') {
+      return ':memory:';
     }
+    return path.resolve(process.cwd(), process.env.DATABASE_PATH);
   }
   // If running from repo root and backend/data/codetrack.sqlite exists, prefer it
   const backendDb = path.resolve(process.cwd(), 'backend', 'data', 'codetrack.sqlite');
@@ -26,14 +26,31 @@ export function getDbPath(): string {
 
 export function getDb(): DatabaseSync {
   if (!dbInstance) {
-    const dbPath = process.env.DATABASE_PATH || getDbPath();
-    dbInstance = new DatabaseSync(dbPath);
+    const dbPath = getDbPath();
+    if (dbPath !== ':memory:') {
+      const parentDir = path.dirname(dbPath);
+      if (!fs.existsSync(parentDir)) {
+        fs.mkdirSync(parentDir, { recursive: true });
+      }
+    }
+    if (process.env.TURSO_DATABASE_URL && dbPath !== ':memory:') {
+      dbInstance = openTursoReplica(dbPath) as unknown as DatabaseSync;
+      console.log(`[DB] Connected Turso libSQL embedded replica at ${dbPath}`);
+    } else {
+      dbInstance = new DatabaseSync(dbPath);
+    }
     // Enable WAL mode, foreign keys, and busy timeout for concurrency
     dbInstance.exec('PRAGMA journal_mode = WAL;');
     dbInstance.exec('PRAGMA foreign_keys = ON;');
     dbInstance.exec('PRAGMA busy_timeout = 10000;');
   }
   return dbInstance;
+}
+
+export async function syncDbIfSupported(): Promise<void> {
+  if (dbInstance) {
+    await syncTursoReplica(dbInstance);
+  }
 }
 
 export function closeDb(): void {

@@ -48,7 +48,9 @@ export class SyncService {
       `).bind(account.id).run();
 
       const prevSnapshot = await this.db.prepare(`
-        SELECT * FROM stat_snapshots WHERE platform_account_id = ? ORDER BY recorded_at DESC LIMIT 1
+        SELECT total_solved, easy_solved, medium_solved, hard_solved, rating, highest_rating,
+               accuracy, longest_streak, total_submissions, active_days, accepted_submissions
+        FROM stat_snapshots WHERE platform_account_id = ? ORDER BY recorded_at DESC LIMIT 1
       `).bind(account.id).first<any>();
 
       const collector = getCollector(platform);
@@ -58,8 +60,29 @@ export class SyncService {
       });
 
       const MAX_BATCH_SIZE = 50;
+      const existingProblemExtIds = new Set<string>();
+      if (isIncremental && data.recent_problems.length > 0) {
+        const extIds = Array.from(new Set(data.recent_problems.map(p => p.external_id).filter(Boolean)));
+        for (let i = 0; i < extIds.length; i += 60) {
+          const chunk = extIds.slice(i, i + 60);
+          const placeholders = chunk.map(() => '?').join(', ');
+          const { results: existingRows } = await this.db.prepare(`
+            SELECT p.external_problem_id
+            FROM user_problems up
+            JOIN problems p ON p.id = up.problem_id
+            WHERE up.user_id = ? AND p.platform = ? AND p.external_problem_id IN (${placeholders})
+          `).bind(userId, platform, ...chunk).all<{ external_problem_id: string }>();
+          for (const r of existingRows) {
+            existingProblemExtIds.add(r.external_problem_id);
+          }
+        }
+      }
+
       const problemStmts = [];
       for (const p of data.recent_problems) {
+        if (isIncremental && existingProblemExtIds.has(p.external_id)) {
+          continue;
+        }
         const problemId = `${platform}_${p.external_id}`;
         problemStmts.push(this.db.prepare(`
           INSERT INTO problems (id, platform, external_problem_id, title, slug, url, difficulty, topic, created_at)

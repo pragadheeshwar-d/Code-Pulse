@@ -373,6 +373,8 @@ export async function initializeDatabase(db: D1Database): Promise<void> {
       updated_at TEXT NOT NULL
     )`,
     `CREATE INDEX IF NOT EXISTS idx_practice_problems_platform ON practice_problems(platform)`,
+    `CREATE INDEX IF NOT EXISTS idx_practice_problems_ext_id ON practice_problems(external_problem_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_practice_problems_lower_slug ON practice_problems(LOWER(slug))`,
     `CREATE INDEX IF NOT EXISTS idx_practice_problems_pattern ON practice_problems(pattern_slug)`,
     `CREATE INDEX IF NOT EXISTS idx_practice_problems_difficulty ON practice_problems(difficulty)`,
     `CREATE INDEX IF NOT EXISTS idx_practice_problems_topic ON practice_problems(topic)`,
@@ -429,7 +431,12 @@ export async function initializeDatabase(db: D1Database): Promise<void> {
     )`,
     `CREATE INDEX IF NOT EXISTS idx_problem_companies_slug ON problem_companies(company_slug)`,
     `CREATE INDEX IF NOT EXISTS idx_problem_companies_problem ON problem_companies(problem_id)`,
-    `CREATE INDEX IF NOT EXISTS idx_problem_companies_class ON problem_companies(company_slug, classification)`
+    `CREATE INDEX IF NOT EXISTS idx_problem_companies_class ON problem_companies(company_slug, classification)`,
+    `CREATE INDEX IF NOT EXISTS idx_stat_snapshots_user_platform_rec ON stat_snapshots(user_id, platform, recorded_at DESC)`,
+    `CREATE INDEX IF NOT EXISTS idx_stat_snapshots_account_rec ON stat_snapshots(platform_account_id, recorded_at DESC)`,
+    `CREATE INDEX IF NOT EXISTS idx_activity_records_user_platform_date ON activity_records(user_id, platform, activity_date)`,
+    `CREATE INDEX IF NOT EXISTS idx_platform_accounts_user_status ON platform_accounts(user_id, connection_status)`,
+    `CREATE INDEX IF NOT EXISTS idx_user_problems_user_problem ON user_problems(user_id, problem_id)`
   ];
 
   await db.batch(statements.map(sql => db.prepare(sql)));

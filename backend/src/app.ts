@@ -21,21 +21,29 @@ export function createApp() {
   // 1. Security Headers via Helmet
   app.use(
     helmet({
-      contentSecurityPolicy: false, // Managed by Cloudflare CDN headers in production
-      crossOriginEmbedderPolicy: false
+      contentSecurityPolicy: false, // Managed by reverse proxy / CDN headers in production
+      crossOriginEmbedderPolicy: false,
+      crossOriginResourcePolicy: { policy: 'cross-origin' }
     })
   );
 
   // 2. CORS Configuration
-  const allowedOrigins = [
-    process.env.FRONTEND_URL,
-    process.env.CORS_ORIGIN,
-    process.env.BETTER_AUTH_URL,
-    'http://localhost:5173',
-    'http://localhost:3000',
-    'http://127.0.0.1:5173',
-    'http://127.0.0.1:3000'
-  ].filter(Boolean) as string[];
+  const extraCorsOrigins = (process.env.CORS_ORIGIN || '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+
+  const allowedOrigins = Array.from(
+    new Set([
+      process.env.FRONTEND_URL,
+      process.env.BETTER_AUTH_URL,
+      ...extraCorsOrigins,
+      'http://localhost:5173',
+      'http://localhost:3000',
+      'http://127.0.0.1:5173',
+      'http://127.0.0.1:3000'
+    ].filter(Boolean) as string[])
+  );
 
   app.use(
     cors({
@@ -109,12 +117,16 @@ export function createApp() {
 
   // 7. Health Endpoints
   const healthResponse = (req: express.Request, res: express.Response) => {
+    const autoSyncEnabled = process.env.ENABLE_AUTO_SYNC !== 'false';
     res.json({
       status: 'ok',
       service: 'codepulse-backend',
       timestamp: new Date().toISOString(),
       uptime: Math.floor(process.uptime()),
-      version: '1.0.0',
+      version: process.env.APP_VERSION || process.env.GIT_SHA || '1.0.0',
+      nodeRole: process.env.NODE_ROLE || 'primary',
+      autoSyncEnabled,
+      dbMode: process.env.TURSO_DATABASE_URL ? 'turso-libsql' : 'sqlite-local',
       auth: 'better-auth',
       environment: process.env.NODE_ENV || 'development'
     });

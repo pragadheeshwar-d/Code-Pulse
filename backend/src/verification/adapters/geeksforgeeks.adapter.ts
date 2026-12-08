@@ -59,42 +59,37 @@ export class GeeksforGeeksVerificationAdapter extends BaseVerificationAdapter {
         };
       }
 
-      // Check Next.js streamed JSON payload
-      let parsedName = '';
-      let parsedInstitute = '';
-      let parsedOrg = '';
+      // Check Next.js streamed JSON payload across the entire HTML (mentor/profile blocks may appear before total_problems_solved)
+      const unescapedHtml = html.replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+      const fieldPatterns: Array<{ label: string; regex: RegExp }> = [
+        { label: 'Bio', regex: /"bio"\s*:\s*"([^"]*)"/gi },
+        { label: 'Institute', regex: /"institute(?:_name)?"\s*:\s*"([^"]*)"/gi },
+        { label: 'Organization', regex: /"organization(?:_name)?"\s*:\s*"([^"]*)"/gi },
+        { label: 'Headline', regex: /"headline"\s*:\s*"([^"]*)"/gi },
+        { label: 'Full Name', regex: /"name"\s*:\s*"([^"]*)"/gi },
+      ];
 
-      const solvedIdx = html.indexOf('total_problems_solved');
-      if (solvedIdx !== -1) {
-        const start = html.lastIndexOf('{', solvedIdx);
-        const snippet = html.slice(start, start + 3000).replace(/\\"/g, '"').replace(/\\\\/g, '\\');
-        const nameMatch = snippet.match(/"name":\s*"([^"]+)"/);
-        const instMatch = snippet.match(/"institute_name":\s*"([^"]+)"/);
-        const orgMatch = snippet.match(/"organization_name":\s*"([^"]+)"/);
-
-        if (nameMatch) parsedName = nameMatch[1];
-        if (instMatch) parsedInstitute = instMatch[1];
-        if (orgMatch) parsedOrg = orgMatch[1];
+      for (const { label, regex } of fieldPatterns) {
+        for (const match of unescapedHtml.matchAll(regex)) {
+          if (this.containsToken(match[1], token)) {
+            return {
+              verified: true,
+              platform: this.platform,
+              username,
+              field_checked: label,
+              found_value: token
+            };
+          }
+        }
       }
 
-      // Check profile header & user details card containers
-      const profileCardMatch = html.match(/<div[^>]*class="[^"]*profile_card[^"]*"[^>]*>([\s\S]*?)<\/div>/i) ||
-                               html.match(/<div[^>]*class="[^"]*basic_details[^"]*"[^>]*>([\s\S]*?)<\/div>/i) ||
-                               html.match(/<div[^>]*class="[^"]*profile_content[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
-      const profileCardText = profileCardMatch ? profileCardMatch[1] : '';
-
-      const inName = this.containsToken(parsedName, token);
-      const inInstitute = this.containsToken(parsedInstitute, token);
-      const inOrg = this.containsToken(parsedOrg, token);
-      const inCard = this.containsToken(profileCardText, token);
-
-      if (inName || inInstitute || inOrg || inCard) {
-        const foundField = inName ? 'Full Name' : inInstitute ? 'Institute' : inOrg ? 'Organization' : 'Profile Details';
+      // Fallback: check profile card containers or full profile HTML
+      if (this.containsToken(html, token) || this.containsToken(unescapedHtml, token)) {
         return {
           verified: true,
           platform: this.platform,
           username,
-          field_checked: foundField,
+          field_checked: 'Profile Details',
           found_value: token
         };
       }
@@ -104,7 +99,7 @@ export class GeeksforGeeksVerificationAdapter extends BaseVerificationAdapter {
         platform: this.platform,
         username,
         field_checked: this.getExpectedField(),
-        details: `Verification token "${token}" was not found in your GeeksforGeeks profile. Make sure you saved your changes with the token in your Full Name or Institute field.`
+        details: `Verification token "${token}" was not found in your GeeksforGeeks profile. Make sure you saved your changes with the token in your Institute / Organization or Bio field.`
       };
     } catch (err: any) {
       return {

@@ -5,7 +5,6 @@ import { SyncService } from '../services/sync.service.js';
 import { AnalyticsService } from '../services/analytics.service.js';
 import { GoalService } from '../services/goal.service.js';
 import { VerificationService } from '../verification/verification.service.js';
-import practiceRoutes from './practice.routes.js';
 import { getDb } from '../db/database.js';
 import { PlatformType } from '../types/index.js';
 
@@ -240,6 +239,75 @@ router.post('/profiles/verification/cancel', requireAuth, handleCancelVerificati
 router.post('/platforms/verification/cancel', requireAuth, handleCancelVerification);
 
 /**
+ * AtCoder-specific route aliases (parity with Worker API)
+ */
+router.post('/platforms/atcoder/connect', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const userId = getUserId(req);
+    const rawInput = req.body.username || req.body.url || req.body.profileUrl || req.body.profile_url;
+    if (!rawInput) {
+      res.status(400).json({ success: false, error: 'AtCoder profile link or username is required' });
+      return;
+    }
+    const validated = ConnectSchema.parse({ platform: 'atcoder', username: String(rawInput) });
+    const data = await platformService.connectPlatform(userId, 'atcoder', validated.username);
+    res.json({ success: true, data });
+  } catch (err: any) {
+    res.status(400).json({ success: false, error: err.message || 'Failed to connect AtCoder account' });
+  }
+});
+
+router.post('/platforms/atcoder/verification/start', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const userId = getUserId(req);
+    const username = req.body.username || req.body.url || req.body.profileUrl || req.body.profile_url;
+    if (!username) {
+      res.status(400).json({ success: false, error: 'AtCoder profile link or username is required' });
+      return;
+    }
+    const validated = VerificationStartSchema.parse({ platform: 'atcoder', username: String(username) });
+    const result = await verificationService.startVerification(userId, 'atcoder', validated.username);
+    res.json({ success: true, data: result });
+  } catch (err: any) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/platforms/atcoder/verification/check', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const userId = getUserId(req);
+    const result = await verificationService.confirmVerification(userId, 'atcoder', req.body?.token);
+    if (!result.verified) {
+      res.status(400).json({ success: false, verified: false, error: result.message, data: result });
+      return;
+    }
+    res.json({ success: true, data: result });
+  } catch (err: any) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/platforms/atcoder/verification/status', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const userId = getUserId(req);
+    const result = await verificationService.getVerificationStatus(userId, 'atcoder');
+    res.json({ success: true, data: result });
+  } catch (err: any) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+router.delete('/platforms/atcoder/disconnect', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const userId = getUserId(req);
+    const removed = await platformService.disconnectPlatform(userId, 'atcoder');
+    res.json({ success: true, data: { removed, message: 'Disconnected atcoder successfully' } });
+  } catch (err: any) {
+    res.status(400).json({ success: false, error: err.message || 'Failed to disconnect AtCoder' });
+  }
+});
+
+/**
  * DELETE /api/platforms/:platform
  */
 router.delete('/platforms/:platform', requireAuth, async (req: Request, res: Response) => {
@@ -439,7 +507,5 @@ router.get('/sync-logs', (req: Request, res: Response) => {
     res.status(500).json({ success: false, error: err.message });
   }
 });
-
-router.use('/practice', practiceRoutes);
 
 export default router;

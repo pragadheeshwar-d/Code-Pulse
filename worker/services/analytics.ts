@@ -80,20 +80,42 @@ export class AnalyticsService {
   }
 
   async getDashboardOverview(userId: string) {
-    const { results: accounts } = await this.db.prepare(
-      `SELECT id, platform FROM platform_accounts WHERE user_id = ? AND connection_status = 'connected'`
-    ).bind(userId).all<{ id: string; platform: PlatformType }>();
+    const [{ results: snaps }, { results: dates }] = await Promise.all([
+      this.db.prepare(`
+        SELECT platform, total_solved, total_submissions, current_streak, longest_streak, active_days, recorded_at
+        FROM (
+          SELECT s.platform, s.total_solved, s.total_submissions, s.current_streak, s.longest_streak, s.active_days, s.recorded_at,
+                 ROW_NUMBER() OVER (PARTITION BY s.platform ORDER BY s.recorded_at DESC) as rn
+          FROM stat_snapshots s
+          JOIN platform_accounts pa ON pa.user_id = s.user_id AND pa.platform = s.platform AND pa.connection_status = 'connected'
+          WHERE s.user_id = ?
+        )
+        WHERE rn = 1
+      `).bind(userId).all<Pick<StatSnapshot, 'platform' | 'total_solved' | 'total_submissions' | 'current_streak' | 'longest_streak' | 'active_days' | 'recorded_at'>>(),
+      this.db.prepare(
+        `SELECT DISTINCT ar.activity_date FROM activity_records ar
+         JOIN platform_accounts pa ON pa.user_id = ar.user_id AND pa.platform = ar.platform AND pa.connection_status = 'connected'
+         WHERE ar.user_id = ? AND (ar.problems_solved > 0 OR ar.submissions > 0)
+         ORDER BY ar.activity_date ASC`
+      ).bind(userId).all<{ activity_date: string }>()
+    ]);
 
-    if (accounts.length === 0) {
-      return {
-        has_data: false,
-        total_problems: null,
-        active_days: null,
-        current_streak: null,
-        longest_streak: null,
-        total_submissions: null,
-        last_synced_at: null
-      };
+    if (snaps.length === 0) {
+      const hasConnected = await this.db.prepare(
+        `SELECT 1 FROM platform_accounts WHERE user_id = ? AND connection_status = 'connected' LIMIT 1`
+      ).bind(userId).first();
+
+      if (!hasConnected) {
+        return {
+          has_data: false,
+          total_problems: null,
+          active_days: null,
+          current_streak: null,
+          longest_streak: null,
+          total_submissions: null,
+          last_synced_at: null
+        };
+      }
     }
 
     let totalSolved = 0;
@@ -103,30 +125,17 @@ export class AnalyticsService {
     let maxSnapshotCurrentStreak = 0;
     let maxSnapshotActiveDays = 0;
 
-    for (const acc of accounts) {
-      const snap = await this.db.prepare(
-        'SELECT * FROM stat_snapshots WHERE platform_account_id = ? OR (user_id = ? AND platform = ?) ORDER BY recorded_at DESC LIMIT 1'
-      ).bind(acc.id, userId, acc.platform).first<StatSnapshot>();
+    for (const snap of snaps) {
+      totalSolved += snap.total_solved || 0;
+      totalSubmissions += snap.total_submissions || 0;
+      maxSnapshotCurrentStreak = Math.max(maxSnapshotCurrentStreak, snap.current_streak || 0);
+      maxSnapshotLongestStreak = Math.max(maxSnapshotLongestStreak, snap.longest_streak || 0);
+      maxSnapshotActiveDays = Math.max(maxSnapshotActiveDays, snap.active_days || 0);
 
-      if (snap) {
-        totalSolved += snap.total_solved || 0;
-        totalSubmissions += snap.total_submissions || 0;
-        maxSnapshotCurrentStreak = Math.max(maxSnapshotCurrentStreak, snap.current_streak || 0);
-        maxSnapshotLongestStreak = Math.max(maxSnapshotLongestStreak, snap.longest_streak || 0);
-        maxSnapshotActiveDays = Math.max(maxSnapshotActiveDays, snap.active_days || 0);
-        
-        if (!latestRecordedAt || (snap.recorded_at && new Date(snap.recorded_at) > new Date(latestRecordedAt))) {
-          latestRecordedAt = snap.recorded_at;
-        }
+      if (!latestRecordedAt || (snap.recorded_at && new Date(snap.recorded_at) > new Date(latestRecordedAt))) {
+        latestRecordedAt = snap.recorded_at;
       }
     }
-
-    const { results: dates } = await this.db.prepare(
-      `SELECT DISTINCT ar.activity_date FROM activity_records ar 
-       JOIN platform_accounts pa ON pa.user_id = ar.user_id AND pa.platform = ar.platform AND pa.connection_status = 'connected' 
-       WHERE ar.user_id = ? AND (ar.problems_solved > 0 OR ar.submissions > 0) 
-       ORDER BY ar.activity_date ASC`
-    ).bind(userId).all<{ activity_date: string }>();
 
     const activeDatesList = dates.map(d => d.activity_date);
     const { current_streak, longest_streak } = this.calculateStreaks(activeDatesList);
@@ -144,18 +153,6 @@ export class AnalyticsService {
 
   async getProblemsSolvedHistory(userId: string, period: string) {
     const days = this.parsePeriodToDays(period);
-    
-    const { results: accounts } = await this.db.prepare(
-      `SELECT id, platform FROM platform_accounts WHERE user_id = ? AND connection_status = 'connected'`
-    ).bind(userId).all<{ id: string; platform: PlatformType }>();
-
-    let totalSolvedAllTime = 0;
-    for (const acc of accounts) {
-      const snap = await this.db.prepare(
-        'SELECT total_solved FROM stat_snapshots WHERE platform_account_id = ? ORDER BY recorded_at DESC LIMIT 1'
-      ).bind(acc.id).first<{ total_solved: number }>();
-      if (snap) totalSolvedAllTime += snap.total_solved || 0;
-    }
 
     const now = new Date();
     const todayStr = now.toISOString().split('T')[0];
@@ -163,14 +160,31 @@ export class AnalyticsService {
     const startDate = new Date(now.getTime() - windowDays * 86400000);
     const startDateStr = startDate.toISOString().split('T')[0];
 
-    const { results: rows } = await this.db.prepare(`
-      SELECT ar.activity_date, SUM(ar.problems_solved) as daily_solved
-      FROM activity_records ar
-      JOIN platform_accounts pa ON pa.user_id = ar.user_id AND pa.platform = ar.platform AND pa.connection_status = 'connected'
-      WHERE ar.user_id = ? AND ar.activity_date >= ? AND ar.activity_date <= ?
-      GROUP BY ar.activity_date
-      ORDER BY ar.activity_date ASC
-    `).bind(userId, startDateStr, todayStr).all<{ activity_date: string; daily_solved: number }>();
+    const [{ results: snaps }, { results: rows }] = await Promise.all([
+      this.db.prepare(`
+        SELECT total_solved FROM (
+          SELECT s.total_solved,
+                 ROW_NUMBER() OVER (PARTITION BY s.platform ORDER BY s.recorded_at DESC) as rn
+          FROM stat_snapshots s
+          JOIN platform_accounts pa ON pa.user_id = s.user_id AND pa.platform = s.platform AND pa.connection_status = 'connected'
+          WHERE s.user_id = ?
+        )
+        WHERE rn = 1
+      `).bind(userId).all<{ total_solved: number }>(),
+      this.db.prepare(`
+        SELECT ar.activity_date, SUM(ar.problems_solved) as daily_solved
+        FROM activity_records ar
+        JOIN platform_accounts pa ON pa.user_id = ar.user_id AND pa.platform = ar.platform AND pa.connection_status = 'connected'
+        WHERE ar.user_id = ? AND ar.activity_date >= ? AND ar.activity_date <= ?
+        GROUP BY ar.activity_date
+        ORDER BY ar.activity_date ASC
+      `).bind(userId, startDateStr, todayStr).all<{ activity_date: string; daily_solved: number }>()
+    ]);
+
+    let totalSolvedAllTime = 0;
+    for (const snap of snaps) {
+      totalSolvedAllTime += snap.total_solved || 0;
+    }
 
     const activityMap: Record<string, number> = {};
     let periodSolved = 0;
@@ -252,11 +266,19 @@ export class AnalyticsService {
   }
 
   async getDifficultyDistribution(userId: string) {
-    const { results: accounts } = await this.db.prepare(
-      `SELECT id, platform FROM platform_accounts WHERE user_id = ? AND connection_status = 'connected'`
-    ).bind(userId).all<{ id: string; platform: PlatformType }>();
+    const { results: snaps } = await this.db.prepare(`
+      SELECT easy_solved, medium_solved, hard_solved
+      FROM (
+        SELECT s.easy_solved, s.medium_solved, s.hard_solved,
+               ROW_NUMBER() OVER (PARTITION BY s.platform ORDER BY s.recorded_at DESC) as rn
+        FROM stat_snapshots s
+        JOIN platform_accounts pa ON pa.user_id = s.user_id AND pa.platform = s.platform AND pa.connection_status = 'connected'
+        WHERE s.user_id = ?
+      )
+      WHERE rn = 1
+    `).bind(userId).all<{ easy_solved: number; medium_solved: number; hard_solved: number }>();
 
-    if (accounts.length === 0) {
+    if (snaps.length === 0) {
       return {
         easy: { count: 0, percentage: 0 },
         medium: { count: 0, percentage: 0 },
@@ -266,17 +288,10 @@ export class AnalyticsService {
     }
 
     let easy = 0, medium = 0, hard = 0;
-
-    for (const acc of accounts) {
-      const snap = await this.db.prepare(
-        'SELECT easy_solved, medium_solved, hard_solved FROM stat_snapshots WHERE platform_account_id = ? ORDER BY recorded_at DESC LIMIT 1'
-      ).bind(acc.id).first<{ easy_solved: number; medium_solved: number; hard_solved: number }>();
-      
-      if (snap) {
-        easy += snap.easy_solved || 0;
-        medium += snap.medium_solved || 0;
-        hard += snap.hard_solved || 0;
-      }
+    for (const snap of snaps) {
+      easy += snap.easy_solved || 0;
+      medium += snap.medium_solved || 0;
+      hard += snap.hard_solved || 0;
     }
 
     const total = easy + medium + hard;
@@ -329,37 +344,42 @@ export class AnalyticsService {
 
     const topicCounts: Record<string, number> = {};
 
-    const { results: connectedAccounts } = await this.db.prepare(`
-      SELECT platform FROM platform_accounts WHERE user_id = ? AND connection_status = 'connected'
-    `).bind(userId).all<{ platform: string }>();
+    const [{ results: connectedAccounts }, { results: allPlatformTopics }] = await Promise.all([
+      this.db.prepare(`
+        SELECT platform FROM platform_accounts WHERE user_id = ? AND connection_status = 'connected'
+      `).bind(userId).all<{ platform: string }>(),
+      this.db.prepare(`
+        SELECT pt.platform, pt.topic, pt.problem_count
+        FROM platform_topics pt
+        JOIN platform_accounts pa ON pa.user_id = pt.user_id AND pa.platform = pt.platform AND pa.connection_status = 'connected'
+        WHERE pt.user_id = ? AND pt.problem_count > 0
+      `).bind(userId).all<{ platform: string; topic: string; problem_count: number }>()
+    ]);
 
-    for (const acc of connectedAccounts) {
-      const { results: platformTopics } = await this.db.prepare(`
-        SELECT topic, problem_count FROM platform_topics
-        WHERE user_id = ? AND platform = ? AND problem_count > 0
-      `).bind(userId, acc.platform).all<{ topic: string; problem_count: number }>();
+    const platformsWithTopics = new Set<string>();
+    for (const t of allPlatformTopics) {
+      platformsWithTopics.add(t.platform);
+      const lowerTopic = t.topic.toLowerCase();
+      const standardTopic = aliasMap[lowerTopic] || t.topic;
+      topicCounts[standardTopic] = (topicCounts[standardTopic] || 0) + t.problem_count;
+    }
 
-      if (platformTopics.length > 0) {
-        for (const t of platformTopics) {
-          const lowerTopic = t.topic.toLowerCase();
-          const standardTopic = aliasMap[lowerTopic] || t.topic;
-          topicCounts[standardTopic] = (topicCounts[standardTopic] || 0) + t.problem_count;
-        }
-      } else {
-        const { results: problemTopics } = await this.db.prepare(`
-          SELECT p.topic, COUNT(DISTINCT up.problem_id) as count
-          FROM user_problems up
-          JOIN problems p ON up.problem_id = p.id
-          WHERE up.user_id = ? AND p.platform = ? AND p.topic IS NOT NULL AND p.topic != ''
-          GROUP BY p.topic
-        `).bind(userId, acc.platform).all<{ topic: string; count: number }>();
+    const missingPlatforms = connectedAccounts.map(a => a.platform).filter(p => !platformsWithTopics.has(p));
+    if (missingPlatforms.length > 0) {
+      const placeholders = missingPlatforms.map(() => '?').join(', ');
+      const { results: problemTopics } = await this.db.prepare(`
+        SELECT p.topic, COUNT(DISTINCT up.problem_id) as count
+        FROM user_problems up
+        JOIN problems p ON up.problem_id = p.id
+        WHERE up.user_id = ? AND p.platform IN (${placeholders}) AND p.topic IS NOT NULL AND p.topic != ''
+        GROUP BY p.topic
+      `).bind(userId, ...missingPlatforms).all<{ topic: string; count: number }>();
 
-        for (const t of problemTopics) {
-          if (!t.topic) continue;
-          const lowerTopic = t.topic.toLowerCase();
-          const standardTopic = aliasMap[lowerTopic] || t.topic;
-          topicCounts[standardTopic] = (topicCounts[standardTopic] || 0) + t.count;
-        }
+      for (const t of problemTopics) {
+        if (!t.topic) continue;
+        const lowerTopic = t.topic.toLowerCase();
+        const standardTopic = aliasMap[lowerTopic] || t.topic;
+        topicCounts[standardTopic] = (topicCounts[standardTopic] || 0) + t.count;
       }
     }
 
@@ -440,38 +460,35 @@ export class AnalyticsService {
   async getSmartInsights(userId: string): Promise<string[]> {
     const insights: string[] = [];
 
-    const { results: thisWeek } = await this.db.prepare(`
-      SELECT SUM(problems_solved) as solved
-      FROM activity_records ar
-      JOIN platform_accounts pa ON pa.user_id = ar.user_id AND pa.platform = ar.platform AND pa.connection_status = 'connected'
-      WHERE ar.user_id = ? AND ar.activity_date >= date('now', '-7 days')
-    `).bind(userId).all<{ solved: number }>();
+    const [weekStats, { results: platformActivity }] = await Promise.all([
+      this.db.prepare(`
+        SELECT
+          SUM(CASE WHEN ar.activity_date >= date('now', '-7 days') THEN ar.problems_solved ELSE 0 END) as this_week_solved,
+          SUM(CASE WHEN ar.activity_date >= date('now', '-14 days') AND ar.activity_date < date('now', '-7 days') THEN ar.problems_solved ELSE 0 END) as last_week_solved,
+          COUNT(DISTINCT CASE WHEN ar.activity_date >= date('now', '-7 days') AND (ar.problems_solved > 0 OR ar.submissions > 0) THEN ar.activity_date ELSE NULL END) as active_days_week
+        FROM activity_records ar
+        JOIN platform_accounts pa ON pa.user_id = ar.user_id AND pa.platform = ar.platform AND pa.connection_status = 'connected'
+        WHERE ar.user_id = ? AND ar.activity_date >= date('now', '-14 days')
+      `).bind(userId).first<{ this_week_solved: number | null; last_week_solved: number | null; active_days_week: number | null }>(),
+      this.db.prepare(`
+        SELECT ar.platform, SUM(problems_solved) as solved, SUM(submissions) as subs
+        FROM activity_records ar
+        JOIN platform_accounts pa ON pa.user_id = ar.user_id AND pa.platform = ar.platform AND pa.connection_status = 'connected'
+        WHERE ar.user_id = ? AND ar.activity_date >= date('now', '-30 days')
+        GROUP BY ar.platform
+        ORDER BY solved DESC, subs DESC
+        LIMIT 1
+      `).bind(userId).all<{ platform: string; solved: number; subs: number }>()
+    ]);
 
-    const { results: lastWeek } = await this.db.prepare(`
-      SELECT SUM(problems_solved) as solved
-      FROM activity_records ar
-      JOIN platform_accounts pa ON pa.user_id = ar.user_id AND pa.platform = ar.platform AND pa.connection_status = 'connected'
-      WHERE ar.user_id = ? AND ar.activity_date >= date('now', '-14 days') AND ar.activity_date < date('now', '-7 days')
-    `).bind(userId).all<{ solved: number }>();
-
-    const thisWeekSolved = thisWeek[0]?.solved || 0;
-    const lastWeekSolved = lastWeek[0]?.solved || 0;
+    const thisWeekSolved = weekStats?.this_week_solved || 0;
+    const lastWeekSolved = weekStats?.last_week_solved || 0;
 
     if (thisWeekSolved > lastWeekSolved && lastWeekSolved > 0) {
       insights.push(`You solved ${thisWeekSolved - lastWeekSolved} more problems this week (${thisWeekSolved}) than last week (${lastWeekSolved}).`);
     } else if (thisWeekSolved > 0) {
       insights.push(`You solved ${thisWeekSolved} problems in the last 7 days.`);
     }
-
-    const { results: platformActivity } = await this.db.prepare(`
-      SELECT ar.platform, SUM(problems_solved) as solved, SUM(submissions) as subs
-      FROM activity_records ar
-      JOIN platform_accounts pa ON pa.user_id = ar.user_id AND pa.platform = ar.platform AND pa.connection_status = 'connected'
-      WHERE ar.user_id = ? AND ar.activity_date >= date('now', '-30 days')
-      GROUP BY ar.platform
-      ORDER BY solved DESC, subs DESC
-      LIMIT 1
-    `).bind(userId).all<{ platform: string; solved: number; subs: number }>();
 
     if (platformActivity[0] && (platformActivity[0].solved > 0 || platformActivity[0].subs > 0)) {
       const topP = platformActivity[0].platform;
@@ -483,15 +500,9 @@ export class AnalyticsService {
       insights.push(`Your most active platform this month was ${platformName} with ${platformActivity[0].solved} problems solved.`);
     }
 
-    const { results: activeDaysWeek } = await this.db.prepare(`
-      SELECT COUNT(DISTINCT ar.activity_date) as cnt
-      FROM activity_records ar
-      JOIN platform_accounts pa ON pa.user_id = ar.user_id AND pa.platform = ar.platform AND pa.connection_status = 'connected'
-      WHERE ar.user_id = ? AND ar.activity_date >= date('now', '-7 days') AND (ar.problems_solved > 0 OR ar.submissions > 0)
-    `).bind(userId).all<{ cnt: number }>();
-
-    if (activeDaysWeek[0]?.cnt && activeDaysWeek[0].cnt > 0) {
-      insights.push(`You were active on ${activeDaysWeek[0].cnt} of the last 7 tracked days.`);
+    const activeDaysWeekCount = weekStats?.active_days_week || 0;
+    if (activeDaysWeekCount > 0) {
+      insights.push(`You were active on ${activeDaysWeekCount} of the last 7 tracked days.`);
     }
 
     return insights;

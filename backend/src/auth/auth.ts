@@ -28,14 +28,22 @@ function resolveAuthSecret(): string {
 
 const authSecret = resolveAuthSecret();
 
-const trustedOrigins = [
-  frontendUrl,
-  backendUrl,
-  'http://localhost:5173',
-  'http://localhost:3000',
-  'http://127.0.0.1:5173',
-  'http://127.0.0.1:3000'
-].filter(Boolean) as string[];
+const extraCorsOrigins = (process.env.CORS_ORIGIN || '')
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+
+const trustedOrigins = Array.from(
+  new Set([
+    frontendUrl,
+    backendUrl,
+    ...extraCorsOrigins,
+    'http://localhost:5173',
+    'http://localhost:3000',
+    'http://127.0.0.1:5173',
+    'http://127.0.0.1:3000'
+  ].filter(Boolean) as string[])
+);
 
 export const auth = betterAuth({
   appName: 'CodePulse',
@@ -100,7 +108,7 @@ export const auth = betterAuth({
   advanced: {
     useSecureCookies: isProduction,
     defaultCookieAttributes: {
-      sameSite: isProduction ? 'lax' : 'lax',
+      sameSite: isProduction ? 'none' : 'lax',
       secure: isProduction,
       httpOnly: true
     }

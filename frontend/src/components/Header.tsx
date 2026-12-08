@@ -74,31 +74,6 @@ export const Header: React.FC<HeaderProps> = ({
           title: 'Settings',
           subtitle: 'Preferences, automated sync intervals, and telemetry logs'
         };
-      case 'practice-recommendations':
-        return {
-          title: 'Smart Recommendations',
-          subtitle: 'Personalized next-problem suggestions based on your coding history'
-        };
-      case 'practice-patterns':
-        return {
-          title: 'DSA Patterns',
-          subtitle: '30 structured algorithmic patterns from beginner to advanced'
-        };
-      case 'practice-interview':
-        return {
-          title: 'Interview Preparation',
-          subtitle: 'Company-focused collections for product, service, and startup interviews'
-        };
-      case 'practice-sets':
-        return {
-          title: 'Problem Sets',
-          subtitle: 'Curated sheets and 30/60/90-day structured preparation roadmaps'
-        };
-      case 'practice-problems':
-        return {
-          title: 'All Problems',
-          subtitle: 'Unified multi-platform problem library across 7 coding platforms'
-        };
       case 'dashboard':
       default:
         return {

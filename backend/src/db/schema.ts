@@ -201,13 +201,19 @@ export function initializeDatabase() {
 
     -- Create Indexes for performance
     CREATE INDEX IF NOT EXISTS idx_platform_accounts_user ON platform_accounts(user_id);
+    CREATE INDEX IF NOT EXISTS idx_platform_accounts_user_status ON platform_accounts(user_id, connection_status);
     CREATE INDEX IF NOT EXISTS idx_challenges_user_platform ON verification_challenges(user_id, platform);
     CREATE INDEX IF NOT EXISTS idx_challenges_platform_username ON verification_challenges(platform, username);
     CREATE INDEX IF NOT EXISTS idx_challenges_expires ON verification_challenges(expires_at);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_verified_platform_account ON platform_accounts(platform, username) WHERE is_verified = 1;
     CREATE INDEX IF NOT EXISTS idx_stat_snapshots_platform ON stat_snapshots(platform_account_id, recorded_at);
+    CREATE INDEX IF NOT EXISTS idx_stat_snapshots_account_rec ON stat_snapshots(platform_account_id, recorded_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_stat_snapshots_user_platform_rec ON stat_snapshots(user_id, platform, recorded_at DESC);
     CREATE INDEX IF NOT EXISTS idx_activity_records_user_date ON activity_records(user_id, activity_date);
+    CREATE INDEX IF NOT EXISTS idx_activity_records_user_platform_date ON activity_records(user_id, platform, activity_date DESC);
+    CREATE INDEX IF NOT EXISTS idx_problems_platform_external ON problems(platform, external_problem_id);
     CREATE INDEX IF NOT EXISTS idx_user_problems_solved ON user_problems(user_id, solved_at);
+    CREATE INDEX IF NOT EXISTS idx_user_problems_user_problem ON user_problems(user_id, problem_id);
     CREATE INDEX IF NOT EXISTS idx_sync_logs_user ON sync_logs(user_id, started_at DESC);
     CREATE INDEX IF NOT EXISTS idx_contest_results_user ON contest_results(user_id);
     CREATE INDEX IF NOT EXISTS idx_platform_topics_user ON platform_topics(user_id, platform);
@@ -222,6 +228,8 @@ export function initializeDatabase() {
       "createdAt" TEXT NOT NULL,
       "updatedAt" TEXT NOT NULL
     );
+
+    CREATE INDEX IF NOT EXISTS idx_user_email ON "user"("email");
 
     CREATE TABLE IF NOT EXISTS "session" (
       "id" TEXT PRIMARY KEY NOT NULL,
@@ -409,6 +417,8 @@ export function initializeDatabase() {
 
     CREATE INDEX IF NOT EXISTS idx_catalog_sync_logs_platform ON catalog_sync_logs(platform, started_at DESC);
     CREATE INDEX IF NOT EXISTS idx_practice_problems_title ON practice_problems(title);
+    CREATE INDEX IF NOT EXISTS idx_practice_problems_ext_id ON practice_problems(platform, external_problem_id);
+    CREATE INDEX IF NOT EXISTS idx_practice_problems_lower_slug ON practice_problems(LOWER(slug));
 
     CREATE TABLE IF NOT EXISTS problem_patterns (
       id TEXT PRIMARY KEY,

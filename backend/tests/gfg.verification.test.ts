@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { GeeksforGeeksCollector } from '../src/collectors/geeksforgeeks.collector.js';
+import { GeeksforGeeksVerificationAdapter } from '../src/verification/adapters/geeksforgeeks.adapter.js';
 
 describe('GFG Collector: Real Submission & Contest History Verification', () => {
   const collector = new GeeksforGeeksCollector();
@@ -93,6 +94,68 @@ describe('GFG Collector: Real Submission & Contest History Verification', () => 
       expect(data.activities).toEqual([]);
     } finally {
       (collector as any).fetchWithTimeout = origFetch;
+    }
+  });
+});
+
+describe('GFG Verification Adapter: Ownership Token Detection', () => {
+  const adapter = new GeeksforGeeksVerificationAdapter();
+
+  it('detects verification token in Next.js streamed bio field before total_problems_solved', async () => {
+    const token = 'CP-906D546190B58DC10A7EF4C7FAE59746';
+    const padding = 'x'.repeat(4000);
+    const sampleHtml = `
+      <!DOCTYPE html>
+      <html>
+      <body>
+      <script>self.__next_f.push([1,"a:[\\"$\",\\"$L2d\\",null,{\\"mentor\\":{\\"handle\\":\\"pragadhees06\\",\\"name\\":\\"Pragadheeshwar D\\",\\"bio\\":\\"${token}\\",\\"headline\\":\\"IT Student\\"}}]\\n"])</script>
+      <div>${padding}</div>
+      <script>self.__next_f.push([1,"{\\"total_problems_solved\\":42,\\"score\\":120}"])</script>
+      </body>
+      </html>
+    `;
+
+    const origFetch = (adapter as any).fetchWithTimeout;
+    (adapter as any).fetchWithTimeout = async () => ({
+      ok: true,
+      status: 200,
+      text: async () => sampleHtml
+    });
+
+    try {
+      const result = await adapter.verifyToken('pragadhees06', token);
+      expect(result.verified).toBe(true);
+      expect(result.field_checked).toBe('Bio');
+    } finally {
+      (adapter as any).fetchWithTimeout = origFetch;
+    }
+  });
+
+  it('returns verified: false when token is absent from profile', async () => {
+    const token = 'CP-00000000000000000000000000000000';
+    const sampleHtml = `
+      <!DOCTYPE html>
+      <html>
+      <body>
+      <script>self.__next_f.push([1,"{\\"mentor\\":{\\"handle\\":\\"pragadhees06\\",\\"bio\\":\\"Competitive programmer\\"}}"])</script>
+      <script>self.__next_f.push([1,"{\\"total_problems_solved\\":42}"])</script>
+      </body>
+      </html>
+    `;
+
+    const origFetch = (adapter as any).fetchWithTimeout;
+    (adapter as any).fetchWithTimeout = async () => ({
+      ok: true,
+      status: 200,
+      text: async () => sampleHtml
+    });
+
+    try {
+      const result = await adapter.verifyToken('pragadhees06', token);
+      expect(result.verified).toBe(false);
+      expect(result.details).toContain('Institute / Organization or Bio');
+    } finally {
+      (adapter as any).fetchWithTimeout = origFetch;
     }
   });
 });

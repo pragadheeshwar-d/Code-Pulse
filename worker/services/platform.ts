@@ -175,30 +175,66 @@ export class PlatformService {
 
   async getPlatformAccountsWithStats(userId: string) {
     const platforms: PlatformType[] = ['leetcode', 'codechef', 'codeforces', 'geeksforgeeks', 'atcoder'];
-    
+
     const { results: accounts } = await this.db.prepare(`
-      SELECT * FROM platform_accounts WHERE user_id = ?
+      SELECT id, platform, username, profile_url, connection_status, is_verified, verified_at,
+             last_synced_at, last_attempted_sync_at, sync_status, last_error,
+             highest_rating, current_rank, max_rank, rating_color, contest_count,
+             accepted_submissions, data_completeness
+      FROM platform_accounts
+      WHERE user_id = ?
     `).bind(userId).all<PlatformAccount>();
 
+    const connectedAccounts = accounts.filter(a => a.connection_status === 'connected');
+    const snapMap = new Map<string, any>();
+    const datesByPlatform = new Map<string, string[]>();
+
+    if (connectedAccounts.length > 0) {
+      const [{ results: snaps }, { results: allDates }] = await Promise.all([
+        this.db.prepare(`
+          SELECT platform_account_id, total_solved, easy_solved, medium_solved, hard_solved,
+                 rating, highest_rating, rank, accepted_submissions, contest_count, accuracy,
+                 verdict_distribution, language_distribution, current_streak, longest_streak,
+                 total_submissions, active_days, recorded_at
+          FROM (
+            SELECT s.platform_account_id, s.total_solved, s.easy_solved, s.medium_solved, s.hard_solved,
+                   s.rating, s.highest_rating, s.rank, s.accepted_submissions, s.contest_count, s.accuracy,
+                   s.verdict_distribution, s.language_distribution, s.current_streak, s.longest_streak,
+                   s.total_submissions, s.active_days, s.recorded_at,
+                   ROW_NUMBER() OVER (PARTITION BY s.platform_account_id ORDER BY s.recorded_at DESC) as rn
+            FROM stat_snapshots s
+            WHERE s.user_id = ?
+          )
+          WHERE rn = 1
+        `).bind(userId).all<any>(),
+        this.db.prepare(`
+          SELECT DISTINCT platform, activity_date
+          FROM activity_records
+          WHERE user_id = ? AND (problems_solved > 0 OR submissions > 0)
+          ORDER BY activity_date ASC
+        `).bind(userId).all<{ platform: string; activity_date: string }>()
+      ]);
+
+      for (const s of snaps) {
+        snapMap.set(s.platform_account_id, s);
+      }
+      for (const d of allDates) {
+        if (!datesByPlatform.has(d.platform)) datesByPlatform.set(d.platform, []);
+        datesByPlatform.get(d.platform)!.push(d.activity_date);
+      }
+    }
+
     const results = [];
-    
+
     for (const p of platforms) {
       const acc = accounts.find(a => a.platform === p);
       if (acc && acc.connection_status === 'connected') {
-        const snap = await this.db.prepare(`
-          SELECT * FROM stat_snapshots WHERE platform_account_id = ? ORDER BY recorded_at DESC LIMIT 1
-        `).bind(acc.id).first<any>();
-        
+        const snap = snapMap.get(acc.id);
         let statsObj: any = snap ? { ...snap } : null;
         if (statsObj) {
-          const { results: accDates } = await this.db.prepare(`
-            SELECT DISTINCT activity_date FROM activity_records 
-            WHERE user_id = ? AND platform = ? AND (problems_solved > 0 OR submissions > 0)
-            ORDER BY activity_date ASC
-          `).bind(userId, p).all<{ activity_date: string }>();
-
+          const accDates = datesByPlatform.get(p);
           if (accDates && accDates.length > 0) {
-            const streakCalc = calculateStreaksFromDates(accDates.map(d => d.activity_date));
+            const streakCalc = calculateStreaksFromDates(accDates);
             statsObj.current_streak = streakCalc.current_streak;
             statsObj.longest_streak = Math.max(streakCalc.longest_streak, statsObj.longest_streak || 0);
           }

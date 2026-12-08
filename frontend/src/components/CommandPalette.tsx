@@ -12,13 +12,7 @@ import {
   Settings,
   RefreshCw,
   Plus,
-  ArrowRight,
-  Rocket,
-  Sparkles,
-  Grid3X3,
-  Briefcase,
-  BookOpen,
-  Library
+  ArrowRight
 } from 'lucide-react';
 import { NavItem } from './Sidebar';
 
@@ -119,61 +113,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       section: 'Navigation',
       action: () => {
         onNavigate('contests');
-        onClose();
-      }
-    },
-    {
-      id: 'nav-practice-recommendations',
-      title: 'Practice Hub: Smart Recommendations',
-      subtitle: 'Personalized next problems based on your coding history',
-      icon: Sparkles,
-      section: 'Navigation',
-      action: () => {
-        onNavigate('practice-recommendations');
-        onClose();
-      }
-    },
-    {
-      id: 'nav-practice-patterns',
-      title: 'Practice Hub: DSA Patterns',
-      subtitle: '30 algorithmic patterns with beginner to advanced problems',
-      icon: Grid3X3,
-      section: 'Navigation',
-      action: () => {
-        onNavigate('practice-patterns');
-        onClose();
-      }
-    },
-    {
-      id: 'nav-practice-interview',
-      title: 'Practice Hub: Interview Preparation',
-      subtitle: 'Company-wise collections (TCS, Infosys, Amazon, Google, Zoho)',
-      icon: Briefcase,
-      section: 'Navigation',
-      action: () => {
-        onNavigate('practice-interview');
-        onClose();
-      }
-    },
-    {
-      id: 'nav-practice-sets',
-      title: 'Practice Hub: Problem Sets',
-      subtitle: 'Blind 75, NeetCode 150, Striver A2Z, 30/60/90-day plans',
-      icon: BookOpen,
-      section: 'Navigation',
-      action: () => {
-        onNavigate('practice-sets');
-        onClose();
-      }
-    },
-    {
-      id: 'nav-practice-problems',
-      title: 'Practice Hub: All Problems',
-      subtitle: 'Searchable multi-platform problem library',
-      icon: Library,
-      section: 'Navigation',
-      action: () => {
-        onNavigate('practice-problems');
         onClose();
       }
     },

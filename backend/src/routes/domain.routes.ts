@@ -3,6 +3,7 @@ import { AuthenticatedRequest, resolveAuth, requireAuth, DEFAULT_USER_ID } from 
 import { AnalyticsService } from '../services/analytics.service.js';
 import { PlatformService } from '../services/platform.service.js';
 import { getDb } from '../db/database.js';
+import { fetchGitHubUserProfile } from '../utils/github.js';
 
 const router = Router();
 const analyticsService = new AnalyticsService();
@@ -187,28 +188,23 @@ router.get('/github', async (req: AuthenticatedRequest, res: Response) => {
     }
 
     if (username) {
-      // Real public GitHub API query
-      const ghRes = await fetch(`https://api.github.com/users/${encodeURIComponent(username)}`, {
-        headers: {
-          'User-Agent': 'CodePulse-App',
-          'Accept': 'application/vnd.github.v3+json'
-        }
-      });
+      const ghResult = await fetchGitHubUserProfile(username);
 
-      if (!ghRes.ok) {
+      if (!ghResult.ok) {
         res.json({
           success: true,
           data: {
             configured: true,
             username,
             connected: false,
-            error: `GitHub user ${username} not found (${ghRes.status})`
+            error: ghResult.error,
+            code: ghResult.code
           }
         });
         return;
       }
 
-      const ghData = (await ghRes.json()) as any;
+      const ghData = ghResult.data;
       res.json({
         success: true,
         data: {
@@ -253,19 +249,21 @@ router.post('/github/connect', requireAuth, async (req: AuthenticatedRequest, re
     }
 
     const cleanUsername = username.trim().replace(/^@+/, '');
-    const ghRes = await fetch(`https://api.github.com/users/${encodeURIComponent(cleanUsername)}`, {
-      headers: {
-        'User-Agent': 'CodePulse-App',
-        'Accept': 'application/vnd.github.v3+json'
-      }
-    });
+    const ghResult = await fetchGitHubUserProfile(cleanUsername);
 
-    if (!ghRes.ok) {
-      res.status(404).json({ success: false, error: `GitHub user "${cleanUsername}" not found` });
+    if (!ghResult.ok) {
+      if (ghResult.retryAfterSeconds !== undefined) {
+        res.setHeader('Retry-After', String(ghResult.retryAfterSeconds));
+      }
+      res.status(ghResult.httpStatus).json({
+        success: false,
+        error: ghResult.error,
+        code: ghResult.code
+      });
       return;
     }
 
-    const ghData = (await ghRes.json()) as any;
+    const ghData = ghResult.data;
     const db = getDb();
     const now = new Date().toISOString();
     const accountId = `pa_github_${userId}`;

@@ -23,7 +23,6 @@ export class CodeforcesVerificationAdapter extends BaseVerificationAdapter {
     try {
       const url = `https://codeforces.com/api/user.info?handles=${encodeURIComponent(username)}&_t=${Date.now()}`;
       const res = await this.fetchWithTimeout(url, {
-        cache: 'no-store',
         headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' }
       });
 
