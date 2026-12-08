@@ -57,7 +57,7 @@ export const DailyMotivationBanner: React.FC<DailyMotivationBannerProps> = ({
     return (
       <>
         “{parts[0]}
-        <span className="text-emerald-400 font-extrabold">{highlight}</span>
+        <span className="text-[var(--accent)] font-extrabold">{highlight}</span>
         {parts.slice(1).join(highlight)}”
       </>
     );
@@ -66,11 +66,11 @@ export const DailyMotivationBanner: React.FC<DailyMotivationBannerProps> = ({
   return (
     <div
       data-testid="daily-motivation-banner"
-      className="glass-panel relative overflow-hidden rounded-2xl border border-[#00F0FF]/25 bg-gradient-to-r from-[#091228]/70 via-[#101232]/65 to-[#0b192c]/65 p-4 sm:p-5 shadow-[0_0_32px_rgba(0,240,255,0.12)] transition-all duration-300 min-h-[96px] flex flex-col justify-center antigravity-float-subtle float-delay-1"
+      className="glass-panel relative overflow-hidden rounded-2xl border border-[var(--accent)]/25 p-4 sm:p-5 transition-all duration-300 min-h-[96px] flex flex-col justify-center antigravity-float-subtle float-delay-1"
     >
       {/* Background Graphic: Atmospheric Mountain Peak & Climber Illustration */}
       <div
-        className="absolute right-0 top-0 bottom-0 w-64 sm:w-80 md:w-96 pointer-events-none select-none overflow-hidden opacity-90 sm:opacity-100"
+        className="absolute right-0 top-0 bottom-0 w-64 sm:w-80 md:w-96 pointer-events-none select-none overflow-hidden opacity-20 dark:opacity-90"
         aria-hidden="true"
       >
         <svg
@@ -167,8 +167,8 @@ export const DailyMotivationBanner: React.FC<DailyMotivationBannerProps> = ({
         {/* Left Side: Quote Badge, Text, and Author */}
         <div className="flex items-start gap-3 sm:gap-3.5 max-w-2xl">
           {/* Quotation Marks Badge */}
-          <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-emerald-950/80 border border-emerald-500/35 text-emerald-400 flex items-center justify-center shrink-0 shadow-inner mt-0.5">
-            <QuoteIcon className="w-5 h-5 fill-emerald-400/20 text-emerald-400" />
+          <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-[var(--accent-muted)] border border-[var(--accent)]/35 text-[var(--accent)] flex items-center justify-center shrink-0 shadow-inner mt-0.5">
+            <QuoteIcon className="w-5 h-5 fill-current opacity-85" />
           </div>
 
           {/* Quote & Author with Subtle Fade Animation */}
@@ -177,17 +177,17 @@ export const DailyMotivationBanner: React.FC<DailyMotivationBannerProps> = ({
               isVisible ? 'opacity-100' : 'opacity-0'
             }`}
           >
-            <p className="text-sm sm:text-base md:text-[17px] font-bold text-white tracking-tight leading-snug font-sans">
+            <p className="text-sm sm:text-base md:text-[17px] font-bold text-[var(--text)] tracking-tight leading-snug font-sans">
               {renderedText}
             </p>
-            <p className="text-xs text-emerald-400/75 font-mono font-medium mt-1">
+            <p className="text-xs text-[var(--accent)] font-mono font-medium mt-1">
               — {activeQuote.author}
             </p>
           </div>
         </div>
 
         {/* Right Side: Personalized Greeting & Encouragement */}
-        <div className="flex items-center gap-2.5 sm:gap-3 shrink-0 lg:pl-6 lg:border-l lg:border-emerald-500/20 py-0.5 self-start lg:self-center">
+        <div className="flex items-center gap-2.5 sm:gap-3 shrink-0 lg:pl-6 lg:border-l lg:border-[var(--border)] py-0.5 self-start lg:self-center">
           {/* Trophy Icon */}
           <div className="text-xl sm:text-2xl select-none" role="img" aria-label="Trophy">
             🏆
@@ -195,7 +195,7 @@ export const DailyMotivationBanner: React.FC<DailyMotivationBannerProps> = ({
 
           {/* Encouragement Greeting */}
           <div>
-            <h3 className="text-sm sm:text-base font-bold text-white tracking-tight font-sans">
+            <h3 className="text-sm sm:text-base font-bold text-[var(--text)] tracking-tight font-sans">
               Keep coding, {displayName}!
             </h3>
             <p className="text-xs text-[var(--muted)] font-medium mt-0.5 flex items-center gap-1">

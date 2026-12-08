@@ -37,7 +37,7 @@ export const GoogleButton: React.FC<GoogleButtonProps> = ({
       type="button"
       onClick={handleGoogleSignIn}
       disabled={loading}
-      className={`w-full py-2.5 px-4 bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-[var(--text)] rounded-xl text-xs font-semibold transition-all flex items-center justify-center gap-2.5 min-h-[44px] shadow-sm active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed ${className}`}
+      className={`liquid-btn elastic-pill w-full py-2.5 px-4 bg-[var(--surface)] hover:bg-[var(--surface-hover)] border-2 border-[var(--border)] hover:border-[var(--accent)]/60 text-[var(--text)] rounded-xl text-xs font-semibold transition-all flex items-center justify-center gap-2.5 min-h-[44px] shadow-sm disabled:opacity-50 disabled:cursor-not-allowed ${className}`}
     >
       {loading ? (
         <span className="inline-block w-4 h-4 border-2 border-[var(--text)]/30 border-t-[var(--text)] rounded-full animate-spin" />

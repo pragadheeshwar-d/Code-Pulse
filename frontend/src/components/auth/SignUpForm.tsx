@@ -178,7 +178,7 @@ export const SignUpForm: React.FC<SignUpFormProps> = ({
         <button
           type="submit"
           disabled={loading}
-          className="w-full py-2.5 px-4 bg-[var(--primary)] hover:opacity-90 disabled:opacity-50 text-[var(--on-primary)] rounded-xl text-xs font-bold shadow-lg transition-all flex items-center justify-center gap-2 min-h-[44px] active:scale-[0.98] mt-2"
+          className="liquid-btn border-chase w-full py-2.5 px-4 bg-gradient-to-r from-[#00F0FF] to-[#8A2BE2] disabled:opacity-50 text-[#050612] rounded-xl text-xs font-bold shadow-[0_0_24px_rgba(0,240,255,0.3)] transition-all flex items-center justify-center gap-2 min-h-[44px] mt-2"
         >
           {loading ? (
             <span className="inline-block w-4 h-4 border-2 border-[var(--on-primary)]/30 border-t-[var(--on-primary)] rounded-full animate-spin" />

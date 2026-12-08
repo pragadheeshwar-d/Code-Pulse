@@ -48,8 +48,8 @@ export const ProblemsChart: React.FC<ProblemsChartProps> = ({
   return (
     <AntigravityCard disableFloat glowTone="cyan" className="p-4 sm:p-5 flex flex-col justify-between">
       {/* Chart Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-        <div>
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 mb-4">
+        <div className="min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
             <div className="flex items-center gap-2">
               <div className="w-7 h-7 rounded-xl bg-[#00F0FF]/12 text-[#00F0FF] border border-[#00F0FF]/30 flex items-center justify-center shrink-0 shadow-[0_0_12px_rgba(0,240,255,0.2)]">
@@ -69,12 +69,12 @@ export const ProblemsChart: React.FC<ProblemsChartProps> = ({
         </div>
 
         {/* Period Filter Buttons */}
-        <div className="flex items-center gap-1 bg-white/[0.04] backdrop-blur-md p-1 rounded-xl border border-white/10 self-start sm:self-auto overflow-x-auto no-scrollbar touch-scroll max-w-full">
+        <div className="flex items-center gap-1 bg-white/[0.04] backdrop-blur-md p-1 rounded-xl border border-white/10 self-start xl:self-auto shrink-0 flex-wrap max-w-full">
           {periods.map(p => (
             <button
               key={p}
               onClick={() => onPeriodChange(p.toLowerCase())}
-              className={`liquid-btn px-2.5 py-1 rounded-lg text-xs font-semibold transition-all shrink-0 min-h-[28px] ${
+              className={`liquid-btn elastic-pill px-2 py-1 rounded-lg text-[11px] font-semibold transition-all shrink-0 min-h-[26px] ${
                 period.toUpperCase() === p
                   ? 'bg-gradient-to-r from-[#00F0FF] to-[#8A2BE2] text-[#050612] font-bold shadow-[0_0_14px_rgba(0,240,255,0.35)]'
                   : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-white/[0.08]'

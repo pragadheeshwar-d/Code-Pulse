@@ -1,7 +1,10 @@
 import React, { useEffect, useRef } from 'react';
+import { useTheme } from '../utils/theme';
 
 export const AnimatedAuthBackground: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const { theme } = useTheme();
+  const isLight = theme === 'light';
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -61,8 +64,8 @@ export const AnimatedAuthBackground: React.FC = () => {
 
       ctx.clearRect(0, 0, width, height);
 
-      // 1. Subtle moving engineering grid
-      ctx.strokeStyle = 'rgba(138, 43, 226, 0.08)';
+      // 1. Subtle moving architectural dot-grid lines
+      ctx.strokeStyle = isLight ? 'rgba(79, 70, 229, 0.06)' : 'rgba(168, 85, 247, 0.07)';
       ctx.lineWidth = 1;
 
       ctx.beginPath();
@@ -87,8 +90,8 @@ export const AnimatedAuthBackground: React.FC = () => {
           const dist = Math.sqrt(dx * dx + dy * dy);
 
           if (dist < MAX_DIST) {
-            const lineAlpha = (1 - dist / MAX_DIST) * 0.22;
-            ctx.strokeStyle = `rgba(0, 240, 255, ${lineAlpha})`;
+            const lineAlpha = (1 - dist / MAX_DIST) * (isLight ? 0.14 : 0.18);
+            ctx.strokeStyle = isLight ? `rgba(79, 70, 229, ${lineAlpha})` : `rgba(168, 85, 247, ${lineAlpha})`;
             ctx.lineWidth = 0.8;
             ctx.beginPath();
             ctx.moveTo(p1.x, p1.y);
@@ -117,7 +120,9 @@ export const AnimatedAuthBackground: React.FC = () => {
         const currentAlpha = Math.max(0.05, Math.min(0.8, p.baseAlpha + pulse));
 
         // Draw particle dot
-        ctx.fillStyle = i % 2 === 0 ? `rgba(0, 240, 255, ${currentAlpha})` : `rgba(138, 43, 226, ${currentAlpha})`;
+        ctx.fillStyle = isLight
+          ? (i % 2 === 0 ? `rgba(79, 70, 229, ${currentAlpha})` : `rgba(124, 58, 237, ${currentAlpha})`)
+          : (i % 2 === 0 ? `rgba(168, 85, 247, ${currentAlpha})` : `rgba(192, 132, 252, ${currentAlpha})`);
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
         ctx.fill();
@@ -147,14 +152,38 @@ export const AnimatedAuthBackground: React.FC = () => {
       window.removeEventListener('resize', handleResize);
       cancelAnimationFrame(animationFrameId);
     };
-  }, []);
+  }, [isLight]);
 
   return (
     <div className="fixed inset-0 pointer-events-none overflow-hidden z-0">
       <canvas ref={canvasRef} className="absolute inset-0 w-full h-full block" />
+      {/* Tasteful Architectural Dot-Grid & Wave Side Patterns */}
+      <svg
+        aria-hidden="true"
+        className={`absolute inset-0 w-full h-full ${isLight ? 'opacity-[0.2]' : 'opacity-[0.18]'}`}
+      >
+        <defs>
+          <pattern id="authDotPattern" x="0" y="0" width="28" height="28" patternUnits="userSpaceOnUse">
+            <circle cx="2" cy="2" r="1.2" fill={isLight ? '#4F46E5' : '#A855F7'} fillOpacity="0.35" />
+          </pattern>
+        </defs>
+        <rect width="100%" height="100%" fill="url(#authDotPattern)" />
+      </svg>
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 1440 320"
+        preserveAspectRatio="none"
+        className={`absolute bottom-0 left-0 w-full h-56 ${isLight ? 'opacity-40' : 'opacity-25'}`}
+      >
+        <path
+          fill={isLight ? '#C7D2FE' : '#6B21A8'}
+          fillOpacity="0.35"
+          d="M0,224L60,213.3C120,203,240,181,360,186.7C480,192,600,224,720,224C840,224,960,192,1080,176C1200,160,1320,160,1380,160L1440,160L1440,320L0,320Z"
+        />
+      </svg>
       {/* Dynamic ambient floating gradient orbs */}
-      <div className="absolute top-1/4 left-1/5 w-[550px] h-[550px] rounded-full bg-[var(--accent)]/[0.04] blur-[150px] animate-pulse duration-[8000ms]" />
-      <div className="absolute bottom-1/4 right-1/4 w-[450px] h-[450px] rounded-full bg-[var(--accent)]/[0.03] blur-[130px] animate-pulse duration-[10000ms]" />
+      <div className="absolute top-1/4 left-1/5 w-[550px] h-[550px] rounded-full bg-[var(--accent)]/[0.06] blur-[150px] animate-pulse duration-[8000ms]" />
+      <div className="absolute bottom-1/4 right-1/4 w-[450px] h-[450px] rounded-full bg-[var(--neon-violet)]/[0.05] blur-[130px] animate-pulse duration-[10000ms]" />
     </div>
   );
 };

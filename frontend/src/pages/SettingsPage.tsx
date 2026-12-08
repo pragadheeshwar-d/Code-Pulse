@@ -15,6 +15,8 @@ import {
 } from 'lucide-react';
 import { UserProfile, UserSettings, SyncLog, PlatformCardData, PlatformType } from '../types';
 import { getAuthToken, removeAuthToken } from '../services/api';
+import { CreativeToggle } from '../components/CreativeToggle';
+import { useTheme } from '../utils/theme';
 
 interface SettingsPageProps {
   user: UserProfile | null;
@@ -45,6 +47,21 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [showTechnicalDetails, setShowTechnicalDetails] = useState(false);
   const [selectedLogForDetails, setSelectedLogForDetails] = useState<string | null>(null);
+  const { theme, setTheme } = useTheme();
+  const [celebrationsEnabled, setCelebrationsEnabled] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('codepulse_celebrations') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const [compactDensity, setCompactDensity] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('codepulse_compact_density') === 'true';
+    } catch {
+      return false;
+    }
+  });
 
   useEffect(() => {
     if (user) {
@@ -89,10 +106,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const hasSession = !!getAuthToken();
 
   return (
-    <div className="space-y-5 max-w-4xl">
+    <div className="space-y-5 max-w-4xl animate-liquid-reveal">
       {/* 1. Header */}
-      <div className="pb-3 border-b border-[var(--border)]">
-        <h2 className="text-lg sm:text-xl font-bold text-[var(--text)] tracking-tight font-sans">
+      <div className="pb-3 border-b border-white/10">
+        <h2 className="text-lg sm:text-xl font-bold text-[var(--text)] tracking-tight font-sans glow-text-cyan">
           Settings
         </h2>
         <p className="text-xs text-[var(--muted)] mt-0.5">
@@ -101,8 +118,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       </div>
 
       {/* 2. Profile Section */}
-      <div className="p-4 rounded-xl bg-[var(--surface)] border border-[var(--border)] space-y-4">
-        <div className="flex items-center gap-2 pb-2 border-b border-[var(--border-subtle)]">
+      <div className="glass-panel p-4 sm:p-5 rounded-2xl space-y-4">
+        <div className="flex items-center gap-2 pb-2 border-b border-white/10">
           <User className="w-4 h-4 text-[var(--accent)]" />
           <h3 className="font-semibold text-xs font-mono uppercase tracking-wider text-[var(--text)]">
             Profile
@@ -160,6 +177,44 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             </button>
           </div>
         </form>
+      </div>
+
+      {/* 2.5 Appearance & Interactive Preferences */}
+      <div className="glass-panel p-4 sm:p-5 rounded-2xl space-y-4">
+        <div className="flex items-center gap-2 pb-2 border-b border-[var(--border)]">
+          <User className="w-4 h-4 text-[var(--accent)]" />
+          <h3 className="font-semibold text-xs font-mono uppercase tracking-wider text-[var(--text)]">
+            Appearance &amp; Experience
+          </h3>
+        </div>
+
+        <div className="space-y-4">
+          <CreativeToggle
+            checked={theme === 'dark'}
+            onChange={(checked) => setTheme(checked ? 'dark' : 'light')}
+            label="Purple-Shifted Dark Mode"
+            description="Switch between the Light-first iOS liquid-glass theme and deep purple Dark mode."
+            data-testid="settings-theme-toggle"
+          />
+          <CreativeToggle
+            checked={celebrationsEnabled}
+            onChange={(checked) => {
+              setCelebrationsEnabled(checked);
+              try { window.localStorage.setItem('codepulse_celebrations', String(checked)); } catch {}
+            }}
+            label="Streak Appreciation Celebrations"
+            description="Show animated celebratory cards when reaching daily login or goal milestones."
+          />
+          <CreativeToggle
+            checked={compactDensity}
+            onChange={(checked) => {
+              setCompactDensity(checked);
+              try { window.localStorage.setItem('codepulse_compact_density', String(checked)); } catch {}
+            }}
+            label="Compact Analytics Density"
+            description="Tighten card padding and table rows for high-density data inspection."
+          />
+        </div>
       </div>
 
       {/* 3. Connected Accounts Section */}

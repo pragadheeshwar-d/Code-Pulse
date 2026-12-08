@@ -53,15 +53,15 @@ export const GoalsPage: React.FC<GoalsPageProps> = ({
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 animate-liquid-reveal">
       {/* 1. Header & Actions */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[var(--border)]">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-white/10">
         <div>
           <div className="flex items-center gap-2.5">
-            <h2 className="text-lg sm:text-xl font-bold text-[var(--text)] tracking-tight font-sans">
+            <h2 className="text-lg sm:text-xl font-bold text-[var(--text)] tracking-tight font-sans glow-text-cyan">
               Goals & Milestones
             </h2>
-            <span className="px-2 py-0.5 rounded text-xs font-mono font-medium bg-[var(--surface)] text-[var(--muted)] border border-[var(--border)]">
+            <span className="glass-pill px-2.5 py-0.5 rounded-full text-xs font-mono font-medium text-[#00F0FF]">
               {goals.filter(g => g.status === 'active').length} active
             </span>
           </div>
@@ -72,15 +72,15 @@ export const GoalsPage: React.FC<GoalsPageProps> = ({
 
         <div className="flex items-center gap-2.5 self-start sm:self-auto">
           {/* Filter tabs */}
-          <div className="flex items-center gap-1 bg-[var(--surface)] p-0.5 rounded-lg border border-[var(--border)] text-xs">
+          <div className="flex items-center gap-1 bg-white/[0.04] backdrop-blur-md p-1 rounded-xl border border-white/10 text-xs">
             {(['all', 'active', 'completed', 'expired'] as const).map(tab => (
               <button
                 key={tab}
                 onClick={() => setFilter(tab)}
-                className={`px-2.5 py-1 rounded text-xs capitalize transition-colors font-medium ${
+                className={`liquid-btn elastic-pill px-2.5 py-1 rounded-lg text-xs capitalize transition-all font-medium ${
                   filter === tab
-                    ? 'bg-[var(--surface-active)] text-[var(--text)] font-semibold border border-[var(--border)]'
-                    : 'text-[var(--muted)] hover:text-[var(--text)]'
+                    ? 'bg-gradient-to-r from-[#00F0FF] to-[#8A2BE2] text-[#050612] font-bold shadow-[0_0_12px_rgba(0,240,255,0.28)]'
+                    : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-white/[0.06]'
                 }`}
               >
                 {tab}
@@ -90,7 +90,7 @@ export const GoalsPage: React.FC<GoalsPageProps> = ({
 
           <button
             onClick={onCreateClick}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-[var(--primary)] text-[var(--on-primary)] font-semibold rounded-lg text-xs hover:opacity-90 transition min-h-[32px] shrink-0"
+            className="liquid-btn border-chase flex items-center gap-1.5 px-3.5 py-1.5 bg-gradient-to-r from-[#00F0FF] to-[#8A2BE2] text-[#050612] font-semibold rounded-xl text-xs shadow-[0_0_18px_rgba(0,240,255,0.28)] transition min-h-[34px] shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>New Goal</span>

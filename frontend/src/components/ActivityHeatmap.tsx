@@ -134,26 +134,26 @@ export const ActivityHeatmap: React.FC<ActivityHeatmapProps> = ({
   };
 
   return (
-    <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-4 sm:p-5 flex flex-col justify-between shadow-sm">
+    <div className="glass-panel rounded-2xl p-4 sm:p-5 flex flex-col justify-between">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
         <div className="flex items-center gap-2">
-          <div className="w-6 h-6 rounded bg-[var(--accent)]/10 text-[var(--accent)] border border-[var(--accent)]/20 flex items-center justify-center shrink-0">
-            <Calendar className="w-3.5 h-3.5 text-[var(--accent)]" />
+          <div className="w-7 h-7 rounded-xl bg-[#00F0FF]/12 text-[#00F0FF] border border-[#00F0FF]/30 flex items-center justify-center shrink-0 shadow-[0_0_12px_rgba(0,240,255,0.18)]">
+            <Calendar className="w-3.5 h-3.5 text-[#00F0FF]" />
           </div>
           <h3 className="font-semibold text-[var(--text)] text-sm tracking-tight font-sans">Activity Heatmap</h3>
         </div>
 
         {/* Platform Tabs */}
-        <div className="flex items-center gap-1 bg-[var(--bg)] p-1 rounded-lg border border-[var(--border)] self-start sm:self-auto overflow-x-auto no-scrollbar touch-scroll max-w-full">
+        <div className="flex items-center gap-1 bg-white/[0.04] backdrop-blur-md p-1 rounded-xl border border-white/10 self-start sm:self-auto overflow-x-auto no-scrollbar touch-scroll max-w-full">
           {platforms.map(p => (
             <button
               key={p.id}
               onClick={() => onSelectPlatform(p.id)}
-              className={`px-2.5 py-1 rounded text-xs font-semibold transition-all whitespace-nowrap min-h-[28px] ${
+              className={`liquid-btn elastic-pill px-2.5 py-1 rounded-lg text-xs font-semibold transition-all whitespace-nowrap min-h-[28px] ${
                 selectedPlatform === p.id
-                  ? 'bg-[var(--primary)] text-[var(--on-primary)] font-bold shadow-sm'
-                  : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface)]'
+                  ? 'bg-gradient-to-r from-[#00F0FF] to-[#8A2BE2] text-[#050612] font-bold shadow-[0_0_14px_rgba(0,240,255,0.3)]'
+                  : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-white/[0.08]'
               }`}
             >
               {p.label}

@@ -1,14 +1,16 @@
 import React from 'react';
-import { RefreshCw, Menu, Search, CheckCircle2, AlertCircle } from 'lucide-react';
+import { RefreshCw, Menu, Search, AlertCircle, Flame } from 'lucide-react';
 import { UserProfile } from '../types';
 import { Logo } from './Logo';
 import { NavItem } from './Sidebar';
+import { ThemeToggle } from './ThemeToggle';
 
 interface HeaderProps {
   user?: UserProfile | null;
   lastSyncedText: string;
   isSyncing: boolean;
   syncError?: string | null;
+  loginStreak?: number;
   onSync: () => void;
   onOpenMobileMenu?: () => void;
   onOpenProfile?: () => void;
@@ -22,6 +24,7 @@ export const Header: React.FC<HeaderProps> = ({
   lastSyncedText,
   isSyncing,
   syncError,
+  loginStreak = 0,
   onSync,
   onOpenMobileMenu,
   onOpenProfile,
@@ -138,12 +141,12 @@ export const Header: React.FC<HeaderProps> = ({
     <>
       {/* 1. Mobile Top Bar (< lg) */}
       {variant !== 'desktop' && (
-        <header className="sticky top-0 z-30 lg:hidden bg-[rgba(10,12,28,0.68)] backdrop-blur-2xl border-b border-white/10 px-3 xs:px-4 py-2.5 safe-top flex items-center justify-between shadow-[0_8px_24px_rgba(0,0,0,0.4)]">
+        <header className="sticky top-0 z-30 lg:hidden header-glass border-b px-3 xs:px-4 py-2.5 safe-top flex items-center justify-between shadow-[0_8px_24px_rgba(0,0,0,0.2)]">
           <div className="flex items-center gap-2 xs:gap-2.5 min-w-0">
             <button
               onClick={onOpenMobileMenu}
               aria-label="Open Navigation Menu"
-              className="liquid-btn p-1.5 -ml-1 rounded-xl text-[var(--muted)] hover:text-[var(--text)] hover:bg-white/10 transition min-w-[38px] min-h-[38px] flex items-center justify-center active:scale-95 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+              className="liquid-btn p-1.5 -ml-1 rounded-xl text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] transition min-w-[38px] min-h-[38px] flex items-center justify-center active:scale-95 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
             >
               <Menu className="w-5 h-5 text-[var(--text)]" />
             </button>
@@ -151,10 +154,12 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            <ThemeToggle compact />
+
             <button
               onClick={onOpenCommandPalette}
               aria-label="Open Command Palette"
-              className="liquid-btn p-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[var(--muted)] transition min-w-[36px] min-h-[36px] flex items-center justify-center"
+              className="liquid-btn glass-pill p-2 rounded-xl text-[var(--muted)] hover:text-[var(--text)] transition min-w-[36px] min-h-[36px] flex items-center justify-center"
             >
               <Search className="w-4 h-4" />
             </button>
@@ -163,7 +168,7 @@ export const Header: React.FC<HeaderProps> = ({
               onClick={onSync}
               disabled={isSyncing}
               aria-label="Sync all platform accounts"
-              className="liquid-btn p-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[var(--accent)] transition min-w-[36px] min-h-[36px] flex items-center justify-center disabled:opacity-60"
+              className="liquid-btn glass-pill p-2 rounded-xl text-[var(--accent)] transition min-w-[36px] min-h-[36px] flex items-center justify-center disabled:opacity-60"
               title={isSyncing ? 'Syncing...' : `Last synced: ${lastSyncedText}`}
             >
               <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
@@ -172,7 +177,7 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               onClick={onOpenProfile}
               aria-label="Profile and Settings"
-              className="w-8 h-8 rounded-full bg-gradient-to-br from-[#00F0FF] to-[#8A2BE2] text-[#050612] flex items-center justify-center font-bold text-xs shadow-[0_0_14px_rgba(0,240,255,0.4)] font-mono"
+              className="w-8 h-8 rounded-full bg-gradient-to-br from-[#00F0FF] to-[#7C3AED] text-white flex items-center justify-center font-bold text-xs shadow-[0_0_14px_rgba(0,240,255,0.35)] font-mono"
             >
               {user?.name ? user.name.charAt(0).toUpperCase() : (user?.email ? user.email.charAt(0).toUpperCase() : 'U')}
             </button>
@@ -184,11 +189,21 @@ export const Header: React.FC<HeaderProps> = ({
       {variant !== 'mobile' && (
         <div className="glass-panel rounded-2xl px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4 mb-5 w-full">
           <div className="min-w-0">
-            <div className="flex items-center gap-3 flex-wrap">
+            <div className="flex items-center gap-2.5 flex-wrap">
               <h1 className="text-xl sm:text-2xl font-bold text-[var(--text)] tracking-tight font-sans glow-text-cyan">
                 {info.title}
               </h1>
               {renderSyncBadge()}
+              {loginStreak > 0 && (
+                <span
+                  data-testid="header-login-streak"
+                  className="glass-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold text-[var(--warm)]"
+                  title="Consecutive daily login streak"
+                >
+                  <Flame className="w-3 h-3 text-[var(--warm)]" />
+                  <span>{loginStreak}d login</span>
+                </span>
+              )}
             </div>
             <p className="text-xs text-[var(--muted)] mt-1">
               {info.subtitle}
@@ -196,13 +211,16 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
 
           {/* Right Action Controls */}
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            {/* Dark / Light Theme Switcher */}
+            <ThemeToggle />
+
             {/* Command Palette Trigger */}
             <button
               onClick={onOpenCommandPalette}
-              className="liquid-btn hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 hover:border-[#00F0FF]/35 text-xs text-[var(--muted)] hover:text-[var(--text)] transition-all min-h-[34px]"
+              className="liquid-btn glass-pill hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs text-[var(--muted)] hover:text-[var(--text)] hover:border-[var(--accent)]/40 transition-all min-h-[34px]"
             >
-              <Search className="w-3.5 h-3.5 text-[#00F0FF]" />
+              <Search className="w-3.5 h-3.5 text-[var(--accent)]" />
               <span>Search...</span>
               <kbd className="text-[10px]">⌘K</kbd>
             </button>
@@ -211,7 +229,7 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               onClick={onSync}
               disabled={isSyncing}
-              className="liquid-btn flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#00F0FF]/15 to-[#8A2BE2]/15 hover:from-[#00F0FF]/25 hover:to-[#8A2BE2]/25 border border-[#00F0FF]/30 text-xs font-medium text-[var(--text)] transition-all min-h-[34px] disabled:opacity-50 shadow-[0_0_16px_rgba(0,240,255,0.12)]"
+              className="liquid-btn flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#00F0FF]/15 to-[#7C3AED]/15 hover:from-[#00F0FF]/25 hover:to-[#7C3AED]/25 border border-[var(--accent)]/35 text-xs font-medium text-[var(--text)] transition-all min-h-[34px] disabled:opacity-50 shadow-[0_0_16px_rgba(0,240,255,0.12)]"
             >
               <RefreshCw className={`w-3.5 h-3.5 text-[var(--accent)] ${isSyncing ? 'animate-spin' : ''}`} />
               <span>{isSyncing ? 'Syncing...' : 'Sync Now'}</span>
@@ -221,7 +239,7 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               onClick={onOpenProfile}
               aria-label="Profile and Settings"
-              className="liquid-btn w-8 h-8 rounded-full bg-gradient-to-br from-[#00F0FF] to-[#8A2BE2] text-[#050612] flex items-center justify-center font-bold text-xs shadow-[0_0_16px_rgba(0,240,255,0.45)] hover:scale-105 transition font-mono"
+              className="liquid-btn w-8 h-8 rounded-full bg-gradient-to-br from-[#00F0FF] to-[#7C3AED] text-white flex items-center justify-center font-bold text-xs shadow-[0_0_16px_rgba(0,240,255,0.35)] hover:scale-105 transition font-mono"
             >
               {user?.name ? user.name.charAt(0).toUpperCase() : (user?.email ? user.email.charAt(0).toUpperCase() : 'U')}
             </button>

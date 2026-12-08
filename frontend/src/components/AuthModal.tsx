@@ -10,6 +10,7 @@ import { CheckEmailView } from './auth/CheckEmailView';
 import { ForgotPasswordForm } from './auth/ForgotPasswordForm';
 import { ResetPasswordForm } from './auth/ResetPasswordForm';
 import { VerifyEmailLanding } from './auth/VerifyEmailLanding';
+import { ThemeToggle } from './ThemeToggle';
 
 export type AuthView =
   | 'signin'
@@ -70,11 +71,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       className={`min-h-screen min-h-[100dvh] w-full ${
         allowClose
           ? 'fixed inset-0 z-50 overflow-y-auto touch-scroll flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#040510]/75 backdrop-blur-xl'
-          : 'bg-transparent flex items-center justify-center p-4 sm:p-6 lg:p-12 relative overflow-x-hidden'
+          : 'bg-[var(--bg)] flex items-center justify-center p-4 sm:p-6 lg:p-12 relative overflow-x-hidden'
       }`}
     >
       {/* Animated Matrix/Neural Background Canvas */}
       <AnimatedAuthBackground />
+
+      {/* Theme Toggle on Fullscreen Auth */}
+      {!allowClose && (
+        <div className="fixed top-4 right-4 z-20">
+          <ThemeToggle />
+        </div>
+      )}
 
       {/* Main Container */}
       <div
@@ -97,80 +105,76 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
         {/* Layout: Split-screen Grid on Fullscreen Auth, Single Card on Floating Modal */}
         <div className={!allowClose ? 'grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-center justify-between' : 'w-full'}>
-          {/* Left Column: Hero Showcase (Visible on fullscreen Auth page) */}
+          {/* Left Column: Minimal, Bold Hero (ONLY Logo + CodePulse + Track. Compete. Grow.) */}
           {!allowClose && (
-            <div className="lg:col-span-7 space-y-6 lg:pr-6 text-left">
-              <Logo size="md" showVersion={true} showSubtitle={true} />
+            <div className="lg:col-span-6 flex flex-col items-start justify-center lg:pr-10 py-8 text-left">
+              <div className="space-y-6 antigravity-float-subtle float-delay-1">
+                <div className="flex items-center gap-4">
+                  <Logo size="lg" showVersion={false} showSubtitle={false} showText={false} />
+                  <span className="text-4xl sm:text-5xl lg:text-6xl font-black tracking-[-0.035em] text-[var(--text)] leading-none">
+                    Code<span className="text-[var(--accent)]">Pulse</span>
+                  </span>
+                </div>
 
-              <div className="space-y-3 pt-2">
-                <h1 className="text-3xl sm:text-4xl xl:text-5xl font-extrabold text-[var(--text)] tracking-tight leading-[1.15]">
-                  Every contest. Every streak.<br />
-                  <span className="text-[var(--accent)]">One dashboard.</span>
-                </h1>
-                <p className="text-xs sm:text-sm text-[var(--muted)] leading-relaxed max-w-lg">
-                  CodePulse connects your competitive programming metrics across LeetCode, Codeforces, CodeChef, and GeeksforGeeks into a single production intelligence suite.
+                <p className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--muted)] leading-snug">
+                  Track. <span className="text-[var(--text)]">Compete.</span>{' '}
+                  <span className="text-[var(--accent)]">Grow.</span>
                 </p>
-              </div>
-
-              {/* Feature Highlights List */}
-              <div className="space-y-4 pt-4 border-t border-[var(--border)] max-w-lg">
-                <div className="flex items-start gap-3.5">
-                  <div className="w-8 h-8 rounded-lg bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center shrink-0 text-[var(--accent)] mt-0.5 shadow-sm">
-                    <Zap className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h3 className="text-xs font-bold text-[var(--text)] uppercase tracking-wider font-mono">MULTI-PLATFORM SYNC</h3>
-                    <p className="text-xs text-[var(--muted)] mt-0.5">Link your handles once and monitor ratings and solves side by side.</p>
-                  </div>
-                </div>
-
-                <div className="flex items-start gap-3.5">
-                  <div className="w-8 h-8 rounded-lg bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center shrink-0 text-[var(--accent)] mt-0.5 shadow-sm">
-                    <Activity className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h3 className="text-xs font-bold text-[var(--text)] uppercase tracking-wider font-mono">52-WEEK ACTIVITY HEATMAP</h3>
-                    <p className="text-xs text-[var(--muted)] mt-0.5">Visualize your problem-solving frequency and maintain continuous streaks.</p>
-                  </div>
-                </div>
-
-                <div className="flex items-start gap-3.5">
-                  <div className="w-8 h-8 rounded-lg bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center shrink-0 text-[var(--accent)] mt-0.5 shadow-sm">
-                    <ShieldCheck className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h3 className="text-xs font-bold text-[var(--text)] uppercase tracking-wider font-mono">ENTERPRISE SECURITY</h3>
-                    <p className="text-xs text-[var(--muted)] mt-0.5">Google OAuth, Resend email verification, and Argon2/bcrypt hardened sessions.</p>
-                  </div>
-                </div>
-              </div>
-
-              {/* Platform Badges */}
-              <div className="pt-4 flex flex-wrap items-center gap-2.5">
-                <span className="text-[11px] font-mono font-medium text-[var(--accent)] uppercase mr-1">SUPPORTED:</span>
-                <div className="px-3 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] flex items-center gap-2 text-xs text-[var(--text)] shadow-xs">
-                  <PlatformIcon platform="leetcode" className="w-4 h-4" />
-                  <span className="text-xs font-semibold">LeetCode</span>
-                </div>
-                <div className="px-3 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] flex items-center gap-2 text-xs text-[var(--text)] shadow-xs">
-                  <PlatformIcon platform="codeforces" className="w-4 h-4" />
-                  <span className="text-xs font-semibold">Codeforces</span>
-                </div>
-                <div className="px-3 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] flex items-center gap-2 text-xs text-[var(--text)] shadow-xs">
-                  <PlatformIcon platform="codechef" className="w-4 h-4" />
-                  <span className="text-xs font-semibold">CodeChef</span>
-                </div>
-                <div className="px-3 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] flex items-center gap-2 text-xs text-[var(--text)] shadow-xs">
-                  <PlatformIcon platform="geeksforgeeks" className="w-4 h-4" />
-                  <span className="text-xs font-semibold">GFG</span>
-                </div>
               </div>
             </div>
           )}
 
           {/* Right Column / Form Container */}
-          <div className={!allowClose ? 'lg:col-span-5 w-full max-w-[440px] mx-auto' : 'w-full'}>
-            <div className="glass-panel rounded-2xl p-6 sm:p-8 shadow-[0_20px_60px_rgba(0,0,0,0.6)] relative antigravity-float-subtle float-delay-2">
+          <div className={!allowClose ? 'lg:col-span-6 w-full max-w-[440px] mx-auto' : 'w-full'}>
+            <div className="glass-panel rounded-3xl p-7 sm:p-9 shadow-[0_24px_60px_rgba(15,23,42,0.12)] relative overflow-hidden antigravity-float-subtle float-delay-2">
+              {/* Subtle Decorative Geometric & Wave Patterns inside Card Corners */}
+              <svg
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-6 -right-6 w-36 h-36 text-[var(--accent)] opacity-[0.14]"
+                viewBox="0 0 120 120"
+                fill="none"
+              >
+                <circle cx="60" cy="60" r="48" stroke="currentColor" strokeWidth="1" strokeDasharray="4 4" />
+                <circle cx="60" cy="60" r="32" stroke="currentColor" strokeWidth="1" />
+                <path d="M60 8V112M8 60H112" stroke="currentColor" strokeWidth="0.75" />
+              </svg>
+              <svg
+                aria-hidden="true"
+                className="pointer-events-none absolute -bottom-8 -left-8 w-36 h-36 text-[var(--neon-violet)] opacity-[0.12]"
+                viewBox="0 0 120 120"
+                fill="none"
+              >
+                <path d="M0 90 Q 30 60 60 90 T 120 90" stroke="currentColor" strokeWidth="1.2" />
+                <path d="M0 72 Q 30 42 60 72 T 120 72" stroke="currentColor" strokeWidth="1" strokeDasharray="3 3" />
+              </svg>
+
+              {/* Clean Login / Sign Up Switcher */}
+              {(view === 'signin' || view === 'signup') && (
+                <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-[var(--glass-pill-bg)] border border-[var(--border)] mb-6">
+                  <button
+                    type="button"
+                    onClick={() => setView('signin')}
+                    className={`liquid-btn elastic-pill py-2 rounded-xl text-xs font-semibold transition-all ${
+                      view === 'signin'
+                        ? 'bg-[var(--primary)] text-[var(--on-primary)] shadow-sm'
+                        : 'text-[var(--muted)] hover:text-[var(--text)]'
+                    }`}
+                  >
+                    Sign In
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setView('signup')}
+                    className={`liquid-btn elastic-pill py-2 rounded-xl text-xs font-semibold transition-all ${
+                      view === 'signup'
+                        ? 'bg-[var(--primary)] text-[var(--on-primary)] shadow-sm'
+                        : 'text-[var(--muted)] hover:text-[var(--text)]'
+                    }`}
+                  >
+                    Sign Up
+                  </button>
+                </div>
+              )}
               {allowClose && (
                 <div className="text-center mb-5">
                   <Logo size="md" showVersion={false} showSubtitle={false} className="justify-center mb-2" />
@@ -230,12 +234,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   onBackToLogin={() => setView('signin')}
                 />
               )}
-
-              {/* Footer Security Badge */}
-              <div className="mt-6 pt-4 border-t border-[var(--border)] text-center flex items-center justify-center gap-1.5 text-[11px] text-[var(--muted)] font-mono">
-                <ShieldCheck className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                <span>Protected by Better Auth & Resend</span>
-              </div>
             </div>
           </div>
         </div>

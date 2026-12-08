@@ -63,8 +63,8 @@ export const PlatformDetailModal: React.FC<PlatformDetailModalProps> = ({
   const stats = platformData.stats;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-sm animate-fade-in">
-      <div className="bg-[var(--surface)] border-t sm:border border-[var(--border)] rounded-t-2xl sm:rounded-2xl w-full max-w-lg p-5 sm:p-6 shadow-2xl relative max-h-[92vh] overflow-y-auto touch-scroll safe-bottom">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#040510]/75 backdrop-blur-xl animate-liquid-reveal">
+      <div className="glass-modal border-t sm:border border-white/15 rounded-t-2xl sm:rounded-2xl w-full max-w-lg p-5 sm:p-6 relative max-h-[92vh] overflow-y-auto touch-scroll safe-bottom">
         {/* Mobile bottom sheet grab handle */}
         <div className="w-12 h-1 bg-[var(--border)] rounded-full mx-auto mb-3 sm:hidden" />
 

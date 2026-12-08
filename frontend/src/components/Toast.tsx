@@ -55,31 +55,41 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-3"
       >
         {toasts.map(toast => {
+          const accentBar =
+            toast.type === 'success'
+              ? 'bg-[var(--neon-emerald)]'
+              : toast.type === 'error'
+                ? 'bg-[var(--danger)]'
+                : 'bg-[var(--accent)]';
+
           return (
             <div
               key={toast.id}
-              className="pointer-events-auto flex items-start gap-3 p-3 rounded-lg bg-[var(--surface)] border border-[var(--border)] shadow-xl text-xs text-[var(--text)] transition-all animate-fade-in"
+              className="pointer-events-auto glass-modal relative overflow-hidden flex items-start gap-3 p-3.5 pl-4 rounded-2xl shadow-2xl text-xs text-[var(--text)] transition-all duration-300 animate-liquid-reveal"
             >
+              {/* Luminous Status Accent Bar */}
+              <span className={`absolute left-0 top-0 bottom-0 w-1 ${accentBar}`} aria-hidden="true" />
+
               {toast.type === 'success' && (
-                <CheckCircle2 className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
+                <CheckCircle2 className="w-4 h-4 text-[var(--neon-emerald)] shrink-0 mt-0.5" />
               )}
               {toast.type === 'error' && (
                 <AlertCircle className="w-4 h-4 text-[var(--danger)] shrink-0 mt-0.5" />
               )}
               {toast.type === 'info' && (
-                <Info className="w-4 h-4 text-[var(--primary)] shrink-0 mt-0.5" />
+                <Info className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
               )}
               <div className="flex-1 min-w-0">
                 <p className="font-semibold text-[var(--text)]">{toast.title}</p>
                 {toast.description && (
-                  <p className="text-[11px] text-[var(--muted)] mt-0.5 font-mono">
+                  <p className="text-[11px] text-[var(--muted)] mt-0.5 font-mono leading-relaxed">
                     {toast.description}
                   </p>
                 )}
               </div>
               <button
                 onClick={() => removeToast(toast.id)}
-                className="text-[var(--muted)] hover:text-[var(--text)] p-0.5 transition"
+                className="liquid-btn text-[var(--muted)] hover:text-[var(--text)] p-1 rounded-lg hover:bg-[var(--surface-hover)] transition"
                 aria-label="Close notification"
               >
                 <X className="w-3.5 h-3.5" />

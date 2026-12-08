@@ -25,17 +25,17 @@ export const TopicList: React.FC<TopicListProps> = ({ topics }) => {
   const hasData = topics.some(t => t.count > 0);
 
   return (
-    <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-4 sm:p-5 flex flex-col justify-between shadow-sm">
+    <div className="glass-panel rounded-2xl p-4 sm:p-5 flex flex-col justify-between">
       {/* Header */}
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-2">
-          <div className="w-6 h-6 rounded bg-[var(--accent)]/10 text-[var(--accent)] border border-[var(--accent)]/20 flex items-center justify-center shrink-0">
-            <Layers className="w-3.5 h-3.5 text-[var(--accent)]" />
+          <div className="w-7 h-7 rounded-xl bg-[#00F0FF]/12 text-[#00F0FF] border border-[#00F0FF]/30 flex items-center justify-center shrink-0 shadow-[0_0_12px_rgba(0,240,255,0.18)]">
+            <Layers className="w-3.5 h-3.5 text-[#00F0FF]" />
           </div>
           <h3 className="font-semibold text-[var(--text)] text-sm tracking-tight font-sans">DSA & Topic Coverage</h3>
         </div>
         {hasData && (
-          <span className="text-[10px] font-mono text-[var(--muted)] bg-[var(--bg)] px-2 py-0.5 rounded border border-[var(--border)]">
+          <span className="glass-pill text-[10px] font-mono text-[var(--muted)] px-2.5 py-0.5 rounded-full">
             Top Practiced
           </span>
         )}
@@ -48,9 +48,9 @@ export const TopicList: React.FC<TopicListProps> = ({ topics }) => {
             <span className="text-[var(--text)]/90 w-24 sm:w-32 truncate font-medium">{topic.name}</span>
 
             {/* Progress track */}
-            <div className="flex-1 h-1.5 bg-[var(--bg)] rounded-full overflow-hidden border border-[var(--border)]">
+            <div className="flex-1 h-1.5 bg-white/[0.06] rounded-full overflow-hidden border border-white/10">
               <div
-                className="h-full bg-[var(--accent)] rounded-full transition-all duration-500"
+                className="h-full bg-gradient-to-r from-[#00F0FF] to-[#8A2BE2] rounded-full progress-morph transition-all duration-500"
                 style={{ width: `${hasData ? Math.min(100, Math.max(topic.percentage, 4)) : 0}%` }}
               />
             </div>

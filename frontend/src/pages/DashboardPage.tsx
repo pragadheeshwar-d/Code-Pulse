@@ -16,6 +16,8 @@ import { ProblemsChart } from '../components/ProblemsChart';
 import { RecentActivityTable } from '../components/RecentActivityTable';
 import { DailyMotivationBanner } from '../components/DailyMotivationBanner';
 import { PracticeHubDashboardSection } from '../components/PracticeHubDashboardSection';
+import { LoginStreakWidget } from '../components/LoginStreakWidget';
+import { LoginStreakState } from '../utils/loginStreak';
 import { NavItem } from '../components/Sidebar';
 import {
   PlatformCardData,
@@ -39,6 +41,10 @@ interface DashboardPageProps {
   insights: string[];
   goals?: Goal[];
   practiceSummary?: PracticeDashboardSummary | null;
+  loginStreak?: LoginStreakState;
+  onCelebrateStreak?: () => void;
+  onSimulateNextDay?: () => void;
+  onResetLoginStreak?: () => void;
   onNavigate?: (tab: NavItem) => void;
   onConnectPlatform: (platform: PlatformType) => void;
   onViewAllProblems: () => void;
@@ -58,6 +64,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   insights,
   goals = [],
   practiceSummary = null,
+  loginStreak,
+  onCelebrateStreak,
+  onSimulateNextDay,
+  onResetLoginStreak,
   onNavigate,
   onConnectPlatform,
   onViewAllProblems,
@@ -83,12 +93,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   const todayGoal = activeGoals[0] || null;
 
   return (
-    <div className="space-y-5 animate-liquid-reveal">
+    <div className="space-y-6 animate-liquid-reveal">
       {/* 1. Dynamic Daily Motivation Banner */}
       <DailyMotivationBanner user={user} />
 
-      {/* 2. Key Metrics Row (Compact, dense developer layout) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+      {/* 2. Key Metrics Row */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <MetricCard
           title="Problems Solved"
           value={totalProblems}
@@ -132,9 +142,22 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         />
       </div>
 
-      {/* 3. Today's Focus Card */}
-      <div className="glass-panel p-4 sm:p-5 rounded-2xl">
-        <div className="flex items-center justify-between pb-3 border-b border-white/10">
+      {/* 2.5 Streak & Focus Grid */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
+        {loginStreak && onCelebrateStreak && onSimulateNextDay && onResetLoginStreak && (
+          <div className="xl:col-span-7">
+            <LoginStreakWidget
+              streakState={loginStreak}
+              onCelebrate={onCelebrateStreak}
+              onSimulateNextDay={onSimulateNextDay}
+              onResetStreak={onResetLoginStreak}
+            />
+          </div>
+        )}
+
+        {/* 3. Today's Focus Card */}
+        <div className={`${loginStreak ? 'xl:col-span-5' : 'xl:col-span-12'} glass-panel p-5 rounded-2xl flex flex-col justify-between`}>
+          <div className="flex items-center justify-between pb-3 border-b border-[var(--border)]">
           <div className="flex items-center gap-2">
             <Target className="w-4 h-4 text-[var(--accent)]" />
             <h3 className="text-xs font-mono font-semibold uppercase tracking-wider text-[var(--text)]">
@@ -175,9 +198,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             </div>
 
             {/* Progress bar */}
-            <div className="w-full h-2 bg-white/[0.06] rounded-full overflow-hidden border border-white/10">
+            <div className="w-full h-2 bg-[var(--surface-hover)] rounded-full overflow-hidden border border-[var(--border)]">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-[#00F0FF] to-[#8A2BE2] shadow-[0_0_12px_rgba(0,240,255,0.45)] transition-all duration-500"
+                className="h-full rounded-full bg-gradient-to-r from-[var(--accent)] to-[var(--neon-violet)] progress-morph transition-all duration-500"
                 style={{ width: `${Math.min(todayGoal.progress_percentage || 0, 100)}%` }}
               />
             </div>
@@ -206,7 +229,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             {onCreateGoal && (
               <button
                 onClick={onCreateGoal}
-                className="liquid-btn flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#00F0FF] to-[#8A2BE2] text-[#050612] font-semibold text-xs shadow-[0_0_20px_rgba(0,240,255,0.28)] transition shrink-0 self-start sm:self-auto"
+                className="liquid-btn border-chase flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-[var(--accent)] to-[var(--neon-violet)] text-white font-semibold text-xs shadow-sm transition shrink-0 self-start sm:self-auto"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Create goal</span>
@@ -214,6 +237,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             )}
           </div>
         )}
+        </div>
       </div>
 
       {/* 3.5 Practice Hub Compact Section */}

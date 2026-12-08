@@ -18,15 +18,15 @@ export const DifficultyChart: React.FC<DifficultyChartProps> = ({ data }) => {
     : [{ name: 'Empty', value: 1, color: 'var(--border)' }];
 
   return (
-    <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-4 sm:p-5 flex flex-col justify-between shadow-sm">
+    <div className="glass-panel rounded-2xl p-4 sm:p-5 flex flex-col justify-between">
       {/* Header */}
       <div className="flex items-center justify-between mb-3">
         <div className="flex items-center gap-2">
-          <div className="w-2 h-2 rounded-full bg-[var(--accent)]" />
+          <div className="w-2 h-2 rounded-full bg-[#00F0FF] shadow-[0_0_8px_#00F0FF]" />
           <h3 className="font-semibold text-[var(--text)] text-sm tracking-tight font-sans">Difficulty Distribution</h3>
         </div>
         {hasData && (
-          <span className="text-[10px] text-[var(--muted)] bg-[var(--bg)] px-2 py-0.5 rounded border border-[var(--border)] font-mono">
+          <span className="glass-pill text-[10px] text-[var(--muted)] px-2.5 py-0.5 rounded-full font-mono">
             Unified Tiers
           </span>
         )}

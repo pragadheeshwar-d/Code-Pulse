@@ -290,20 +290,20 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-16 sm:pt-24 px-4 bg-black/75 backdrop-blur-sm animate-fade-in"
+      className="fixed inset-0 z-50 flex items-start justify-center pt-16 sm:pt-24 px-4 bg-[#040510]/70 backdrop-blur-xl animate-liquid-reveal"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-label="Command Palette"
     >
       <div
-        className="w-full max-w-xl bg-[var(--surface)] border border-[var(--border)] rounded-xl shadow-2xl overflow-hidden text-[var(--text)]"
+        className="w-full max-w-xl glass-modal rounded-2xl overflow-hidden text-[var(--text)]"
         onClick={e => e.stopPropagation()}
         onKeyDown={handleKeyDown}
       >
         {/* Search Input Bar */}
-        <div className="flex items-center gap-3 px-4 py-3.5 border-b border-[var(--border)] bg-[var(--surface)]">
-          <Search className="w-4 h-4 text-[var(--muted)] shrink-0" />
+        <div className="flex items-center gap-3 px-4 py-3.5 border-b border-white/10 bg-white/[0.03]">
+          <Search className="w-4 h-4 text-[#00F0FF] shrink-0" />
           <input
             ref={inputRef}
             type="text"

@@ -4,6 +4,7 @@ interface LogoProps {
   size?: 'sm' | 'md' | 'lg';
   showVersion?: boolean;
   showSubtitle?: boolean;
+  showText?: boolean;
   className?: string;
 }
 
@@ -11,6 +12,7 @@ export const Logo: React.FC<LogoProps> = ({
   size = 'md',
   showVersion = true,
   showSubtitle = true,
+  showText = true,
   className = ''
 }) => {
   const iconDimensions = {
@@ -65,24 +67,26 @@ export const Logo: React.FC<LogoProps> = ({
       </div>
 
       {/* Brand Text Block */}
-      <div className="flex flex-col justify-center min-w-0">
-        <div className="flex items-center gap-1.5">
-          <span className={`font-extrabold tracking-tight text-[var(--text)] font-sans ${textSizes[size]}`}>
-            CODE<span className="text-[var(--accent)] drop-shadow-[0_0_8px_rgba(52,211,153,0.35)]">PULSE</span>
-          </span>
-          {showVersion && (
-            <span className="px-1.5 py-0.5 text-[9px] font-mono uppercase bg-[var(--accent)]/10 text-[var(--accent)] border border-[var(--accent)]/25 rounded font-bold tracking-widest shrink-0">
-              v1.0
+      {showText && (
+        <div className="flex flex-col justify-center min-w-0">
+          <div className="flex items-center gap-1.5">
+            <span className={`font-extrabold tracking-tight text-[var(--text)] font-sans ${textSizes[size]}`}>
+              CODE<span className="text-[var(--accent)]">PULSE</span>
+            </span>
+            {showVersion && (
+              <span className="px-1.5 py-0.5 text-[9px] font-mono uppercase bg-[var(--accent-muted)] text-[var(--accent)] border border-[var(--accent)]/25 rounded font-bold tracking-widest shrink-0">
+                v1.0
+              </span>
+            )}
+          </div>
+
+          {showSubtitle && (
+            <span className="text-[9px] tracking-wide uppercase text-[var(--accent)] font-semibold block mt-0.5 font-mono truncate">
+              ALL YOUR CODING STATS, ONE PLACE
             </span>
           )}
         </div>
-
-        {showSubtitle && (
-          <span className="text-[9px] tracking-wide uppercase text-[var(--accent)] font-semibold block mt-0.5 font-mono truncate">
-            ALL YOUR CODING STATS, ONE PLACE
-          </span>
-        )}
-      </div>
+      )}
     </div>
   );
 };

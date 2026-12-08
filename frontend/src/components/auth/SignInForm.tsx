@@ -121,13 +121,12 @@ export const SignInForm: React.FC<SignInFormProps> = ({
       <GoogleButton onError={(msg) => setError(msg)} label="Continue with Google" />
 
       {/* Divider */}
-      <div className="relative flex items-center justify-center">
-        <div className="absolute inset-0 flex items-center">
-          <div className="w-full border-t border-[var(--border)]" />
-        </div>
-        <span className="relative px-3 bg-[var(--surface)] text-[11px] font-mono text-[var(--muted)] uppercase tracking-wider">
+      <div className="relative flex items-center gap-3">
+        <div className="flex-1 border-t border-[var(--border)]" />
+        <span className="text-[11px] font-mono text-[var(--muted)] uppercase tracking-wider">
           OR
         </span>
+        <div className="flex-1 border-t border-[var(--border)]" />
       </div>
 
       {/* Unverified Email Alert */}
@@ -212,7 +211,7 @@ export const SignInForm: React.FC<SignInFormProps> = ({
               placeholder="••••••••"
               autoComplete="current-password"
               required
-              className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-xl pl-10 pr-10 py-2.5 text-xs text-[var(--text)] placeholder-[var(--muted)] focus:outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)] transition-all min-h-[44px]"
+              className="glass-input w-full rounded-xl pl-10 pr-10 py-2.5 text-xs text-[var(--text)] placeholder-[var(--muted)] min-h-[44px]"
             />
             <button
               type="button"
@@ -228,10 +227,10 @@ export const SignInForm: React.FC<SignInFormProps> = ({
         <button
           type="submit"
           disabled={loading}
-          className="w-full py-2.5 px-4 bg-[var(--primary)] hover:opacity-90 disabled:opacity-50 text-[var(--on-primary)] rounded-xl text-xs font-bold shadow-lg transition-all flex items-center justify-center gap-2 min-h-[44px] active:scale-[0.98]"
+          className="liquid-btn border-chase w-full py-2.5 px-4 bg-gradient-to-r from-[var(--accent)] to-[var(--neon-violet)] disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-[0_8px_24px_rgba(79,70,229,0.28)] transition-all flex items-center justify-center gap-2 min-h-[44px]"
         >
           {loading ? (
-            <span className="inline-block w-4 h-4 border-2 border-[var(--on-primary)]/30 border-t-[var(--on-primary)] rounded-full animate-spin" />
+            <span className="inline-block w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
           ) : (
             <>
               <span>Sign In</span>

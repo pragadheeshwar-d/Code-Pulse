@@ -1,15 +1,12 @@
 import { createAuthClient } from 'better-auth/react';
 
-// In development, defaults to backend API port (5000) or window.location.origin
+// Use same-origin Vite proxy in development (port 5173 -> :5000) so cookies and OAuth redirects share origin
 const getAuthBaseUrl = () => {
   const envUrl = import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL;
   if (envUrl) {
     return envUrl.replace(/\/api\/?$/, '');
   }
   if (typeof window !== 'undefined') {
-    if (window.location.port === '5173') {
-      return `${window.location.protocol}//${window.location.hostname}:5000`;
-    }
     return window.location.origin;
   }
   return 'http://localhost:5000';

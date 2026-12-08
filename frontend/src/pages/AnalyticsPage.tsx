@@ -30,15 +30,15 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
   onConnectClick
 }) => {
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 animate-liquid-reveal">
       {/* 1. Header with Time Ranges */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[var(--border)]">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-white/10">
         <div>
           <div className="flex items-center gap-2.5">
-            <h2 className="text-lg sm:text-xl font-bold text-[var(--text)] tracking-tight font-sans">
+            <h2 className="text-lg sm:text-xl font-bold text-[var(--text)] tracking-tight font-sans glow-text-cyan">
               Analytics & Insights
             </h2>
-            <span className="px-2 py-0.5 rounded text-xs font-mono font-medium bg-[var(--surface)] text-[var(--muted)] border border-[var(--border)]">
+            <span className="glass-pill px-2.5 py-0.5 rounded-full text-xs font-mono font-medium text-[var(--muted)]">
               {difficultyData.total} problems evaluated
             </span>
           </div>

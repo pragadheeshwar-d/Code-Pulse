@@ -14,10 +14,10 @@ interface AntigravityCardProps extends React.HTMLAttributes<HTMLDivElement> {
 }
 
 const GLOW_COLORS: Record<NonNullable<AntigravityCardProps['glowTone']>, string> = {
-  cyan: 'rgba(0, 240, 255, 0.16)',
-  violet: 'rgba(138, 43, 226, 0.18)',
-  uv: 'rgba(77, 0, 255, 0.18)',
-  emerald: 'rgba(52, 211, 153, 0.15)'
+  cyan: 'rgba(79, 70, 229, 0.11)',
+  violet: 'rgba(168, 85, 247, 0.14)',
+  uv: 'rgba(147, 51, 234, 0.14)',
+  emerald: 'rgba(16, 185, 129, 0.12)'
 };
 
 export const AntigravityCard: React.FC<AntigravityCardProps> = ({
@@ -26,7 +26,7 @@ export const AntigravityCard: React.FC<AntigravityCardProps> = ({
   floatIndex = 1,
   disableFloat = false,
   disableTilt = false,
-  glowTone = 'cyan',
+  glowTone = 'violet',
   onMouseMove,
   onMouseLeave,
   onMouseDown,
@@ -56,8 +56,8 @@ export const AntigravityCard: React.FC<AntigravityCardProps> = ({
       const relX = (e.clientX - rect.left) / rect.width;
       const relY = (e.clientY - rect.top) / rect.height;
 
-      const ry = (relX - 0.5) * 6;   // subtle +/- 3 deg
-      const rx = (0.5 - relY) * 5;   // subtle +/- 2.5 deg
+      const ry = (relX - 0.5) * 4.5;
+      const rx = (0.5 - relY) * 4;
 
       setGlowPos({
         x: `${Math.round(relX * 100)}%`,
@@ -98,8 +98,8 @@ export const AntigravityCard: React.FC<AntigravityCardProps> = ({
   const dynamicTransform =
     !prefersReducedMotion && (tilt.hovered || tilt.pressed)
       ? `perspective(950px) rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg) translate3d(0, ${
-          tilt.pressed ? '2px' : '-4px'
-        }, 0) scale(${tilt.pressed ? '0.988' : '1.01'})`
+          tilt.pressed ? '2px' : '-3px'
+        }, 0) scale(${tilt.pressed ? '0.99' : '1.008'})`
       : undefined;
 
   return (
@@ -109,23 +109,23 @@ export const AntigravityCard: React.FC<AntigravityCardProps> = ({
       onMouseLeave={handleLeave}
       onMouseDown={handleDown}
       onMouseUp={handleUp}
-      className={`glass-panel relative overflow-hidden rounded-2xl ${floatClass} ${className}`}
+      className={`glass-panel liquid-shape relative overflow-hidden rounded-2xl ${floatClass} ${className}`}
       style={{
         ...style,
         transform: dynamicTransform,
         transition: tilt.hovered
-          ? 'transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.35s ease, box-shadow 0.4s ease'
-          : 'transform 0.6s cubic-bezier(0.19, 1, 0.22, 1), border-color 0.35s ease, box-shadow 0.4s ease'
+          ? 'transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), border-radius 0.7s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.35s ease, box-shadow 0.4s ease'
+          : 'transform 0.65s cubic-bezier(0.19, 1, 0.22, 1), border-radius 0.7s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.35s ease, box-shadow 0.4s ease'
       }}
       {...rest}
     >
-      {/* Interactive Cursor-Tracking Luminous Underglow */}
+      {/* Refractive Liquid Sheen on Hover */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 transition-opacity duration-500"
         style={{
           opacity: tilt.hovered ? 1 : 0,
-          background: `radial-gradient(320px circle at ${glowPos.x} ${glowPos.y}, ${GLOW_COLORS[glowTone]}, transparent 70%)`
+          background: `radial-gradient(340px circle at ${glowPos.x} ${glowPos.y}, ${GLOW_COLORS[glowTone]}, transparent 70%)`
         }}
       />
       <div className="relative z-10 h-full">{children}</div>

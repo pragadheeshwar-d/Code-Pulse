@@ -9,6 +9,17 @@ import { MobileBottomNav } from './components/MobileBottomNav';
 import { CommandPalette } from './components/CommandPalette';
 import { ToastProvider, useToast } from './components/Toast';
 import { AntigravityBackdrop } from './components/AntigravityBackdrop';
+import { ThemeProvider, useTheme } from './utils/theme';
+import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
+import { PulseLoader } from './components/PulseLoader';
+import { AppreciationBanner, AppreciationPayload } from './components/AppreciationBanner';
+import {
+  LoginStreakState,
+  getLoginStreakState,
+  recordDailyLoginCheckIn,
+  simulateNextDayCheckIn,
+  resetLoginStreak
+} from './utils/loginStreak';
 
 // Pages
 import { DashboardPage } from './pages/DashboardPage';
@@ -173,18 +184,173 @@ const MainAppContent: React.FC = () => {
   const [selectedDetailPlatform, setSelectedDetailPlatform] = useState<PlatformCardData | null>(null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
+  const { toggleTheme } = useTheme();
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('codepulse_sidebar_collapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
 
-  // Global Cmd+K / Ctrl+K keyboard shortcut
+  const handleToggleSidebar = useCallback(() => {
+    setIsSidebarCollapsed(prev => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('codepulse_sidebar_collapsed', String(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  // Frontend-only Login Streak & Appreciation Celebration State
+  const userStreakKey = user?.email || user?.id || 'default';
+  const [loginStreak, setLoginStreak] = useState<LoginStreakState>(() => getLoginStreakState('default'));
+  const [celebration, setCelebration] = useState<AppreciationPayload | null>(null);
+
+  const triggerCelebration = useCallback((title: string, message: string, streakDays: number, milestone?: number | null) => {
+    setCelebration({
+      id: Date.now(),
+      title,
+      message,
+      streakDays,
+      milestone
+    });
+  }, []);
+
   useEffect(() => {
+    if (authStatus === 'authenticated' && user) {
+      const result = recordDailyLoginCheckIn(user.email || user.id);
+      setLoginStreak(result.state);
+      if (result.isNewDay) {
+        triggerCelebration(
+          result.milestoneReached ? `${result.milestoneReached}-Day Streak Milestone!` : 'Daily Check-In Recorded!',
+          result.message,
+          result.state.currentStreak,
+          result.milestoneReached
+        );
+      }
+    }
+  }, [authStatus, user, triggerCelebration]);
+
+  const handleCelebrateStreak = useCallback(() => {
+    const current = loginStreak.currentStreak || 1;
+    triggerCelebration(
+      `${current}-Day Streak Appreciation`,
+      'Consistency compounds! Every problem solved and every check-in builds unstoppable momentum.',
+      current,
+      null
+    );
+  }, [loginStreak.currentStreak, triggerCelebration]);
+
+  const handleSimulateNextDay = useCallback(() => {
+    const result = simulateNextDayCheckIn(userStreakKey);
+    setLoginStreak(result.state);
+    triggerCelebration(
+      result.milestoneReached ? `${result.milestoneReached}-Day Streak Milestone!` : `Day ${result.state.currentStreak} Checked In!`,
+      result.message,
+      result.state.currentStreak,
+      result.milestoneReached
+    );
+  }, [userStreakKey, triggerCelebration]);
+
+  const handleResetLoginStreak = useCallback(() => {
+    const fresh = resetLoginStreak(userStreakKey);
+    setLoginStreak(fresh);
+    toastInfo('Login streak reset', 'Local daily check-in streak cleared.');
+  }, [userStreakKey, toastInfo]);
+
+  // Global Keyboard Shortcuts (ignoring text inputs except Escape)
+  useEffect(() => {
+    let gPending = false;
+    let gTimer: number | undefined;
+
+    const isEditableTarget = (target: EventTarget | null): boolean => {
+      if (!(target instanceof HTMLElement)) return false;
+      const tag = target.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+    };
+
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setIsCommandPaletteOpen(prev => !prev);
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        setIsCommandPaletteOpen(false);
+        setIsShortcutsOpen(false);
+        setIsConnectModalOpen(false);
+        setIsGoalModalOpen(false);
+        setIsPlatformDetailModalOpen(false);
+        setIsMobileMenuOpen(false);
+        return;
+      }
+
+      if (isEditableTarget(e.target)) return;
+
+      // Alt + 1..4 quick navigation
+      if (e.altKey && !e.metaKey && !e.ctrlKey) {
+        if (e.key === '1') { e.preventDefault(); handleTabChange('dashboard'); return; }
+        if (e.key === '2') { e.preventDefault(); handleTabChange('problems'); return; }
+        if (e.key === '3') { e.preventDefault(); handleTabChange('analytics'); return; }
+        if (e.key === '4') { e.preventDefault(); handleTabChange('contests'); return; }
+      }
+
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      const key = e.key;
+
+      // Two-key sequence: G then D / P / A / C
+      if (gPending) {
+        gPending = false;
+        if (gTimer) window.clearTimeout(gTimer);
+        const lower = key.toLowerCase();
+        if (lower === 'd') { e.preventDefault(); handleTabChange('dashboard'); return; }
+        if (lower === 'p') { e.preventDefault(); handleTabChange('problems'); return; }
+        if (lower === 'a') { e.preventDefault(); handleTabChange('analytics'); return; }
+        if (lower === 'c') { e.preventDefault(); handleTabChange('contests'); return; }
+      }
+
+      if (key.toLowerCase() === 'g') {
+        gPending = true;
+        if (gTimer) window.clearTimeout(gTimer);
+        gTimer = window.setTimeout(() => { gPending = false; }, 900);
+        return;
+      }
+
+      if (key === '/') {
+        e.preventDefault();
+        setIsCommandPaletteOpen(true);
+        return;
+      }
+
+      if (key === '?') {
+        e.preventDefault();
+        setIsShortcutsOpen(prev => !prev);
+        return;
+      }
+
+      if (key === '[' || key.toLowerCase() === 'b') {
+        e.preventDefault();
+        handleToggleSidebar();
+        return;
+      }
+
+      if (key.toLowerCase() === 'd' || (e.shiftKey && key.toLowerCase() === 't')) {
+        e.preventDefault();
+        toggleTheme();
       }
     };
+
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      if (gTimer) window.clearTimeout(gTimer);
+    };
+  }, [handleTabChange, handleToggleSidebar, toggleTheme]);
 
   const handleLogout = async () => {
     await api.logout();
@@ -380,6 +546,12 @@ const MainAppContent: React.FC = () => {
       await api.createGoal(goalData);
       await loadAllData();
       toastSuccess('Goal created', `Milestone target "${goalData.title}" set.`);
+      triggerCelebration(
+        'New Milestone Set!',
+        `Target "${goalData.title}" is now active. Stay consistent and crush it!`,
+        loginStreak.currentStreak || 1,
+        null
+      );
     } catch (err: any) {
       toastError('Failed to create goal', err?.message);
     }
@@ -440,21 +612,12 @@ const MainAppContent: React.FC = () => {
   };
 
   if (authStatus === 'checking') {
-    return (
-      <div className="min-h-screen bg-transparent relative flex items-center justify-center" aria-label="Checking session">
-        <AntigravityBackdrop />
-        <div className="glass-panel px-5 py-3 rounded-full flex items-center gap-3 text-xs font-mono text-[var(--muted)] antigravity-float-subtle">
-          <span className="w-2 h-2 rounded-full bg-[var(--accent)] animate-ping" />
-          <span>Initializing zero-gravity workspace...</span>
-        </div>
-      </div>
-    );
+    return <PulseLoader />;
   }
 
   if (authStatus === 'unauthenticated') {
     return (
       <div className="relative min-h-screen bg-transparent">
-        <AntigravityBackdrop />
         <AuthModal
           isOpen
           allowClose={false}
@@ -472,8 +635,9 @@ const MainAppContent: React.FC = () => {
   return (
     <div className="h-screen h-[100dvh] overflow-hidden bg-transparent text-[var(--text)] flex flex-col relative">
       <AntigravityBackdrop />
-      <div className="h-full w-full flex flex-col lg:grid lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)] overflow-hidden relative z-10">
-        {/* Sidebar: Desktop persistent + Mobile drawer */}
+      <AppreciationBanner celebration={celebration} onDismiss={() => setCelebration(null)} />
+      <div className="h-full w-full flex flex-col lg:flex-row overflow-hidden relative z-10">
+        {/* Sidebar: Desktop persistent iOS liquid-glass + Mobile drawer */}
         <Sidebar
           currentTab={currentTab}
           onTabChange={handleTabChange}
@@ -481,11 +645,17 @@ const MainAppContent: React.FC = () => {
           platforms={platforms}
           lastSyncedText={getLastSyncedText()}
           isSyncing={isSyncing}
+          loginStreak={loginStreak.currentStreak}
+          onSync={handleSyncAll}
+          onOpenShortcuts={() => setIsShortcutsOpen(true)}
+          onCelebrateStreak={handleCelebrateStreak}
           onOpenAuth={() => setIsAuthModalOpen(true)}
           onLogout={handleLogout}
           isMobileOpen={isMobileMenuOpen}
           onCloseMobile={() => setIsMobileMenuOpen(false)}
           onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
+          isCollapsed={isSidebarCollapsed}
+          onToggleCollapse={handleToggleSidebar}
         />
 
         {/* Main Content Column: Independently scrollable right side */}
@@ -510,6 +680,7 @@ const MainAppContent: React.FC = () => {
               lastSyncedText={getLastSyncedText()}
               isSyncing={isSyncing}
               syncError={syncError}
+              loginStreak={loginStreak.currentStreak}
               onSync={handleSyncAll}
               onOpenProfile={() => handleTabChange('settings')}
               onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
@@ -530,6 +701,10 @@ const MainAppContent: React.FC = () => {
                 insights={insights}
                 goals={goals}
                 practiceSummary={practiceSummary}
+                loginStreak={loginStreak}
+                onCelebrateStreak={handleCelebrateStreak}
+                onSimulateNextDay={handleSimulateNextDay}
+                onResetLoginStreak={handleResetLoginStreak}
                 onNavigate={handleTabChange}
                 onConnectPlatform={openConnectModal}
                 onViewAllProblems={() => handleTabChange('problems')}
@@ -694,14 +869,21 @@ const MainAppContent: React.FC = () => {
           loadAllData();
         }}
       />
+
+      <KeyboardShortcutsModal
+        isOpen={isShortcutsOpen}
+        onClose={() => setIsShortcutsOpen(false)}
+      />
     </div>
   );
 };
 
 export const App: React.FC = () => {
   return (
-    <ToastProvider>
-      <MainAppContent />
-    </ToastProvider>
+    <ThemeProvider>
+      <ToastProvider>
+        <MainAppContent />
+      </ToastProvider>
+    </ThemeProvider>
   );
 };

@@ -32,9 +32,9 @@ export const ActivityPage: React.FC<ActivityPageProps> = ({
   });
 
   return (
-    <div className="space-y-4 sm:space-y-5">
+    <div className="space-y-4 sm:space-y-5 animate-liquid-reveal">
       {/* 1. Header */}
-      <div className="pb-3 border-b border-[var(--border)]">
+      <div className="pb-3 border-b border-white/10">
         <h2 className="text-lg sm:text-xl font-bold text-[var(--text)] tracking-tight font-sans">
           Activity Timeline
         </h2>
