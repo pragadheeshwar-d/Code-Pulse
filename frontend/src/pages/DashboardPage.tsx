@@ -83,12 +83,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   const todayGoal = activeGoals[0] || null;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 animate-liquid-reveal">
       {/* 1. Dynamic Daily Motivation Banner */}
       <DailyMotivationBanner user={user} />
 
       {/* 2. Key Metrics Row (Compact, dense developer layout) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         <MetricCard
           title="Problems Solved"
           value={totalProblems}
@@ -96,6 +96,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           iconColor="text-[var(--accent)]"
           hasData={effectiveHasData}
           subtitle="Verified solves"
+          floatIndex={1}
           onConnectClick={() => onConnectPlatform('leetcode')}
         />
         <MetricCard
@@ -105,6 +106,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           iconColor="text-[var(--accent)]"
           hasData={effectiveHasData}
           subtitle="Days with activity"
+          floatIndex={2}
           onConnectClick={() => onConnectPlatform('leetcode')}
         />
         <MetricCard
@@ -115,6 +117,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           hasData={effectiveHasData}
           badge={effectiveHasData && longestStreak ? `Max ${longestStreak}d` : undefined}
           subtitle={effectiveHasData && longestStreak ? `Max: ${longestStreak} days` : 'Consecutive days'}
+          floatIndex={3}
           onConnectClick={() => onConnectPlatform('leetcode')}
         />
         <MetricCard
@@ -124,13 +127,14 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           iconColor="text-[var(--accent)]"
           hasData={effectiveHasData}
           subtitle="Across all handles"
+          floatIndex={4}
           onConnectClick={() => onConnectPlatform('leetcode')}
         />
       </div>
 
       {/* 3. Today's Focus Card */}
-      <div className="p-4 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
-        <div className="flex items-center justify-between pb-3 border-b border-[var(--border-subtle)]">
+      <div className="glass-panel p-4 sm:p-5 rounded-2xl">
+        <div className="flex items-center justify-between pb-3 border-b border-white/10">
           <div className="flex items-center gap-2">
             <Target className="w-4 h-4 text-[var(--accent)]" />
             <h3 className="text-xs font-mono font-semibold uppercase tracking-wider text-[var(--text)]">
@@ -171,9 +175,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             </div>
 
             {/* Progress bar */}
-            <div className="w-full h-1.5 bg-[var(--bg)] rounded-full overflow-hidden border border-[var(--border)]">
+            <div className="w-full h-2 bg-white/[0.06] rounded-full overflow-hidden border border-white/10">
               <div
-                className="h-full rounded-full bg-[var(--accent)] transition-all duration-500"
+                className="h-full rounded-full bg-gradient-to-r from-[#00F0FF] to-[#8A2BE2] shadow-[0_0_12px_rgba(0,240,255,0.45)] transition-all duration-500"
                 style={{ width: `${Math.min(todayGoal.progress_percentage || 0, 100)}%` }}
               />
             </div>
@@ -202,7 +206,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             {onCreateGoal && (
               <button
                 onClick={onCreateGoal}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--on-primary)] font-semibold text-xs hover:opacity-90 transition shrink-0 self-start sm:self-auto"
+                className="liquid-btn flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#00F0FF] to-[#8A2BE2] text-[#050612] font-semibold text-xs shadow-[0_0_20px_rgba(0,240,255,0.28)] transition shrink-0 self-start sm:self-auto"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Create goal</span>
@@ -243,7 +247,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 
       {/* 5. Performance Insights Snapshot */}
       {insights.length > 0 && (
-        <div className="p-4 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
+        <div className="glass-panel p-4 sm:p-5 rounded-2xl">
           <div className="flex items-center gap-2 mb-3">
             <Sparkles className="w-4 h-4 text-[var(--accent)]" />
             <h4 className="text-xs font-mono font-semibold uppercase tracking-wider text-[var(--text)]">
@@ -254,9 +258,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             {insights.map((ins, i) => (
               <div
                 key={i}
-                className="p-2.5 rounded-lg bg-[var(--bg)] border border-[var(--border-subtle)] text-xs text-[var(--text)]/90 flex items-start gap-2.5"
+                className="p-3 rounded-xl bg-white/[0.04] border border-white/10 text-xs text-[var(--text)]/90 flex items-start gap-2.5 hover:border-[#00F0FF]/30 transition-colors"
               >
-                <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] mt-1.5 shrink-0" />
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shadow-[0_0_8px_#00F0FF] mt-1.5 shrink-0" />
                 <span className="leading-relaxed">{ins}</span>
               </div>
             ))}

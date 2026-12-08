@@ -23,7 +23,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   return (
     <nav
       aria-label="Mobile Navigation Bar"
-      className="fixed bottom-0 left-0 right-0 z-40 bg-[var(--bg)]/95 backdrop-blur-md border-t border-[var(--border)] lg:hidden safe-bottom"
+      className="fixed bottom-0 left-0 right-0 z-40 bg-[rgba(10,12,28,0.72)] backdrop-blur-2xl border-t border-white/10 shadow-[0_-8px_32px_rgba(0,0,0,0.5)] lg:hidden safe-bottom"
     >
       <div className="grid grid-cols-5 h-14 max-w-lg mx-auto px-2">
         {primaryTabs.map(item => {

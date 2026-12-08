@@ -2,17 +2,20 @@ import React from 'react';
 import { ShieldCheck, ShieldAlert } from 'lucide-react';
 import { PlatformCardData, PlatformType } from '../types';
 import { PlatformIcon } from './PlatformIcon';
+import { AntigravityCard } from './AntigravityCard';
 
 interface PlatformCardProps {
   data: PlatformCardData;
   onConnect: (platform: PlatformType) => void;
   onManage: (platform: PlatformType) => void;
+  floatIndex?: 1 | 2 | 3 | 4 | 5 | 6;
 }
 
 export const PlatformCard: React.FC<PlatformCardProps> = ({
   data,
   onConnect,
-  onManage
+  onManage,
+  floatIndex = 2
 }) => {
   const getPlatformConfig = (platform: PlatformType) => {
     switch (platform) {
@@ -81,14 +84,19 @@ export const PlatformCard: React.FC<PlatformCardProps> = ({
   };
 
   return (
-    <div className={`bg-[var(--surface)] border ${config.borderColor} rounded-xl p-4 xl:p-5 flex flex-col justify-between transition-all group relative overflow-hidden h-full shadow-sm hover:shadow-md`}>
-      <div>
-        {/* Top Header */}
-        <div className="flex items-center justify-between pb-3 border-b border-[var(--border)] min-h-[48px]">
-          <div className="flex items-center gap-2.5 min-w-0 flex-1 mr-2">
-            <div className="w-8 h-8 rounded-lg bg-[var(--bg)] border border-[var(--border)] flex items-center justify-center shrink-0">
-              {config.iconSvg}
-            </div>
+    <AntigravityCard
+      floatIndex={floatIndex}
+      glowTone={data.platform === 'leetcode' || data.platform === 'codechef' ? 'violet' : 'cyan'}
+      className={`p-4 xl:p-5 h-full group ${config.borderColor}`}
+    >
+      <div className="flex flex-col justify-between h-full">
+        <div>
+          {/* Top Header */}
+          <div className="flex items-center justify-between pb-3 border-b border-white/10 min-h-[48px]">
+            <div className="flex items-center gap-2.5 min-w-0 flex-1 mr-2">
+              <div className="w-8 h-8 rounded-xl bg-white/[0.06] border border-white/15 flex items-center justify-center shrink-0 shadow-[0_0_12px_rgba(0,240,255,0.1)]">
+                {config.iconSvg}
+              </div>
             <div className="min-w-0 flex-1">
               <h3 className="font-semibold text-[var(--text)] text-xs sm:text-sm tracking-tight truncate font-sans">
                 {config.name}
@@ -212,7 +220,7 @@ export const PlatformCard: React.FC<PlatformCardProps> = ({
           <button
             onClick={() => onManage(data.platform)}
             aria-label={`Manage ${config.name} account`}
-            className="w-full h-8 sm:h-9 px-3 rounded-lg text-xs font-semibold bg-[var(--surface)] hover:bg-[var(--border)] text-[var(--text)] border border-[var(--border)] transition-all flex items-center justify-center active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            className="liquid-btn w-full h-8 sm:h-9 px-3 rounded-xl text-xs font-semibold bg-white/[0.06] hover:bg-white/[0.12] text-[var(--text)] border border-white/15 hover:border-[#00F0FF]/40 transition-all flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
           >
             <span>Manage Account →</span>
           </button>
@@ -220,7 +228,7 @@ export const PlatformCard: React.FC<PlatformCardProps> = ({
           <button
             onClick={() => onConnect(data.platform)}
             aria-label={`Verify ownership for ${config.name}`}
-            className="w-full h-8 sm:h-9 px-3 rounded-lg text-xs font-bold bg-[var(--accent)]/15 hover:bg-[var(--accent)]/25 text-[var(--accent)] border border-[var(--accent)]/40 transition-all flex items-center justify-center gap-1.5 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            className="liquid-btn w-full h-8 sm:h-9 px-3 rounded-xl text-xs font-bold bg-[#00F0FF]/15 hover:bg-[#00F0FF]/25 text-[#00F0FF] border border-[#00F0FF]/40 transition-all flex items-center justify-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
           >
             <ShieldAlert className="w-3.5 h-3.5" />
             <span>Verify Ownership →</span>
@@ -229,12 +237,13 @@ export const PlatformCard: React.FC<PlatformCardProps> = ({
           <button
             onClick={() => onConnect(data.platform)}
             aria-label={`Connect ${config.name} account`}
-            className="w-full h-8 sm:h-9 px-3 rounded-lg text-xs font-semibold bg-[var(--primary)] hover:opacity-90 text-[var(--on-primary)] transition-all flex items-center justify-center active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            className="liquid-btn w-full h-8 sm:h-9 px-3 rounded-xl text-xs font-semibold bg-gradient-to-r from-[#00F0FF] to-[#8A2BE2] text-[#050612] shadow-[0_0_20px_rgba(0,240,255,0.28)] transition-all flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
           >
             <span>Connect Account →</span>
           </button>
         )}
       </div>
-    </div>
+      </div>
+    </AntigravityCard>
   );
 };

@@ -150,10 +150,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const renderContent = (isMobile: boolean = false) => (
-    <div className="flex flex-col justify-between h-full w-full max-w-full bg-[var(--bg)] border-r border-[var(--border)] text-[var(--text)] select-none overflow-hidden">
+    <div className="flex flex-col justify-between h-full w-full max-w-full bg-[rgba(10,12,28,0.58)] backdrop-blur-2xl border-r border-white/10 shadow-[4px_0_32px_rgba(0,0,0,0.45)] text-[var(--text)] select-none overflow-hidden">
       {/* Top Brand & Search Header */}
       <div className="flex flex-col min-h-0 flex-1 overflow-hidden">
-        <div className="px-4 py-3.5 border-b border-[var(--border)] flex items-center justify-between shrink-0">
+        <div className="px-4 py-3.5 border-b border-white/10 flex items-center justify-between shrink-0 bg-white/[0.02]">
           <Logo size="md" showVersion={true} showSubtitle={true} />
 
           {/* Close button for mobile drawer */}
@@ -161,7 +161,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <button
               onClick={onCloseMobile}
               aria-label="Close navigation drawer"
-              className="p-1.5 rounded-lg text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface)] transition min-w-[36px] min-h-[36px] flex items-center justify-center focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+              className="liquid-btn p-1.5 rounded-lg text-[var(--muted)] hover:text-[var(--text)] hover:bg-white/10 transition min-w-[36px] min-h-[36px] flex items-center justify-center focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
             >
               <X className="w-5 h-5" />
             </button>
@@ -175,10 +175,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
               if (onOpenCommandPalette) onOpenCommandPalette();
               if (onCloseMobile) onCloseMobile();
             }}
-            className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-xs text-[var(--muted)] hover:text-[var(--text)] transition-colors"
+            className="liquid-btn w-full flex items-center justify-between px-2.5 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.09] border border-white/10 hover:border-[#00F0FF]/35 text-xs text-[var(--muted)] hover:text-[var(--text)] transition-all shadow-sm"
           >
             <div className="flex items-center gap-2">
-              <Search className="w-3.5 h-3.5 text-[var(--muted)] shrink-0" />
+              <Search className="w-3.5 h-3.5 text-[#00F0FF] shrink-0" />
               <span className="truncate">Search or jump to...</span>
             </div>
             <kbd className="text-[10px] shrink-0 font-mono">⌘K</kbd>
@@ -202,10 +202,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       <div key={item.id} className="space-y-0.5">
                         <button
                           onClick={() => handleNavClick(item.id)}
-                          className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] ${
+                          className={`liquid-btn w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] ${
                             isActive
-                              ? 'bg-[var(--surface-active)] text-[var(--text)] font-semibold border border-[var(--border)]'
-                              : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface)]'
+                              ? 'bg-gradient-to-r from-[#00F0FF]/18 via-[#8A2BE2]/15 to-transparent text-[var(--text)] font-semibold border border-[#00F0FF]/35 shadow-[0_0_20px_rgba(0,240,255,0.14)]'
+                              : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-white/[0.06] border border-transparent'
                           }`}
                         >
                           <Icon
@@ -296,10 +296,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           <button
                             key={sub.id}
                             onClick={() => handleNavClick(sub.id)}
-                            className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] ${
+                            className={`liquid-btn w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] ${
                               isSubActive
-                                ? 'bg-[var(--surface-active)] text-[var(--text)] font-semibold border border-[var(--border)]'
-                                : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface)]'
+                                ? 'bg-gradient-to-r from-[#00F0FF]/18 via-[#8A2BE2]/15 to-transparent text-[var(--text)] font-semibold border border-[#00F0FF]/35 shadow-[0_0_16px_rgba(0,240,255,0.12)]'
+                                : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-white/[0.06] border border-transparent'
                             }`}
                           >
                             <SubIcon
@@ -322,13 +322,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           ))}
 
           {/* Settings Nav Item */}
-          <div className="pt-2 border-t border-[var(--border-subtle)]">
+          <div className="pt-2 border-t border-white/10">
             <button
               onClick={() => handleNavClick('settings')}
-              className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] ${
+              className={`liquid-btn w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] ${
                 currentTab === 'settings'
-                  ? 'bg-[var(--surface-active)] text-[var(--text)] font-semibold border border-[var(--border)]'
-                  : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface)]'
+                  ? 'bg-gradient-to-r from-[#00F0FF]/18 via-[#8A2BE2]/15 to-transparent text-[var(--text)] font-semibold border border-[#00F0FF]/35 shadow-[0_0_16px_rgba(0,240,255,0.12)]'
+                  : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-white/[0.06] border border-transparent'
               }`}
             >
               <Settings
@@ -343,11 +343,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       {/* Bottom User Profile Section */}
-      <div className="p-3 border-t border-[var(--border)] space-y-2 bg-[var(--bg)] shrink-0">
+      <div className="p-3 border-t border-white/10 space-y-2 bg-white/[0.02] backdrop-blur-xl shrink-0">
         {/* User Session Row */}
-        <div className="flex items-center justify-between p-2 rounded-lg bg-[var(--surface)] border border-[var(--border)] gap-2">
+        <div className="flex items-center justify-between p-2 rounded-xl bg-white/[0.05] border border-white/10 gap-2 shadow-inner">
           <div className="flex items-center gap-2 min-w-0 flex-1">
-            <div className="w-7 h-7 rounded-full bg-[var(--primary)] text-[var(--on-primary)] flex items-center justify-center font-bold text-xs shrink-0 font-mono shadow-sm">
+            <div className="w-7 h-7 rounded-full bg-gradient-to-br from-[#00F0FF] to-[#8A2BE2] text-[#050612] flex items-center justify-center font-bold text-xs shrink-0 font-mono shadow-[0_0_12px_rgba(0,240,255,0.4)]">
               {user?.name ? user.name.charAt(0).toUpperCase() : (user?.email ? user.email.charAt(0).toUpperCase() : 'U')}
             </div>
             <div className="flex flex-col text-left min-w-0 flex-1">

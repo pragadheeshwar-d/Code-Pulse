@@ -8,6 +8,7 @@ import { AuthModal } from './components/AuthModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { CommandPalette } from './components/CommandPalette';
 import { ToastProvider, useToast } from './components/Toast';
+import { AntigravityBackdrop } from './components/AntigravityBackdrop';
 
 // Pages
 import { DashboardPage } from './pages/DashboardPage';
@@ -439,27 +440,39 @@ const MainAppContent: React.FC = () => {
   };
 
   if (authStatus === 'checking') {
-    return <div className="min-h-screen bg-[var(--bg)]" aria-label="Checking session" />;
+    return (
+      <div className="min-h-screen bg-transparent relative flex items-center justify-center" aria-label="Checking session">
+        <AntigravityBackdrop />
+        <div className="glass-panel px-5 py-3 rounded-full flex items-center gap-3 text-xs font-mono text-[var(--muted)] antigravity-float-subtle">
+          <span className="w-2 h-2 rounded-full bg-[var(--accent)] animate-ping" />
+          <span>Initializing zero-gravity workspace...</span>
+        </div>
+      </div>
+    );
   }
 
   if (authStatus === 'unauthenticated') {
     return (
-      <AuthModal
-        isOpen
-        allowClose={false}
-        onClose={() => undefined}
-        onSuccess={(newUser) => {
-          setUser(newUser);
-          setAuthStatus('authenticated');
-          toastSuccess('Welcome to CodePulse', `Signed in as ${newUser.name || newUser.email}`);
-        }}
-      />
+      <div className="relative min-h-screen bg-transparent">
+        <AntigravityBackdrop />
+        <AuthModal
+          isOpen
+          allowClose={false}
+          onClose={() => undefined}
+          onSuccess={(newUser) => {
+            setUser(newUser);
+            setAuthStatus('authenticated');
+            toastSuccess('Welcome to CodePulse', `Signed in as ${newUser.name || newUser.email}`);
+          }}
+        />
+      </div>
     );
   }
 
   return (
-    <div className="h-screen h-[100dvh] overflow-hidden bg-[var(--bg)] text-[var(--text)] flex flex-col">
-      <div className="h-full w-full flex flex-col lg:grid lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)] overflow-hidden">
+    <div className="h-screen h-[100dvh] overflow-hidden bg-transparent text-[var(--text)] flex flex-col relative">
+      <AntigravityBackdrop />
+      <div className="h-full w-full flex flex-col lg:grid lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)] overflow-hidden relative z-10">
         {/* Sidebar: Desktop persistent + Mobile drawer */}
         <Sidebar
           currentTab={currentTab}

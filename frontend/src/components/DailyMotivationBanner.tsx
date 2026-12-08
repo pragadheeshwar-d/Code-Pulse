@@ -66,7 +66,7 @@ export const DailyMotivationBanner: React.FC<DailyMotivationBannerProps> = ({
   return (
     <div
       data-testid="daily-motivation-banner"
-      className="relative overflow-hidden rounded-2xl border border-emerald-500/35 bg-gradient-to-r from-[#091510] via-[#0b1a13] to-[#07130e] p-4 sm:p-5 shadow-[0_0_25px_rgba(16,185,129,0.12)] transition-all duration-300 min-h-[96px] flex flex-col justify-center"
+      className="glass-panel relative overflow-hidden rounded-2xl border border-[#00F0FF]/25 bg-gradient-to-r from-[#091228]/70 via-[#101232]/65 to-[#0b192c]/65 p-4 sm:p-5 shadow-[0_0_32px_rgba(0,240,255,0.12)] transition-all duration-300 min-h-[96px] flex flex-col justify-center antigravity-float-subtle float-delay-1"
     >
       {/* Background Graphic: Atmospheric Mountain Peak & Climber Illustration */}
       <div

@@ -62,7 +62,7 @@ export const AnimatedAuthBackground: React.FC = () => {
       ctx.clearRect(0, 0, width, height);
 
       // 1. Subtle moving engineering grid
-      ctx.strokeStyle = 'rgba(38, 40, 45, 0.45)'; // var(--border) tone
+      ctx.strokeStyle = 'rgba(138, 43, 226, 0.08)';
       ctx.lineWidth = 1;
 
       ctx.beginPath();
@@ -87,8 +87,8 @@ export const AnimatedAuthBackground: React.FC = () => {
           const dist = Math.sqrt(dx * dx + dy * dy);
 
           if (dist < MAX_DIST) {
-            const lineAlpha = (1 - dist / MAX_DIST) * 0.18;
-            ctx.strokeStyle = `rgba(52, 211, 153, ${lineAlpha})`; // var(--accent) #34D399
+            const lineAlpha = (1 - dist / MAX_DIST) * 0.22;
+            ctx.strokeStyle = `rgba(0, 240, 255, ${lineAlpha})`;
             ctx.lineWidth = 0.8;
             ctx.beginPath();
             ctx.moveTo(p1.x, p1.y);
@@ -117,7 +117,7 @@ export const AnimatedAuthBackground: React.FC = () => {
         const currentAlpha = Math.max(0.05, Math.min(0.8, p.baseAlpha + pulse));
 
         // Draw particle dot
-        ctx.fillStyle = `rgba(52, 211, 153, ${currentAlpha})`;
+        ctx.fillStyle = i % 2 === 0 ? `rgba(0, 240, 255, ${currentAlpha})` : `rgba(138, 43, 226, ${currentAlpha})`;
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
         ctx.fill();

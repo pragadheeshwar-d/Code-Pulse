@@ -67,10 +67,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   return (
     <div
-      className={`min-h-screen min-h-[100dvh] w-full bg-[var(--bg)] ${
+      className={`min-h-screen min-h-[100dvh] w-full ${
         allowClose
-          ? 'fixed inset-0 z-50 overflow-y-auto touch-scroll flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-md'
-          : 'flex items-center justify-center p-4 sm:p-6 lg:p-12 relative overflow-x-hidden'
+          ? 'fixed inset-0 z-50 overflow-y-auto touch-scroll flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#040510]/75 backdrop-blur-xl'
+          : 'bg-transparent flex items-center justify-center p-4 sm:p-6 lg:p-12 relative overflow-x-hidden'
       }`}
     >
       {/* Animated Matrix/Neural Background Canvas */}
@@ -80,7 +80,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       <div
         className={`w-full relative z-10 ${
           allowClose
-            ? 'max-w-md bg-[var(--surface)] border-t sm:border border-[var(--border)] rounded-t-2xl sm:rounded-2xl p-5 sm:p-8 shadow-2xl my-auto safe-bottom'
+            ? 'max-w-md glass-panel border-t sm:border border-white/15 rounded-t-2xl sm:rounded-2xl p-5 sm:p-8 shadow-2xl my-auto safe-bottom'
             : 'max-w-6xl mx-auto'
         }`}
       >
@@ -170,7 +170,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
           {/* Right Column / Form Container */}
           <div className={!allowClose ? 'lg:col-span-5 w-full max-w-[440px] mx-auto' : 'w-full'}>
-            <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-6 sm:p-8 shadow-2xl relative">
+            <div className="glass-panel rounded-2xl p-6 sm:p-8 shadow-[0_20px_60px_rgba(0,0,0,0.6)] relative antigravity-float-subtle float-delay-2">
               {allowClose && (
                 <div className="text-center mb-5">
                   <Logo size="md" showVersion={false} showSubtitle={false} className="justify-center mb-2" />

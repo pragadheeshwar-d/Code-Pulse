@@ -33,12 +33,13 @@ export const PlatformsPage: React.FC<PlatformsPageProps> = ({
 
       {/* Grid of Platform Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3.5 xl:gap-4">
-        {platforms.map(p => (
+        {platforms.map((p, idx) => (
           <PlatformCard
             key={p.platform}
             data={p}
             onConnect={onConnect}
             onManage={onManage}
+            floatIndex={((idx % 6) + 1) as 1 | 2 | 3 | 4 | 5 | 6}
           />
         ))}
       </div>

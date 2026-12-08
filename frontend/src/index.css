@@ -3,29 +3,44 @@
 @tailwind utilities;
 
 :root {
-  --bg: #0A0A0B;
-  --surface: #111113;
-  --surface-hover: #171719;
-  --surface-active: #1C1C20;
-  --border: #252529;
-  --border-subtle: #1C1C20;
-  --primary: #F5F5F5;
-  --on-primary: #0A0A0B;
-  --accent: #34D399;
-  --accent-muted: rgba(52, 211, 153, 0.12);
-  --text: #F5F5F5;
-  --muted: #9E9EA8;
-  --warm: #F59E0B;
-  --warm-muted: rgba(245, 158, 11, 0.12);
-  --danger: #F87171;
-  --danger-muted: rgba(248, 113, 113, 0.12);
+  /* Deep Space-Water Ambient Palette */
+  --bg: #050612;
+  --surface: rgba(15, 16, 36, 0.48);
+  --surface-solid: #0d0f22;
+  --surface-hover: rgba(28, 30, 64, 0.62);
+  --surface-active: rgba(38, 42, 88, 0.72);
+  --border: rgba(255, 255, 255, 0.11);
+  --border-subtle: rgba(255, 255, 255, 0.06);
 
-  /* Heatmap levels */
-  --heatmap-0: #161619;
-  --heatmap-1: #0E4429;
-  --heatmap-2: #006D32;
-  --heatmap-3: #26A641;
-  --heatmap-4: #34D399;
+  --primary: #F8FAFC;
+  --on-primary: #060816;
+
+  /* Neon Ultraviolet, Violet & Electric Cyan */
+  --accent: #00F0FF;
+  --accent-muted: rgba(0, 240, 255, 0.13);
+  --neon-violet: #8A2BE2;
+  --neon-violet-muted: rgba(138, 43, 226, 0.16);
+  --neon-uv: #4D00FF;
+  --neon-emerald: #34D399;
+
+  --text: #F4F6FB;
+  --muted: #9BA3BE;
+  --warm: #FBBF24;
+  --warm-muted: rgba(251, 191, 36, 0.14);
+  --danger: #FB7185;
+  --danger-muted: rgba(251, 113, 133, 0.14);
+
+  /* Luminous Aquatic Heatmap Levels */
+  --heatmap-0: rgba(255, 255, 255, 0.05);
+  --heatmap-1: rgba(77, 0, 255, 0.35);
+  --heatmap-2: rgba(138, 43, 226, 0.58);
+  --heatmap-3: rgba(0, 190, 255, 0.72);
+  --heatmap-4: #00F0FF;
+
+  /* Fluid Motion Curves */
+  --ease-fluid: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.19, 1, 0.22, 1);
+  --ease-water: cubic-bezier(0.25, 1, 0.5, 1);
 }
 
 @layer base {
@@ -38,6 +53,11 @@
 
   body {
     background-color: var(--bg);
+    background-image:
+      radial-gradient(ellipse 80% 60% at 15% 10%, rgba(77, 0, 255, 0.16), transparent 60%),
+      radial-gradient(ellipse 70% 55% at 85% 20%, rgba(0, 240, 255, 0.12), transparent 55%),
+      radial-gradient(ellipse 75% 60% at 50% 95%, rgba(138, 43, 226, 0.15), transparent 60%);
+    background-attachment: fixed;
     color: var(--text);
     font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     -webkit-font-smoothing: antialiased;
@@ -49,23 +69,23 @@
   }
 }
 
-/* Custom developer-grade scrollbar */
+/* Custom luminous scrollbar */
 ::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: var(--bg);
+  background: rgba(5, 6, 18, 0.6);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--border);
-  border-radius: 4px;
+  background: rgba(138, 43, 226, 0.35);
+  border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--muted);
+  background: rgba(0, 240, 255, 0.55);
 }
 
 /* Safe area support for iOS notches & home indicators */
@@ -84,7 +104,7 @@
 
 @media (min-width: 1024px) {
   .content-bottom-safe {
-    padding-bottom: 2rem !important;
+    padding-bottom: 2.25rem !important;
   }
 }
 
@@ -103,30 +123,224 @@
   overscroll-behavior-x: contain;
 }
 
-/* Glass & Card subtle utilities */
+/* ============================================================================
+   ANTIGRAVITY + GLASSMORPHISM + WATER MOTION UTILITIES
+   ============================================================================ */
+
+.glass-panel {
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.075) 0%,
+    rgba(15, 16, 38, 0.52) 55%,
+    rgba(10, 11, 28, 0.65) 100%
+  );
+  backdrop-filter: blur(20px) saturate(165%);
+  -webkit-backdrop-filter: blur(20px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow:
+    0 10px 36px -8px rgba(0, 0, 0, 0.55),
+    0 0 24px -10px rgba(138, 43, 226, 0.25),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  transition:
+    transform 0.45s var(--ease-fluid),
+    border-color 0.35s var(--ease-water),
+    box-shadow 0.45s var(--ease-fluid),
+    background 0.35s var(--ease-water);
+}
+
+.glass-panel:hover {
+  border-color: rgba(0, 240, 255, 0.3);
+  box-shadow:
+    0 18px 44px -10px rgba(0, 0, 0, 0.65),
+    0 0 32px -8px rgba(0, 240, 255, 0.24),
+    0 0 48px -16px rgba(138, 43, 226, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+/* Legacy .pro-card upgraded to Glassmorphism */
 .pro-card {
-  background-color: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 0.75rem;
-  transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.15s ease;
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.07) 0%,
+    rgba(15, 16, 36, 0.5) 100%
+  );
+  backdrop-filter: blur(18px) saturate(155%);
+  -webkit-backdrop-filter: blur(18px) saturate(155%);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-radius: 1rem;
+  box-shadow:
+    0 8px 32px -8px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  transition:
+    border-color 0.35s var(--ease-fluid),
+    box-shadow 0.4s var(--ease-fluid),
+    transform 0.45s var(--ease-fluid);
 }
 
 .pro-card:hover {
-  border-color: var(--border);
+  border-color: rgba(0, 240, 255, 0.28);
+  box-shadow:
+    0 16px 40px -10px rgba(0, 0, 0, 0.62),
+    0 0 28px -10px rgba(0, 240, 255, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+/* Liquid droplet hover ripple for buttons, tabs, and nav items */
+.liquid-btn {
+  position: relative;
+  overflow: hidden;
+  transition:
+    transform 0.38s var(--ease-spring),
+    box-shadow 0.38s var(--ease-fluid),
+    border-color 0.3s var(--ease-water),
+    background-color 0.3s var(--ease-water);
+}
+
+.liquid-btn::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    circle at center,
+    rgba(0, 240, 255, 0.22) 0%,
+    rgba(138, 43, 226, 0.12) 45%,
+    transparent 75%
+  );
+  opacity: 0;
+  transform: scale(0.35);
+  transition:
+    opacity 0.45s var(--ease-fluid),
+    transform 0.55s var(--ease-fluid);
+  pointer-events: none;
+}
+
+.liquid-btn:hover::before {
+  opacity: 1;
+  transform: scale(1.35);
+}
+
+.liquid-btn:hover {
+  transform: translateY(-1.5px);
+}
+
+.liquid-btn:active {
+  transform: translateY(1px) scale(0.97);
+  transition-duration: 0.14s;
+}
+
+/* Zero-gravity asynchronous levitation keyframes */
+@keyframes antigravityFloat {
+  0%, 100% {
+    transform: translate3d(0, -4px, 0) rotate(0.35deg);
+  }
+  50% {
+    transform: translate3d(0, 5px, 0) rotate(-0.35deg);
+  }
+}
+
+@keyframes antigravityFloatSubtle {
+  0%, 100% {
+    transform: translate3d(0, -3px, 0);
+  }
+  50% {
+    transform: translate3d(0, 3px, 0);
+  }
+}
+
+@keyframes blobMorph {
+  0%, 100% {
+    border-radius: 42% 58% 66% 34% / 44% 38% 62% 56%;
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+  33% {
+    border-radius: 58% 42% 38% 62% / 56% 60% 40% 44%;
+    transform: translate3d(24px, -18px, 0) scale(1.06) rotate(4deg);
+  }
+  66% {
+    border-radius: 36% 64% 52% 48% / 38% 46% 54% 62%;
+    transform: translate3d(-18px, 20px, 0) scale(0.96) rotate(-3deg);
+  }
+}
+
+@keyframes waveDriftSlow {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(-4%, 6px, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes liquidReveal {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.99);
+    filter: blur(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0);
+  }
+}
+
+.animate-liquid-reveal {
+  animation: liquidReveal 0.55s var(--ease-fluid) both;
+}
+
+.antigravity-float {
+  animation: antigravityFloat var(--float-duration, 7.5s) ease-in-out var(--float-delay, 0s) infinite;
+  will-change: transform;
+}
+
+.antigravity-float:hover {
+  animation-play-state: paused;
+}
+
+.antigravity-float-subtle {
+  animation: antigravityFloatSubtle var(--float-duration, 8s) ease-in-out var(--float-delay, 0s) infinite;
+  will-change: transform;
+}
+
+.float-delay-1 { --float-duration: 6.8s; --float-delay: -0.6s; }
+.float-delay-2 { --float-duration: 7.6s; --float-delay: -2.1s; }
+.float-delay-3 { --float-duration: 8.3s; --float-delay: -3.7s; }
+.float-delay-4 { --float-duration: 7.2s; --float-delay: -5.2s; }
+.float-delay-5 { --float-duration: 8.8s; --float-delay: -1.4s; }
+.float-delay-6 { --float-duration: 7.9s; --float-delay: -4.4s; }
+
+/* Luminous neon text & pill badges */
+.glow-text-cyan {
+  text-shadow: 0 0 18px rgba(0, 240, 255, 0.45);
+}
+
+.glow-text-violet {
+  text-shadow: 0 0 18px rgba(138, 43, 226, 0.5);
+}
+
+.glass-pill {
+  background: rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
 
 /* Custom selection highlight */
 ::selection {
-  background-color: rgba(52, 211, 153, 0.25);
-  color: var(--accent);
+  background-color: rgba(0, 240, 255, 0.25);
+  color: #00F0FF;
 }
 
 /* Fix browser autofill background glare on dark mode inputs */
 input:-webkit-autofill,
-input:-webkit-autofill:hover, 
-input:-webkit-autofill:focus, 
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
 input:-webkit-autofill:active {
-  -webkit-box-shadow: 0 0 0 30px var(--surface) inset !important;
+  -webkit-box-shadow: 0 0 0 30px #0d0f22 inset !important;
   -webkit-text-fill-color: var(--text) !important;
   transition: background-color 5000s ease-in-out 0s;
   caret-color: var(--accent);
@@ -141,11 +355,11 @@ kbd {
   font-size: 11px;
   line-height: 1;
   padding: 0.15rem 0.35rem;
-  background-color: var(--surface-active);
+  background-color: rgba(255, 255, 255, 0.07);
   color: var(--muted);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.4);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 5px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
 }
 
 /* Accessibility: Respect user motion preferences */
@@ -155,5 +369,10 @@ kbd {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+  .antigravity-float,
+  .antigravity-float-subtle {
+    animation: none !important;
+    transform: none !important;
   }
 }

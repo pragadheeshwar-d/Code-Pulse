@@ -10,6 +10,7 @@ import {
   CartesianGrid
 } from 'recharts';
 import { ChartPoint } from '../types';
+import { AntigravityCard } from './AntigravityCard';
 
 interface ProblemsChartProps {
   data: ChartPoint[];
@@ -45,19 +46,19 @@ export const ProblemsChart: React.FC<ProblemsChartProps> = ({
   const periodTotalSolved = hasData ? data.reduce((acc, cur) => acc + (cur.daily || 0), 0) : 0;
 
   return (
-    <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-4 sm:p-5 flex flex-col justify-between shadow-sm">
+    <AntigravityCard disableFloat glowTone="cyan" className="p-4 sm:p-5 flex flex-col justify-between">
       {/* Chart Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
         <div>
           <div className="flex items-center gap-2 flex-wrap">
             <div className="flex items-center gap-2">
-              <div className="w-6 h-6 rounded bg-[var(--accent)]/10 text-[var(--accent)] border border-[var(--accent)]/20 flex items-center justify-center shrink-0">
-                <TrendingUp className="w-3.5 h-3.5 text-[var(--accent)]" />
+              <div className="w-7 h-7 rounded-xl bg-[#00F0FF]/12 text-[#00F0FF] border border-[#00F0FF]/30 flex items-center justify-center shrink-0 shadow-[0_0_12px_rgba(0,240,255,0.2)]">
+                <TrendingUp className="w-3.5 h-3.5 text-[#00F0FF]" />
               </div>
               <h3 className="font-semibold text-[var(--text)] text-sm tracking-tight font-sans">Problems Solved Trajectory</h3>
             </div>
             {hasData && (
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[var(--accent)]/10 text-[var(--accent)] border border-[var(--accent)]/25 shrink-0 font-medium">
+              <span className="text-[10px] font-mono px-2.5 py-0.5 rounded-full bg-[#00F0FF]/12 text-[#00F0FF] border border-[#00F0FF]/30 shrink-0 font-medium">
                 +{periodTotalSolved} in window
               </span>
             )}
@@ -68,15 +69,15 @@ export const ProblemsChart: React.FC<ProblemsChartProps> = ({
         </div>
 
         {/* Period Filter Buttons */}
-        <div className="flex items-center gap-1 bg-[var(--bg)] p-1 rounded-lg border border-[var(--border)] self-start sm:self-auto overflow-x-auto no-scrollbar touch-scroll max-w-full">
+        <div className="flex items-center gap-1 bg-white/[0.04] backdrop-blur-md p-1 rounded-xl border border-white/10 self-start sm:self-auto overflow-x-auto no-scrollbar touch-scroll max-w-full">
           {periods.map(p => (
             <button
               key={p}
               onClick={() => onPeriodChange(p.toLowerCase())}
-              className={`px-2.5 py-1 rounded text-xs font-semibold transition-all shrink-0 min-h-[28px] ${
+              className={`liquid-btn px-2.5 py-1 rounded-lg text-xs font-semibold transition-all shrink-0 min-h-[28px] ${
                 period.toUpperCase() === p
-                  ? 'bg-[var(--primary)] text-[var(--on-primary)] font-bold shadow-sm'
-                  : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface)]'
+                  ? 'bg-gradient-to-r from-[#00F0FF] to-[#8A2BE2] text-[#050612] font-bold shadow-[0_0_14px_rgba(0,240,255,0.35)]'
+                  : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-white/[0.08]'
               }`}
             >
               {p}
@@ -92,11 +93,17 @@ export const ProblemsChart: React.FC<ProblemsChartProps> = ({
             <AreaChart data={data} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
               <defs>
                 <linearGradient id="cyberEmeraldProblemsGradient" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="var(--accent)" stopOpacity={0.45} />
-                  <stop offset="95%" stopColor="var(--accent)" stopOpacity={0.0} />
+                  <stop offset="5%" stopColor="#00F0FF" stopOpacity={0.45} />
+                  <stop offset="55%" stopColor="#8A2BE2" stopOpacity={0.18} />
+                  <stop offset="95%" stopColor="#4D00FF" stopOpacity={0.0} />
+                </linearGradient>
+                <linearGradient id="cyberStrokeGradient" x1="0" y1="0" x2="1" y2="0">
+                  <stop offset="0%" stopColor="#00F0FF" />
+                  <stop offset="60%" stopColor="#8A2BE2" />
+                  <stop offset="100%" stopColor="#00F0FF" />
                 </linearGradient>
               </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
+              <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.07)" vertical={false} />
               <XAxis
                 dataKey="date"
                 stroke="var(--muted)"
@@ -119,7 +126,7 @@ export const ProblemsChart: React.FC<ProblemsChartProps> = ({
                     const point = payload[0].payload as ChartPoint;
                     const dateFormatted = formatDateTick(point.date);
                     return (
-                      <div className="bg-[var(--bg)] border border-[var(--border)] rounded-lg p-3 shadow-2xl text-xs space-y-1.5 min-w-[180px]">
+                      <div className="glass-panel rounded-xl p-3 shadow-2xl text-xs space-y-1.5 min-w-[180px]">
                         <div className="font-semibold text-[var(--text)] border-b border-[var(--border)] pb-1 font-mono">{dateFormatted} ({point.date})</div>
                         <div className="flex items-center justify-between gap-3 text-[var(--muted)]">
                           <span>Daily Delta:</span>
@@ -138,15 +145,15 @@ export const ProblemsChart: React.FC<ProblemsChartProps> = ({
               <Area
                 type="monotone"
                 dataKey="cumulative"
-                stroke="var(--accent)"
-                strokeWidth={2}
+                stroke="url(#cyberStrokeGradient)"
+                strokeWidth={2.5}
                 fillOpacity={1}
                 fill="url(#cyberEmeraldProblemsGradient)"
               />
             </AreaChart>
           </ResponsiveContainer>
         ) : (
-          <div className="flex flex-col items-center justify-center text-center p-6 w-full h-full border border-dashed border-[var(--border)] rounded-lg bg-[var(--bg)]/50">
+          <div className="flex flex-col items-center justify-center text-center p-6 w-full h-full border border-dashed border-white/15 rounded-xl bg-white/[0.02]">
             <svg
               className="w-12 h-10 text-[var(--muted)]/40 mb-2 stroke-current fill-none"
               viewBox="0 0 100 50"
@@ -168,6 +175,6 @@ export const ProblemsChart: React.FC<ProblemsChartProps> = ({
           </div>
         )}
       </div>
-    </div>
+    </AntigravityCard>
   );
 };

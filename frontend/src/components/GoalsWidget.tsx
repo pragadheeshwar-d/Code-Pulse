@@ -21,7 +21,7 @@ export const GoalsWidget: React.FC<GoalsWidgetProps> = ({
   const displayedGoals = isCompact ? goals.slice(0, 3) : goals;
 
   return (
-    <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-4 sm:p-5 flex flex-col justify-between shadow-sm">
+    <div className="glass-panel rounded-2xl p-4 sm:p-5 flex flex-col justify-between">
       {/* Header */}
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-2">

@@ -30,7 +30,7 @@ export const PracticeHubDashboardSection: React.FC<PracticeHubDashboardSectionPr
   return (
     <section
       aria-label="Practice Hub"
-      className="p-4 rounded-xl bg-[var(--surface)] border border-[var(--border)] space-y-3"
+      className="glass-panel p-4 sm:p-5 rounded-2xl space-y-3"
     >
       {/* Practice Hub Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-[var(--border-subtle)]">

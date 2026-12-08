@@ -127,8 +127,8 @@ export const Header: React.FC<HeaderProps> = ({
     }
 
     return (
-      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[var(--surface)] text-[var(--muted)] border border-[var(--border)] text-[11px] font-mono">
-        <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0" />
+      <span className="glass-pill inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[var(--muted)] text-[11px] font-mono">
+        <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shadow-[0_0_8px_#00F0FF] shrink-0" />
         <span>Synced {lastSyncedText}</span>
       </span>
     );
@@ -138,12 +138,12 @@ export const Header: React.FC<HeaderProps> = ({
     <>
       {/* 1. Mobile Top Bar (< lg) */}
       {variant !== 'desktop' && (
-        <header className="sticky top-0 z-30 lg:hidden bg-[var(--bg)]/95 backdrop-blur-md border-b border-[var(--border)] px-3 xs:px-4 py-2.5 safe-top flex items-center justify-between">
+        <header className="sticky top-0 z-30 lg:hidden bg-[rgba(10,12,28,0.68)] backdrop-blur-2xl border-b border-white/10 px-3 xs:px-4 py-2.5 safe-top flex items-center justify-between shadow-[0_8px_24px_rgba(0,0,0,0.4)]">
           <div className="flex items-center gap-2 xs:gap-2.5 min-w-0">
             <button
               onClick={onOpenMobileMenu}
               aria-label="Open Navigation Menu"
-              className="p-1.5 -ml-1 rounded-lg text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface)] transition min-w-[38px] min-h-[38px] flex items-center justify-center active:scale-95 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+              className="liquid-btn p-1.5 -ml-1 rounded-xl text-[var(--muted)] hover:text-[var(--text)] hover:bg-white/10 transition min-w-[38px] min-h-[38px] flex items-center justify-center active:scale-95 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
             >
               <Menu className="w-5 h-5 text-[var(--text)]" />
             </button>
@@ -154,7 +154,7 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               onClick={onOpenCommandPalette}
               aria-label="Open Command Palette"
-              className="p-2 rounded-lg bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-[var(--muted)] transition min-w-[36px] min-h-[36px] flex items-center justify-center"
+              className="liquid-btn p-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[var(--muted)] transition min-w-[36px] min-h-[36px] flex items-center justify-center"
             >
               <Search className="w-4 h-4" />
             </button>
@@ -163,7 +163,7 @@ export const Header: React.FC<HeaderProps> = ({
               onClick={onSync}
               disabled={isSyncing}
               aria-label="Sync all platform accounts"
-              className="p-2 rounded-lg bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-[var(--accent)] transition min-w-[36px] min-h-[36px] flex items-center justify-center disabled:opacity-60"
+              className="liquid-btn p-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[var(--accent)] transition min-w-[36px] min-h-[36px] flex items-center justify-center disabled:opacity-60"
               title={isSyncing ? 'Syncing...' : `Last synced: ${lastSyncedText}`}
             >
               <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
@@ -172,7 +172,7 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               onClick={onOpenProfile}
               aria-label="Profile and Settings"
-              className="w-8 h-8 rounded-full bg-[var(--primary)] text-[var(--on-primary)] flex items-center justify-center font-bold text-xs shadow-sm font-mono"
+              className="w-8 h-8 rounded-full bg-gradient-to-br from-[#00F0FF] to-[#8A2BE2] text-[#050612] flex items-center justify-center font-bold text-xs shadow-[0_0_14px_rgba(0,240,255,0.4)] font-mono"
             >
               {user?.name ? user.name.charAt(0).toUpperCase() : (user?.email ? user.email.charAt(0).toUpperCase() : 'U')}
             </button>
@@ -182,10 +182,10 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* 2. Desktop Page Header Banner */}
       {variant !== 'mobile' && (
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4 pb-4 border-b border-[var(--border)] mb-5 w-full">
+        <div className="glass-panel rounded-2xl px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4 mb-5 w-full">
           <div className="min-w-0">
-            <div className="flex items-center gap-3">
-              <h1 className="text-xl sm:text-2xl font-bold text-[var(--text)] tracking-tight font-sans">
+            <div className="flex items-center gap-3 flex-wrap">
+              <h1 className="text-xl sm:text-2xl font-bold text-[var(--text)] tracking-tight font-sans glow-text-cyan">
                 {info.title}
               </h1>
               {renderSyncBadge()}
@@ -200,9 +200,9 @@ export const Header: React.FC<HeaderProps> = ({
             {/* Command Palette Trigger */}
             <button
               onClick={onOpenCommandPalette}
-              className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-xs text-[var(--muted)] hover:text-[var(--text)] transition-colors min-h-[34px]"
+              className="liquid-btn hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 hover:border-[#00F0FF]/35 text-xs text-[var(--muted)] hover:text-[var(--text)] transition-all min-h-[34px]"
             >
-              <Search className="w-3.5 h-3.5" />
+              <Search className="w-3.5 h-3.5 text-[#00F0FF]" />
               <span>Search...</span>
               <kbd className="text-[10px]">⌘K</kbd>
             </button>
@@ -211,7 +211,7 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               onClick={onSync}
               disabled={isSyncing}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-xs font-medium text-[var(--text)] transition-colors min-h-[34px] disabled:opacity-50"
+              className="liquid-btn flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#00F0FF]/15 to-[#8A2BE2]/15 hover:from-[#00F0FF]/25 hover:to-[#8A2BE2]/25 border border-[#00F0FF]/30 text-xs font-medium text-[var(--text)] transition-all min-h-[34px] disabled:opacity-50 shadow-[0_0_16px_rgba(0,240,255,0.12)]"
             >
               <RefreshCw className={`w-3.5 h-3.5 text-[var(--accent)] ${isSyncing ? 'animate-spin' : ''}`} />
               <span>{isSyncing ? 'Syncing...' : 'Sync Now'}</span>
@@ -221,7 +221,7 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               onClick={onOpenProfile}
               aria-label="Profile and Settings"
-              className="w-8 h-8 rounded-full bg-[var(--primary)] text-[var(--on-primary)] flex items-center justify-center font-bold text-xs shadow-sm hover:opacity-90 transition font-mono"
+              className="liquid-btn w-8 h-8 rounded-full bg-gradient-to-br from-[#00F0FF] to-[#8A2BE2] text-[#050612] flex items-center justify-center font-bold text-xs shadow-[0_0_16px_rgba(0,240,255,0.45)] hover:scale-105 transition font-mono"
             >
               {user?.name ? user.name.charAt(0).toUpperCase() : (user?.email ? user.email.charAt(0).toUpperCase() : 'U')}
             </button>
