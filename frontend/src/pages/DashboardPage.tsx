@@ -12,8 +12,6 @@ import {
   TrendingUp
 } from 'lucide-react';
 import { MetricCard } from '../components/MetricCard';
-import { ProblemsChart } from '../components/ProblemsChart';
-import { RecentActivityTable } from '../components/RecentActivityTable';
 import { DailyMotivationBanner } from '../components/DailyMotivationBanner';
 import { LoginStreakWidget } from '../components/LoginStreakWidget';
 import { LoginStreakState } from '../utils/loginStreak';
@@ -233,27 +231,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             )}
           </div>
         )}
-        </div>
-      </div>
-
-      {/* 4. Trajectory Chart & Recent Solves Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        <div className="lg:col-span-2">
-          <ProblemsChart
-            data={chartData}
-            period={period}
-            onPeriodChange={onPeriodChange}
-            hasConnectedPlatforms={anyConnected}
-            onConnectClick={() => onConnectPlatform('leetcode')}
-          />
-        </div>
-
-        <div className="lg:col-span-1">
-          <RecentActivityTable
-            problems={recentProblems}
-            onViewAllClick={onViewAllProblems}
-            limit={6}
-          />
         </div>
       </div>
 

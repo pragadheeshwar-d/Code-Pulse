@@ -96,9 +96,94 @@ export class GeeksforGeeksCollector extends BaseCollector {
       if (altScore) score = parseInt(altScore[1], 10);
     }
 
-    // Extract recent solved problems if present in payload
+    // Fetch solved problems list & difficulty breakdown from GFG Practice API
     const recent_problems: NormalizedProblem[] = [];
-    if (unescaped) {
+    try {
+      const subRes = await this.fetchWithTimeout(
+        'https://practiceapi.geeksforgeeks.org/api/v1/user/problems/submissions/',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) CodePulse/1.0'
+          },
+          body: JSON.stringify({ handle: username, requestType: '', year: '', month: '' })
+        }
+      );
+      if (subRes.ok) {
+        const rawText = await subRes.text();
+        if (rawText.trim().startsWith('{')) {
+          const subJson = JSON.parse(rawText) as {
+            status?: string;
+            count?: number;
+            result?: Record<string, Record<string, { slug?: string; pname?: string; user_subtime?: string }>>;
+          };
+          if (subJson?.result && typeof subJson.result === 'object') {
+            let apiEasy = 0;
+            let apiMedium = 0;
+            let apiHard = 0;
+
+            for (const [bucket, items] of Object.entries(subJson.result)) {
+              if (!items || typeof items !== 'object') continue;
+              const lowerBucket = bucket.toLowerCase();
+              let mappedDifficulty: 'Easy' | 'Medium' | 'Hard' | 'Other' = 'Other';
+              if (lowerBucket === 'school' || lowerBucket === 'basic' || lowerBucket === 'easy') {
+                mappedDifficulty = 'Easy';
+              } else if (lowerBucket === 'medium') {
+                mappedDifficulty = 'Medium';
+              } else if (lowerBucket === 'hard') {
+                mappedDifficulty = 'Hard';
+              }
+
+              for (const [pid, item] of Object.entries(items)) {
+                if (!item) continue;
+                if (mappedDifficulty === 'Easy') apiEasy += 1;
+                else if (mappedDifficulty === 'Medium') apiMedium += 1;
+                else if (mappedDifficulty === 'Hard') apiHard += 1;
+
+                const pName = item.pname?.trim();
+                const pSlug = item.slug?.trim() || (pName ? pName.toLowerCase().replace(/[^a-z0-9]+/g, '-') : pid);
+                if (!pName && !pSlug) continue;
+
+                let solvedAt = new Date().toISOString();
+                if (item.user_subtime) {
+                  const parsed = new Date(item.user_subtime.replace(' ', 'T') + 'Z');
+                  if (!Number.isNaN(parsed.getTime())) {
+                    solvedAt = parsed.toISOString();
+                  }
+                }
+
+                recent_problems.push({
+                  platform: 'geeksforgeeks',
+                  external_id: `gfg_${pSlug}`,
+                  title: pName || pSlug,
+                  slug: pSlug,
+                  url: `https://www.geeksforgeeks.org/problems/${pSlug}/1`,
+                  difficulty: mappedDifficulty,
+                  solved_at: solvedAt
+                });
+              }
+            }
+
+            recent_problems.sort((a, b) => (a.solved_at < b.solved_at ? 1 : -1));
+
+            if (easySolved === 0 && mediumSolved === 0 && hardSolved === 0 && (apiEasy + apiMedium + apiHard > 0)) {
+              easySolved = apiEasy;
+              mediumSolved = apiMedium;
+              hardSolved = apiHard;
+            }
+            if (totalSolved === 0 && typeof subJson.count === 'number' && subJson.count > 0) {
+              totalSolved = subJson.count;
+            }
+          }
+        }
+      }
+    } catch {
+      // Non-fatal: fall back to SSR HTML extraction below
+    }
+
+    // Fallback: extract recent solved problems if present in SSR HTML payload
+    if (recent_problems.length === 0 && unescaped) {
       const problemMatches = [...unescaped.matchAll(/"problem_name"\s*:\s*"([^"]+)"(?:,\s*"problem_slug"\s*:\s*"([^"]+)")?/g)];
       for (const m of problemMatches.slice(0, 20)) {
         const pName = m[1];

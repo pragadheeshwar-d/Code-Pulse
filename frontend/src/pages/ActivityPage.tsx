@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { Calendar, Flame, CheckCircle2, ExternalLink } from 'lucide-react';
 import { ActivityHeatmap } from '../components/ActivityHeatmap';
-import { HeatmapDay, DashboardOverview, RecentProblem } from '../types';
+import { ProblemsChart } from '../components/ProblemsChart';
+import { RecentActivityTable } from '../components/RecentActivityTable';
+import { HeatmapDay, DashboardOverview, RecentProblem, ChartPoint } from '../types';
 
 interface ActivityPageProps {
   activityData: HeatmapDay[];
@@ -10,6 +12,11 @@ interface ActivityPageProps {
   overview: DashboardOverview | null;
   onConnectClick: () => void;
   recentProblems?: RecentProblem[];
+  chartData?: ChartPoint[];
+  period?: string;
+  onPeriodChange?: (period: string) => void;
+  hasConnectedPlatforms?: boolean;
+  onViewAllProblems?: () => void;
 }
 
 export const ActivityPage: React.FC<ActivityPageProps> = ({
@@ -17,7 +24,13 @@ export const ActivityPage: React.FC<ActivityPageProps> = ({
   selectedPlatform,
   onSelectPlatform,
   overview,
-  recentProblems = []
+  onConnectClick,
+  recentProblems = [],
+  chartData = [],
+  period = '30d',
+  onPeriodChange = () => {},
+  hasConnectedPlatforms = false,
+  onViewAllProblems = () => {}
 }) => {
   const activeDaysList = activityData.filter(d => d.count > 0).sort((a, b) => b.date.localeCompare(a.date));
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
@@ -161,6 +174,27 @@ export const ActivityPage: React.FC<ActivityPageProps> = ({
           )}
         </div>
       )}
+
+      {/* 4.5 Problems Solved Trajectory & Recent Submissions */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        <div className="lg:col-span-2">
+          <ProblemsChart
+            data={chartData}
+            period={period}
+            onPeriodChange={onPeriodChange}
+            hasConnectedPlatforms={hasConnectedPlatforms}
+            onConnectClick={onConnectClick}
+          />
+        </div>
+
+        <div className="lg:col-span-1">
+          <RecentActivityTable
+            problems={recentProblems}
+            onViewAllClick={onViewAllProblems}
+            limit={6}
+          />
+        </div>
+      </div>
 
       {/* 5. Chronological Day-by-Day Activity Log */}
       <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-4">
