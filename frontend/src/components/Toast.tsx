@@ -8,31 +8,34 @@ export interface ToastMessage {
   type: ToastType;
   title: string;
   description?: string;
+  closing?: boolean;
 }
 
-interface ToastContextValue {
-  showToast: (toast: Omit<ToastMessage, 'id'>) => void;
+interface ToastContextType {
+  showToast: (toast: Omit<ToastMessage, 'id' | 'closing'>) => void;
   success: (title: string, description?: string) => void;
   error: (title: string, description?: string) => void;
   info: (title: string, description?: string) => void;
 }
 
-const ToastContext = createContext<ToastContextValue | null>(null);
+const ToastContext = createContext<ToastContextType | undefined>(undefined);
 
 export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const removeToast = useCallback((id: string) => {
-    setToasts(prev => prev.filter(t => t.id !== id));
+    setToasts(prev => prev.map(t => (t.id === id ? { ...t, closing: true } : t)));
+    setTimeout(() => {
+      setToasts(prev => prev.filter(t => t.id !== id));
+    }, 280);
   }, []);
 
-  const showToast = useCallback((toast: Omit<ToastMessage, 'id'>) => {
+  const showToast = useCallback((toast: Omit<ToastMessage, 'id' | 'closing'>) => {
     const id = Math.random().toString(36).substring(2, 9);
-    setToasts(prev => [...prev.slice(-3), { ...toast, id }]);
-
+    setToasts(prev => [...prev.slice(-3), { ...toast, id, closing: false }]);
     setTimeout(() => {
       removeToast(id);
-    }, 4000);
+    }, 3600);
   }, [removeToast]);
 
   const success = useCallback((title: string, description?: string) => {
@@ -52,7 +55,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       {children}
       <div
         aria-live="polite"
-        className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-3"
+        className="fixed bottom-4 right-4 z-50 flex flex-col gap-2.5 max-w-sm w-full pointer-events-none px-3"
       >
         {toasts.map(toast => {
           const accentBar =
@@ -65,9 +68,12 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           return (
             <div
               key={toast.id}
-              className="pointer-events-auto glass-modal relative overflow-hidden flex items-start gap-3 p-3.5 pl-4 rounded-2xl shadow-2xl text-xs text-[var(--text)] transition-all duration-300 animate-liquid-reveal"
+              className={`pointer-events-auto glass-modal relative overflow-hidden flex items-start gap-3 p-3.5 pl-4 rounded-2xl shadow-2xl text-xs text-[var(--text)] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                toast.closing
+                  ? 'opacity-0 translate-x-6 scale-95'
+                  : 'opacity-100 translate-x-0 scale-100 animate-liquid-reveal'
+              }`}
             >
-              {/* Luminous Status Accent Bar */}
               <span className={`absolute left-0 top-0 bottom-0 w-1 ${accentBar}`} aria-hidden="true" />
 
               {toast.type === 'success' && (
@@ -103,9 +109,9 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 };
 
 export const useToast = () => {
-  const ctx = useContext(ToastContext);
-  if (!ctx) {
-    throw new Error('useToast must be used within ToastProvider');
+  const context = useContext(ToastContext);
+  if (!context) {
+    throw new Error('useToast must be used within a ToastProvider');
   }
-  return ctx;
+  return context;
 };

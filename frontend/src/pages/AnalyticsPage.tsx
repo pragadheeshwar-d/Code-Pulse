@@ -1,5 +1,5 @@
 import React from 'react';
-import { Sparkles, BarChart2, PieChart, Layers } from 'lucide-react';
+import { Sparkles, BarChart2, Clock, Calendar, CalendarDays, CalendarRange, Infinity as InfinityIcon } from 'lucide-react';
 import { ProblemsChart } from '../components/ProblemsChart';
 import { DifficultyChart } from '../components/DifficultyChart';
 import { TopicList } from '../components/TopicList';
@@ -47,21 +47,35 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
           </p>
         </div>
 
-        {/* Time range selector */}
-        <div className="flex items-center gap-1 bg-[var(--surface)] p-0.5 rounded-lg border border-[var(--border)] text-xs font-mono">
-          {(['7d', '30d', '3m', '6m', '1y', 'all'] as const).map(p => (
-            <button
-              key={p}
-              onClick={() => onPeriodChange(p)}
-              className={`px-2.5 py-1 rounded text-xs uppercase font-medium transition-colors ${
-                period === p
-                  ? 'bg-[var(--surface-active)] text-[var(--text)] font-semibold border border-[var(--border)]'
-                  : 'text-[var(--muted)] hover:text-[var(--text)]'
-              }`}
-            >
-              {p}
-            </button>
-          ))}
+        {/* Symbol-Only Time range selector */}
+        <div className="flex items-center gap-1 bg-[var(--glass-pill-bg)] p-1 rounded-xl border border-[var(--border)]">
+          {[
+            { id: '7d', label: 'Last 7 days', icon: Clock },
+            { id: '30d', label: 'Last 30 days', icon: Calendar },
+            { id: '3m', label: 'Last 3 months', icon: CalendarDays },
+            { id: '6m', label: 'Last 6 months', icon: CalendarRange },
+            { id: '1y', label: 'Last 1 year', icon: Sparkles },
+            { id: 'all', label: 'All time', icon: InfinityIcon }
+          ].map(item => {
+            const Icon = item.icon;
+            const active = period === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onPeriodChange(item.id)}
+                title={item.label}
+                aria-label={item.label}
+                className={`liquid-btn elastic-pill w-7 h-7 rounded-lg flex items-center justify-center transition-all ${
+                  active
+                    ? 'bg-[var(--primary)] text-[var(--on-primary)] shadow-sm'
+                    : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)]'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+              </button>
+            );
+          })}
         </div>
       </div>
 

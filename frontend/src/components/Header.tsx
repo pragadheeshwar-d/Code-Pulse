@@ -74,11 +74,41 @@ export const Header: React.FC<HeaderProps> = ({
           title: 'Settings',
           subtitle: 'Preferences, automated sync intervals, and telemetry logs'
         };
+      case 'practice-recommendations':
+        return {
+          title: 'Smart Recommendations',
+          subtitle: 'Personalized next-problem suggestions based on your coding history'
+        };
+      case 'practice-patterns':
+        return {
+          title: 'DSA Patterns',
+          subtitle: '30 structured algorithmic patterns from beginner to advanced'
+        };
+      case 'practice-interview':
+        return {
+          title: 'Interview Preparation',
+          subtitle: 'Company-focused collections for product, service, and startup interviews'
+        };
+      case 'practice-sets':
+        return {
+          title: 'Problem Sets',
+          subtitle: 'Curated sheets and 30/60/90-day structured preparation roadmaps'
+        };
+      case 'practice-problems':
+        return {
+          title: 'All Problems',
+          subtitle: 'Unified multi-platform problem library across 7 coding platforms'
+        };
+      case 'profile':
+        return {
+          title: 'Public Profile & CodePulse Card',
+          subtitle: 'Shareable developer identity, unified stats, and exportable card'
+        };
       case 'dashboard':
       default:
         return {
           title: 'Dashboard',
-          subtitle: 'Your coding progress, streaks, and ratings in one place.'
+          subtitle: 'Unified competitive programming intelligence across all platforms'
         };
     }
   };
@@ -160,9 +190,9 @@ export const Header: React.FC<HeaderProps> = ({
         </header>
       )}
 
-      {/* 2. Desktop Page Header Banner */}
+      {/* 2. Desktop Page Header Banner (Sticky Top) */}
       {variant !== 'mobile' && (
-        <div className="glass-panel rounded-2xl px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4 mb-5 w-full">
+        <div className="sticky top-3 z-30 glass-panel rounded-2xl px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4 mb-5 w-full shadow-[0_12px_32px_rgba(15,23,42,0.08)]">
           <div className="min-w-0">
             <div className="flex items-center gap-2.5 flex-wrap">
               <h1 className="text-xl sm:text-2xl font-bold text-[var(--text)] tracking-tight font-sans glow-text-cyan">
@@ -196,10 +226,8 @@ export const Header: React.FC<HeaderProps> = ({
               className="liquid-btn glass-pill hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs text-[var(--muted)] hover:text-[var(--text)] hover:border-[var(--accent)]/40 transition-all min-h-[34px]"
             >
               <Search className="w-3.5 h-3.5 text-[var(--accent)]" />
-              <span>Quick jump...</span>
-              <kbd className="text-[10px]">
-                {typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform) ? '⌘K' : 'Ctrl+K'}
-              </kbd>
+              <span>Search...</span>
+              <kbd className="text-[10px]">⌘K</kbd>
             </button>
 
             {/* Sync Now button */}

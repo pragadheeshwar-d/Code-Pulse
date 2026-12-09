@@ -1,5 +1,5 @@
 import React from 'react';
-import { TrendingUp } from 'lucide-react';
+import { TrendingUp, Clock, Calendar, CalendarDays, CalendarRange, Sparkles, Infinity as InfinityIcon } from 'lucide-react';
 import {
   ResponsiveContainer,
   AreaChart,
@@ -20,6 +20,15 @@ interface ProblemsChartProps {
   onConnectClick?: () => void;
 }
 
+const PERIOD_ITEMS: Array<{ id: string; label: string; icon: React.ElementType }> = [
+  { id: '7d', label: 'Last 7 days', icon: Clock },
+  { id: '30d', label: 'Last 30 days', icon: Calendar },
+  { id: '3m', label: 'Last 3 months', icon: CalendarDays },
+  { id: '6m', label: 'Last 6 months', icon: CalendarRange },
+  { id: '1y', label: 'Last 1 year', icon: Sparkles },
+  { id: 'all', label: 'All time', icon: InfinityIcon }
+];
+
 export const ProblemsChart: React.FC<ProblemsChartProps> = ({
   data,
   period,
@@ -27,7 +36,6 @@ export const ProblemsChart: React.FC<ProblemsChartProps> = ({
   hasConnectedPlatforms,
   onConnectClick
 }) => {
-  const periods = ['7D', '30D', '3M', '6M', '1Y', 'All'];
   const hasData = hasConnectedPlatforms && data.length > 0;
 
   const formatDateTick = (dateStr: string) => {
@@ -68,21 +76,28 @@ export const ProblemsChart: React.FC<ProblemsChartProps> = ({
           </p>
         </div>
 
-        {/* Period Filter Buttons */}
-        <div className="flex items-center gap-1 bg-white/[0.04] backdrop-blur-md p-1 rounded-xl border border-white/10 self-start xl:self-auto shrink-0 flex-wrap max-w-full">
-          {periods.map(p => (
-            <button
-              key={p}
-              onClick={() => onPeriodChange(p.toLowerCase())}
-              className={`liquid-btn elastic-pill px-2 py-1 rounded-lg text-[11px] font-semibold transition-all shrink-0 min-h-[26px] ${
-                period.toUpperCase() === p
-                  ? 'bg-gradient-to-r from-[#00F0FF] to-[#8A2BE2] text-[#050612] font-bold shadow-[0_0_14px_rgba(0,240,255,0.35)]'
-                  : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-white/[0.08]'
-              }`}
-            >
-              {p}
-            </button>
-          ))}
+        {/* Symbol-Only Time Range Pills */}
+        <div className="flex items-center gap-1 bg-[var(--glass-pill-bg)] backdrop-blur-md p-1 rounded-xl border border-[var(--border)] self-start xl:self-auto shrink-0">
+          {PERIOD_ITEMS.map(item => {
+            const Icon = item.icon;
+            const isActive = period.toLowerCase() === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onPeriodChange(item.id)}
+                title={item.label}
+                aria-label={item.label}
+                className={`liquid-btn elastic-pill w-7 h-7 rounded-lg flex items-center justify-center transition-all shrink-0 ${
+                  isActive
+                    ? 'bg-[var(--primary)] text-[var(--on-primary)] shadow-sm'
+                    : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)]'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+              </button>
+            );
+          })}
         </div>
       </div>
 
