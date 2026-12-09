@@ -101,8 +101,13 @@ export const Header: React.FC<HeaderProps> = ({
         };
       case 'profile':
         return {
-          title: 'Public Profile & CodePulse Card',
-          subtitle: 'Shareable developer identity, unified stats, and exportable card'
+          title: 'Public Profile',
+          subtitle: 'Shareable developer identity, unified stats, and contest breakdown'
+        };
+      case 'card':
+        return {
+          title: '#CodePulseCard',
+          subtitle: 'Export and share your liquid-glass developer profile card'
         };
       case 'dashboard':
       default:

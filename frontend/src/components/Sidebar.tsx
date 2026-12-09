@@ -44,6 +44,7 @@ export type NavItem =
   | 'activity'
   | 'github'
   | 'profile'
+  | 'card'
   | 'settings'
   | 'practice-recommendations'
   | 'practice-patterns'
@@ -174,7 +175,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
       items: [
         { id: 'platforms', label: 'Platforms', icon: Layers },
         { id: 'github', label: 'GitHub', icon: GitBranch },
-        { id: 'profile', label: 'Profile & Card', icon: UserIcon }
+        { id: 'profile', label: 'Profile', icon: UserIcon },
+        { id: 'card', label: 'CodePulse Card', icon: Sparkles }
       ]
     }
   ];

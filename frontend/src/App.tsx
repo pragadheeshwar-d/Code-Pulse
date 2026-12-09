@@ -32,18 +32,7 @@ const ActivityPage = lazy(() => import('./pages/ActivityPage').then(m => ({ defa
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then(m => ({ default: m.SettingsPage })));
 const GitHubPage = lazy(() => import('./pages/GitHubPage').then(m => ({ default: m.GitHubPage })));
 const ProfilePage = lazy(() => import('./pages/ProfilePage').then(m => ({ default: m.ProfilePage })));
-const PracticeRecommendationsPage = lazy(() =>
-  import('./pages/PracticeRecommendationsPage').then(m => ({ default: m.PracticeRecommendationsPage }))
-);
-const PracticePatternsPage = lazy(() =>
-  import('./pages/PracticePatternsPage').then(m => ({ default: m.PracticePatternsPage }))
-);
-const PracticeCollectionsPage = lazy(() =>
-  import('./pages/PracticeCollectionsPage').then(m => ({ default: m.PracticeCollectionsPage }))
-);
-const PracticeAllProblemsPage = lazy(() =>
-  import('./pages/PracticeAllProblemsPage').then(m => ({ default: m.PracticeAllProblemsPage }))
-);
+const CodePulseCardPage = lazy(() => import('./pages/CodePulseCardPage').then(m => ({ default: m.CodePulseCardPage })));
 
 const PageSkeleton: React.FC = () => (
   <div className="space-y-4 animate-pulse">
@@ -72,8 +61,7 @@ import {
   SyncLog,
   UserProfile,
   UserSettings,
-  PlatformType,
-  PracticeDashboardSummary
+  PlatformType
 } from './types';
 
 const VALID_NAV_ITEMS: NavItem[] = [
@@ -86,6 +74,7 @@ const VALID_NAV_ITEMS: NavItem[] = [
   'activity',
   'github',
   'profile',
+  'card',
   'settings',
   'practice-recommendations',
   'practice-patterns',
@@ -104,6 +93,7 @@ const NAV_TO_PATH: Record<NavItem, string> = {
   activity: '/activity',
   github: '/github',
   profile: '/profile',
+  card: '/card',
   settings: '/settings',
   'practice-recommendations': '/practice-hub/recommendations',
   'practice-patterns': '/practice-hub/patterns',
@@ -173,7 +163,6 @@ const MainAppContent: React.FC = () => {
   const [contests, setContests] = useState<ContestRecord[]>([]);
   const [syncLogs, setSyncLogs] = useState<SyncLog[]>([]);
   const [insights, setInsights] = useState<string[]>([]);
-  const [practiceSummary, setPracticeSummary] = useState<PracticeDashboardSummary | null>(null);
 
   // Syncing & UI loading state
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
@@ -378,8 +367,7 @@ const MainAppContent: React.FC = () => {
         problemsRes,
         contestsRes,
         analyticsRes,
-        logsRes,
-        practiceSummaryRes
+        logsRes
       ] = await Promise.all([
         api.getProfile().catch(() => null),
         api.getPlatforms().catch(() => []),
@@ -390,8 +378,7 @@ const MainAppContent: React.FC = () => {
         api.getProblems(500).catch(() => []),
         api.getContests().catch(() => []),
         api.getAnalytics().catch(() => null),
-        api.getSyncLogs().catch(() => []),
-        api.getPracticeSummary().catch(() => null)
+        api.getSyncLogs().catch(() => [])
       ]);
 
       if (profileRes) {
@@ -413,7 +400,6 @@ const MainAppContent: React.FC = () => {
         setInsights(analyticsRes.insights || []);
       }
       if (logsRes) setSyncLogs(logsRes);
-      if (practiceSummaryRes) setPracticeSummary(practiceSummaryRes);
     } catch (err) {
       console.error('Error fetching dashboard data:', err);
     }
@@ -704,7 +690,6 @@ const MainAppContent: React.FC = () => {
                 recentProblems={recentProblems}
                 insights={insights}
                 goals={goals}
-                practiceSummary={practiceSummary}
                 loginStreak={loginStreak}
                 onCelebrateStreak={handleCelebrateStreak}
                 onSimulateNextDay={handleSimulateNextDay}
@@ -774,33 +759,12 @@ const MainAppContent: React.FC = () => {
                   selectedPlatform={activityPlatform}
                   onSelectPlatform={setActivityPlatform}
                   overview={overview}
-                  onConnectClick={() => openConnectModal('leetcode')}
                   recentProblems={recentProblems}
                 />
               )}
 
               {currentTab === 'github' && (
                 <GitHubPage user={user} />
-              )}
-
-              {currentTab === 'practice-recommendations' && (
-                <PracticeRecommendationsPage onConnectClick={() => openConnectModal('leetcode')} />
-              )}
-
-              {currentTab === 'practice-patterns' && (
-                <PracticePatternsPage />
-              )}
-
-              {currentTab === 'practice-interview' && (
-                <PracticeCollectionsPage mode="interview" />
-              )}
-
-              {currentTab === 'practice-sets' && (
-                <PracticeCollectionsPage mode="problem_set" />
-              )}
-
-              {currentTab === 'practice-problems' && (
-                <PracticeAllProblemsPage />
               )}
 
               {currentTab === 'profile' && (
@@ -820,6 +784,18 @@ const MainAppContent: React.FC = () => {
                   loginStreak={loginStreak}
                   onRefresh={handleSyncAll}
                   isSyncing={isSyncing}
+                  onOpenCardView={() => handleTabChange('card')}
+                  onConnectPlatform={() => openConnectModal('leetcode')}
+                />
+              )}
+
+              {currentTab === 'card' && (
+                <CodePulseCardPage
+                  user={user}
+                  platforms={platforms}
+                  overview={overview}
+                  loginStreak={loginStreak}
+                  onBackToProfile={() => handleTabChange('profile')}
                 />
               )}
 
