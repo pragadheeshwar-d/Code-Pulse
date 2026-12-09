@@ -34,6 +34,7 @@ import { TopicList } from '../components/TopicList';
 import { ProblemsChart } from '../components/ProblemsChart';
 import { AntigravityCard } from '../components/AntigravityCard';
 import { useToast } from '../components/Toast';
+import { api } from '../services/api';
 
 interface ProfilePageProps {
   user: UserProfile | null;
@@ -55,6 +56,7 @@ interface ProfilePageProps {
   onConnectPlatform?: () => void;
   isOwner?: boolean;
   handleOverride?: string;
+  initialIsPublic?: boolean;
 }
 
 export function deriveUsernameHandle(user: UserProfile | null): string {
@@ -90,19 +92,36 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   onOpenCardView,
   onConnectPlatform,
   isOwner = true,
-  handleOverride
+  handleOverride,
+  initialIsPublic
 }) => {
   const { success, error: toastError } = useToast();
   const handle = handleOverride || deriveUsernameHandle(user);
   const displayName = user?.name || (handleOverride ? handleOverride : 'CodePulse Developer');
   const userKey = user?.email || user?.id || handle;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [avatarUrl, setAvatarUrl] = useState<string | null>(() => getStoredAvatar(userKey));
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(() =>
+    isOwner ? (getStoredAvatar(userKey) || user?.image || null) : (user?.image || null)
+  );
+  const [avatarLoadError, setAvatarLoadError] = useState(false);
 
   useEffect(() => {
-    setAvatarUrl(getStoredAvatar(userKey));
-    return subscribeAvatarChange(() => setAvatarUrl(getStoredAvatar(userKey)));
-  }, [userKey]);
+    setAvatarLoadError(false);
+    if (!isOwner) {
+      setAvatarUrl(user?.image || null);
+      return;
+    }
+    const stored = getStoredAvatar(userKey);
+    const resolved = stored || user?.image || null;
+    setAvatarUrl(resolved);
+    if (stored && !user?.image) {
+      api.updateProfile({ image: stored }).catch(() => {});
+    }
+    return subscribeAvatarChange(() => {
+      setAvatarLoadError(false);
+      setAvatarUrl(getStoredAvatar(userKey) || user?.image || null);
+    });
+  }, [userKey, isOwner, user?.image]);
 
   const handleDirectAvatarUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -118,8 +137,10 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
+        setAvatarLoadError(false);
         setAvatarUrl(reader.result);
         setStoredAvatar(userKey, reader.result);
+        api.updateProfile({ image: reader.result }).catch(() => {});
         success('Profile photo updated', 'Your avatar has been updated.');
       }
     };
@@ -129,12 +150,19 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   const profileUrl = `${origin}/@${handle}`;
 
   const [isPublic, setIsPublic] = useState<boolean>(() => {
+    if (typeof initialIsPublic === 'boolean') return initialIsPublic;
     try {
       return window.localStorage.getItem('codepulse_public_profile') !== 'false';
     } catch {
       return true;
     }
   });
+
+  useEffect(() => {
+    if (typeof initialIsPublic === 'boolean') {
+      setIsPublic(initialIsPublic);
+    }
+  }, [initialIsPublic]);
   const [copied, setCopied] = useState(false);
 
   const anyConnected = platforms.some(p => p.connected);
@@ -165,8 +193,9 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start animate-liquid-reveal">
       {/* LEFT PROFILE PANEL */}
       <aside className="lg:col-span-4 space-y-5 lg:sticky lg:top-24">
-        <AntigravityCard floatIndex={1} glowTone="violet" className="p-6 space-y-5">
-          {/* Avatar + Identity (with direct avatar upload for owner) */}
+        <AntigravityCard floatIndex={1} glowTone="violet" className="p-6">
+          <div className="space-y-5">
+            {/* Avatar + Identity (with direct avatar upload for owner) */}
           <div className="flex items-center gap-4">
             <div className="relative shrink-0 group">
               {isOwner && (
@@ -189,8 +218,13 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                   isOwner ? 'cursor-pointer hover:opacity-95 transition' : 'cursor-default'
                 }`}
               >
-                {avatarUrl ? (
-                  <img src={avatarUrl} alt="Profile avatar" className="w-full h-full object-cover" />
+                {avatarUrl && !avatarLoadError ? (
+                  <img
+                    src={avatarUrl}
+                    alt={displayName}
+                    onError={() => setAvatarLoadError(true)}
+                    className="w-full h-full object-cover"
+                  />
                 ) : (
                   displayName.charAt(0).toUpperCase()
                 )}
@@ -237,7 +271,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
           </button>
 
           {/* Unique Shareable URL & Public Controls */}
-          <div className="space-y-3 pt-2 border-t border-[var(--border)]">
+          <div className="space-y-3 pt-4 border-t border-[var(--border)]">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-mono uppercase tracking-wider text-[var(--muted)]">
                 Profile URL
@@ -254,12 +288,10 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                 </button>
                 <a
                   href={`/@${handle}`}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    window.history.pushState({}, '', `/@${handle}`);
-                  }}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   className="liquid-btn glass-pill p-1.5 rounded-lg text-[var(--muted)] hover:text-[var(--text)]"
-                  title={`View /@${handle}`}
+                  title={`Open /@${handle} in new tab`}
                 >
                   <ExternalLink className="w-3 h-3" />
                 </a>
@@ -278,6 +310,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                     onChange={(val) => {
                       setIsPublic(val);
                       try { window.localStorage.setItem('codepulse_public_profile', String(val)); } catch {}
+                      api.updateProfile({ is_public: val }).catch(() => {});
                     }}
                     label="Public Profile"
                   />
@@ -297,7 +330,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
           </div>
 
           {/* Connected Platforms List */}
-          <div className="space-y-2.5 pt-2 border-t border-[var(--border)]">
+          <div className="space-y-3 pt-4 border-t border-[var(--border)]">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-mono uppercase tracking-wider text-[var(--muted)] flex items-center gap-1.5">
                 <Layers className="w-3.5 h-3.5 text-[var(--accent)]" />
@@ -329,6 +362,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                 </div>
               ))}
             </div>
+          </div>
           </div>
         </AntigravityCard>
       </aside>

@@ -2,6 +2,9 @@ import cron from 'node-cron';
 import { SyncService } from '../services/sync.service.js';
 import { getDb } from '../db/database.js';
 import { runDatabaseMaintenance } from '../db/maintenance.js';
+import { LeaderboardService } from '../services/leaderboard.service.js';
+
+const leaderboardService = new LeaderboardService();
 
 let cronTask: cron.ScheduledTask | null = null;
 let maintenanceTask: cron.ScheduledTask | null = null;
@@ -98,6 +101,11 @@ export function startAutoSyncJob() {
         }
       }
       console.log(`[AutoSync] Cycle completed in ${Date.now() - cycleStart}ms.`);
+      try {
+        leaderboardService.recalculateAll();
+      } catch (lbErr: any) {
+        console.warn('[AutoSync] Leaderboard recalculation warning:', lbErr.message);
+      }
     } catch (err: any) {
       console.error('[AutoSync] Error during background evaluation cycle:', err.message);
     } finally {

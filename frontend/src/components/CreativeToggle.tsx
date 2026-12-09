@@ -33,9 +33,11 @@ export const CreativeToggle: React.FC<CreativeToggleProps> = ({
       disabled={disabled}
       data-testid={testId}
       onClick={() => !disabled && onChange(!checked)}
-      className={`group flex items-center justify-between gap-3 text-left transition-opacity ${
+      className={`group flex items-center justify-between gap-3 text-left transition-all rounded-xl focus:outline-none ${
+        label ? 'w-full px-2.5 py-2 -mx-2.5 hover:bg-[var(--surface-hover)]/60' : ''
+      } ${
         disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
-      } ${label ? 'w-full' : ''}`}
+      }`}
     >
       {(label || description) && (
         <div className="min-w-0 flex-1">
@@ -54,7 +56,7 @@ export const CreativeToggle: React.FC<CreativeToggleProps> = ({
 
       {/* Elastic Liquid Track */}
       <span
-        className={`relative inline-flex shrink-0 items-center rounded-full border transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        className={`relative inline-flex shrink-0 items-center rounded-full border transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-focus-visible:ring-2 group-focus-visible:ring-[var(--accent)]/45 group-focus-visible:ring-offset-2 ${
           isSm ? 'h-6 w-11 p-0.5' : 'h-7 w-13 p-0.5'
         } ${
           checked

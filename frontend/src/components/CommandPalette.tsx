@@ -12,7 +12,8 @@ import {
   Settings,
   RefreshCw,
   Plus,
-  ArrowRight
+  ArrowRight,
+  Medal
 } from 'lucide-react';
 import { NavItem } from './Sidebar';
 
@@ -135,6 +136,17 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       section: 'Navigation',
       action: () => {
         onNavigate('github');
+        onClose();
+      }
+    },
+    {
+      id: 'nav-leaderboard',
+      title: 'Leaderboard',
+      subtitle: 'Compete. Improve. Achieve.',
+      icon: Medal,
+      section: 'Navigation',
+      action: () => {
+        onNavigate('leaderboard');
         onClose();
       }
     },

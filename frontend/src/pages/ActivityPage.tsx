@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Calendar, Flame, CheckCircle2, ExternalLink } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Calendar, Flame, CheckCircle2, ExternalLink, TrendingUp, Target, Sparkles } from 'lucide-react';
 import { ActivityHeatmap } from '../components/ActivityHeatmap';
 import { RecentActivityTable } from '../components/RecentActivityTable';
 import { HeatmapDay, DashboardOverview, RecentProblem } from '../types';
@@ -32,19 +32,66 @@ export const ActivityPage: React.FC<ActivityPageProps> = ({
     return pDate === selectedDate;
   });
 
+  // Compute Quick Activity Insights from actual activityData
+  const quickInsights = useMemo(() => {
+    const now = new Date();
+    const currentYear = now.getFullYear();
+    const currentMonth = now.getMonth();
+    const prevDate = new Date(currentYear, currentMonth - 1, 1);
+    const prevYear = prevDate.getFullYear();
+    const prevMonth = prevDate.getMonth();
+
+    const activeDatesThisMonth = new Set<string>();
+    let thisMonthTotal = 0;
+    let prevMonthTotal = 0;
+
+    for (const day of activityData) {
+      if (!day.date) continue;
+      const [yStr, mStr] = day.date.split('-');
+      const y = Number(yStr);
+      const m = Number(mStr) - 1;
+      if (Number.isNaN(y) || Number.isNaN(m)) continue;
+
+      const volume =
+        day.problems_solved > 0
+          ? day.problems_solved
+          : day.count > 0
+            ? day.count
+            : day.submissions;
+      const isActive = volume > 0;
+
+      if (y === currentYear && m === currentMonth) {
+        if (isActive) activeDatesThisMonth.add(day.date);
+        thisMonthTotal += volume;
+      } else if (y === prevYear && m === prevMonth) {
+        prevMonthTotal += volume;
+      }
+    }
+
+    const activeDaysThisMonth = activeDatesThisMonth.size;
+    const daysElapsed = Math.max(1, now.getDate());
+    const monthlyConsistency = Math.min(100, Math.round((activeDaysThisMonth / daysElapsed) * 100));
+
+    let activityGrowth = 0;
+    if (prevMonthTotal > 0) {
+      activityGrowth = Math.round(((thisMonthTotal - prevMonthTotal) / prevMonthTotal) * 100);
+    } else if (thisMonthTotal > 0) {
+      activityGrowth = 100;
+    }
+
+    const monthLabel = now.toLocaleString('en-US', { month: 'short', year: 'numeric' });
+
+    return {
+      activeDaysThisMonth,
+      activityGrowth,
+      monthlyConsistency,
+      monthLabel
+    };
+  }, [activityData]);
+
   return (
     <div className="space-y-4 sm:space-y-5 animate-liquid-reveal">
-      {/* 1. Header */}
-      <div className="pb-3 border-b border-white/10">
-        <h2 className="text-lg sm:text-xl font-bold text-[var(--text)] tracking-tight font-sans">
-          Activity Timeline
-        </h2>
-        <p className="text-xs text-[var(--muted)] mt-0.5">
-          Daily problem solves, submission volume, and platform activity history
-        </p>
-      </div>
-
-      {/* 2. Top Summary Cards */}
+      {/* Top Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="p-3.5 bg-[var(--surface)] border border-[var(--border)] rounded-xl flex items-center gap-3">
           <div className="w-8 h-8 rounded-lg bg-[var(--accent-muted)] border border-[var(--accent)]/20 flex items-center justify-center shrink-0">
@@ -90,8 +137,8 @@ export const ActivityPage: React.FC<ActivityPageProps> = ({
       </div>
 
       {/* 3. Heatmap & Recent Submissions Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start">
-        <div className="lg:col-span-2">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch">
+        <div className="lg:col-span-2 h-full">
           <ActivityHeatmap
             activityData={activityData}
             selectedPlatform={selectedPlatform}
@@ -101,7 +148,7 @@ export const ActivityPage: React.FC<ActivityPageProps> = ({
           />
         </div>
 
-        <div className="lg:col-span-1">
+        <div className="lg:col-span-1 h-full">
           <RecentActivityTable
             problems={recentProblems}
             onViewAllClick={onViewAllProblems}
@@ -174,6 +221,79 @@ export const ActivityPage: React.FC<ActivityPageProps> = ({
           )}
         </div>
       )}
+
+      {/* 5. Quick Activity Insights */}
+      <section
+        aria-label="Quick Activity Insights"
+        data-testid="quick-activity-insights"
+        className="px-4 py-3.5 bg-[var(--surface)] border border-[var(--border)] rounded-xl"
+      >
+        <div className="flex items-center justify-between gap-2 mb-2.5">
+          <div className="flex items-center gap-1.5">
+            <Sparkles className="w-3.5 h-3.5 text-[var(--accent)]" />
+            <h3 className="text-xs font-semibold text-[var(--text)] tracking-tight font-sans">
+              Quick Activity Insights
+            </h3>
+          </div>
+          <span className="text-[11px] font-mono text-[var(--muted)]">
+            {quickInsights.monthLabel}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-0 sm:divide-x sm:divide-[var(--border-subtle)]">
+          <div className="flex items-center gap-2.5 sm:pr-4">
+            <div className="w-8 h-8 rounded-lg bg-[var(--accent-muted)] border border-[var(--accent)]/20 flex items-center justify-center shrink-0">
+              <Calendar className="w-4 h-4 text-[var(--accent)]" />
+            </div>
+            <div className="min-w-0">
+              <span className="text-[10px] text-[var(--muted)] uppercase tracking-wider font-semibold block font-mono truncate">
+                Active Days This Month
+              </span>
+              <p className="text-base font-bold text-[var(--text)] font-mono leading-tight mt-0.5 tabular-nums">
+                {quickInsights.activeDaysThisMonth}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 sm:px-4">
+            <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center shrink-0">
+              <TrendingUp className="w-4 h-4 text-emerald-500" />
+            </div>
+            <div className="min-w-0">
+              <span className="text-[10px] text-[var(--muted)] uppercase tracking-wider font-semibold block font-mono truncate">
+                Activity Growth (%)
+              </span>
+              <p
+                className={`text-base font-bold font-mono leading-tight mt-0.5 tabular-nums ${
+                  quickInsights.activityGrowth > 0
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : quickInsights.activityGrowth < 0
+                      ? 'text-rose-500'
+                      : 'text-[var(--text)]'
+                }`}
+              >
+                {quickInsights.activityGrowth > 0
+                  ? `+${quickInsights.activityGrowth}%`
+                  : `${quickInsights.activityGrowth}%`}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 sm:pl-4">
+            <div className="w-8 h-8 rounded-lg bg-[var(--warm-muted)] border border-[var(--warm)]/20 flex items-center justify-center shrink-0">
+              <Target className="w-4 h-4 text-[var(--warm)]" />
+            </div>
+            <div className="min-w-0">
+              <span className="text-[10px] text-[var(--muted)] uppercase tracking-wider font-semibold block font-mono truncate">
+                Monthly Consistency (%)
+              </span>
+              <p className="text-base font-bold text-[var(--warm)] font-mono leading-tight mt-0.5 tabular-nums">
+                {quickInsights.monthlyConsistency}%
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
     </div>
   );
 };

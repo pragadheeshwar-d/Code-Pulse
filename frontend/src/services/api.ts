@@ -13,7 +13,19 @@ import {
   UserSettings,
   PlatformType,
   VerificationChallengeData,
-  VerificationStatusData
+  VerificationStatusData,
+  LeaderboardCategory,
+  LeaderboardOverview,
+  LeaderboardRankingsResponse,
+  LeaderboardMyRanking,
+  LeaderboardDeveloperDetail,
+  LeaderboardHistoryResponse,
+  FullSettingsData,
+  EducationEntry,
+  SocialLinkEntry,
+  SocialLinkPlatform,
+  NotificationPreferences,
+  SecurityInfoResponse
 } from '../types';
 
 const rawApiBase = import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL || '/api';
@@ -123,6 +135,25 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(data)
     }),
+  getPublicProfile: (handle: string, params?: { period?: string; platform?: string }) => {
+    const clean = handle.replace(/^@+/, '');
+    const qs = new URLSearchParams();
+    if (params?.period) qs.set('period', params.period);
+    if (params?.platform && params.platform !== 'all') qs.set('platform', params.platform);
+    const queryStr = qs.toString();
+    return request<{
+      handle: string;
+      isPublic: boolean;
+      user: UserProfile & { image?: string | null };
+      platforms: PlatformCardData[];
+      overview: DashboardOverview;
+      activityData: HeatmapDay[];
+      difficultyData: DifficultyData;
+      topicsData: TopicData[];
+      chartData: ChartPoint[];
+      contests: ContestRecord[];
+    }>(`/public/profile/${encodeURIComponent(clean)}${queryStr ? `?${queryStr}` : ''}`);
+  },
 
   // Platforms
   getPlatforms: () => request<PlatformCardData[]>('/platforms'),
@@ -202,5 +233,176 @@ export const api = {
   disconnectGitHub: () =>
     request<{ disconnected: boolean }>('/github', {
       method: 'DELETE'
+    }),
+
+  // Leaderboard
+  getLeaderboardOverview: () => request<LeaderboardOverview>('/leaderboard/overview'),
+  getLeaderboardRankings: (
+    category: LeaderboardCategory,
+    params: Record<string, string | number | boolean | undefined> = {}
+  ) => {
+    const qs = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== '' && v !== 'all') {
+        qs.set(k, String(v));
+      }
+    });
+    const queryStr = qs.toString();
+    const endpointMap: Record<LeaderboardCategory, string> = {
+      global: '/leaderboard/global',
+      monthly: '/leaderboard/monthly',
+      streaks: '/leaderboard/streaks',
+      problems: '/leaderboard/problems',
+      contests: '/leaderboard/contests',
+      improved: '/leaderboard/improved',
+      friends: '/leaderboard/friends'
+    };
+    return request<LeaderboardRankingsResponse>(
+      `${endpointMap[category]}${queryStr ? `?${queryStr}` : ''}`
+    );
+  },
+  getLeaderboardMe: () => request<LeaderboardMyRanking>('/leaderboard/me'),
+  getLeaderboardDeveloper: (username: string) =>
+    request<LeaderboardDeveloperDetail>(`/leaderboard/developer/${encodeURIComponent(username)}`),
+  getLeaderboardHistory: (username: string, range: '7d' | '30d' | '90d' | 'all' = '30d') =>
+    request<LeaderboardHistoryResponse>(
+      `/leaderboard/history/${encodeURIComponent(username)}?range=${range}`
+    ),
+  followDeveloper: (username: string) =>
+    request<{ followed: boolean; username: string }>(
+      `/leaderboard/follow/${encodeURIComponent(username)}`,
+      { method: 'POST' }
+    ),
+  unfollowDeveloper: (username: string) =>
+    request<{ followed: boolean }>(
+      `/leaderboard/follow/${encodeURIComponent(username)}`,
+      { method: 'DELETE' }
+    ),
+  updateLeaderboardPreferences: (data: {
+    country?: string | null;
+    college?: string | null;
+    username?: string | null;
+    visibility?: 'public' | 'private';
+    show_in_global?: boolean;
+    show_in_college?: boolean;
+  }) =>
+    request<LeaderboardMyRanking>('/leaderboard/preferences', {
+      method: 'PATCH',
+      body: JSON.stringify(data)
+    }),
+  refreshLeaderboard: () =>
+    request<{ usersProcessed: number; calculatedAt: string }>('/leaderboard/refresh', {
+      method: 'POST'
+    }),
+
+  // Profile Settings (9 Sections)
+  getFullSettings: () => request<FullSettingsData>('/settings/all'),
+  checkUsernameAvailability: (username: string) =>
+    request<{ available: boolean; username: string; reason: string }>(
+      `/settings/username/check?username=${encodeURIComponent(username)}`
+    ),
+  updatePersonalSettings: (data: {
+    name: string;
+    username?: string | null;
+    bio?: string;
+    location?: string;
+    website?: string;
+    dob?: string;
+    show_dob?: boolean;
+  }) =>
+    request<any>('/settings/personal', {
+      method: 'PATCH',
+      body: JSON.stringify(data)
+    }),
+  uploadProfilePhoto: (image: string) =>
+    request<{ image: string }>('/settings/photo', {
+      method: 'POST',
+      body: JSON.stringify({ image })
+    }),
+  removeProfilePhoto: () =>
+    request<{ image: null }>('/settings/photo', {
+      method: 'DELETE'
+    }),
+  updateProfessionalSettings: (data: {
+    profession?: string;
+    organization?: string;
+    industry?: string;
+    interests?: string[];
+  }) =>
+    request<{ profession: string; organization: string; industry: string; interests: string[] }>(
+      '/settings/professional',
+      {
+        method: 'PATCH',
+        body: JSON.stringify(data)
+      }
+    ),
+  createEducation: (data: Omit<EducationEntry, 'id' | 'user_id'>) =>
+    request<EducationEntry>('/settings/education', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    }),
+  updateEducation: (id: string, data: Omit<EducationEntry, 'id' | 'user_id'>) =>
+    request<EducationEntry>(`/settings/education/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data)
+    }),
+  deleteEducation: (id: string) =>
+    request<{ deleted: boolean }>(`/settings/education/${encodeURIComponent(id)}`, {
+      method: 'DELETE'
+    }),
+  createSocialLink: (data: { platform: SocialLinkPlatform; label?: string; url: string }) =>
+    request<SocialLinkEntry>('/settings/social-links', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    }),
+  updateSocialLink: (id: string, data: { platform: SocialLinkPlatform; label?: string; url: string }) =>
+    request<SocialLinkEntry>(`/settings/social-links/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data)
+    }),
+  deleteSocialLink: (id: string) =>
+    request<{ deleted: boolean }>(`/settings/social-links/${encodeURIComponent(id)}`, {
+      method: 'DELETE'
+    }),
+  requestEmailChange: (new_email: string) =>
+    request<{ pending_email: string; expires_at: string; message: string }>('/settings/email/request-change', {
+      method: 'POST',
+      body: JSON.stringify({ new_email })
+    }),
+  verifyEmailChange: (token: string) =>
+    request<{ email: string; email_verified: boolean }>('/settings/email/verify', {
+      method: 'POST',
+      body: JSON.stringify({ token })
+    }),
+  updateVisibilitySettings: (data: Partial<FullSettingsData['visibility']>) =>
+    request<{ updated: boolean }>('/settings/visibility', {
+      method: 'PATCH',
+      body: JSON.stringify(data)
+    }),
+  getSecurityInfo: () => request<SecurityInfoResponse>('/settings/security'),
+  changePassword: (data: { current_password?: string; new_password: string }) =>
+    request<{ updated: boolean; revoked_other_sessions?: number }>('/settings/security/change-password', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    }),
+  revokeSession: (id: string) =>
+    request<{ revoked: boolean }>(`/settings/security/sessions/${encodeURIComponent(id)}`, {
+      method: 'DELETE'
+    }),
+  logoutAllDevices: () =>
+    request<{ revoked_sessions: number }>('/settings/security/logout-all', {
+      method: 'POST',
+      body: JSON.stringify({ confirm: true })
+    }),
+  updateNotificationPreferences: (data: Partial<NotificationPreferences>) =>
+    request<{ updated: boolean }>('/settings/notifications', {
+      method: 'PATCH',
+      body: JSON.stringify(data)
+    }),
+  exportAccountData: () => request<any>('/settings/export'),
+  deleteAccount: (data: { confirmation: string; password?: string }) =>
+    request<{ deleted: boolean }>('/settings/delete-account', {
+      method: 'POST',
+      body: JSON.stringify(data)
     })
 };

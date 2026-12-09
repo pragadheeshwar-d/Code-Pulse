@@ -134,7 +134,7 @@ export const ActivityHeatmap: React.FC<ActivityHeatmapProps> = ({
   };
 
   return (
-    <div className="glass-panel rounded-2xl p-4 sm:p-5 flex flex-col justify-between">
+    <div className="glass-panel rounded-2xl p-4 sm:p-5 h-full flex flex-col justify-between">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
         <div className="flex items-center gap-2">
@@ -165,7 +165,7 @@ export const ActivityHeatmap: React.FC<ActivityHeatmapProps> = ({
       {/* Grid Container */}
       <div
         ref={scrollRef}
-        className="overflow-x-auto pb-2 touch-scroll scroll-smooth"
+        className="overflow-x-auto pb-2 touch-scroll scroll-smooth my-auto"
       >
         <div className="min-w-[760px]">
           {/* Month Labels */}
@@ -247,11 +247,6 @@ export const ActivityHeatmap: React.FC<ActivityHeatmapProps> = ({
 
       {/* Heatmap Legend */}
       <div className="flex flex-col 2xs:flex-row items-start 2xs:items-center justify-between gap-2 text-xs text-[var(--muted)] mt-3 pt-3 border-t border-[var(--border)]">
-        <div className="flex items-center gap-1.5 text-[11px] text-[var(--accent)] font-mono">
-          <span className="w-2 h-2 rounded-full bg-[var(--accent)] ring-2 ring-[var(--accent)]/50 inline-block shrink-0" />
-          <span>Today ({todayStr}) highlighted with ring</span>
-        </div>
-
         <div className="flex items-center gap-2 self-end 2xs:self-auto ml-auto">
           <span className="text-[10px] text-[var(--muted)] font-mono">Less</span>
           <div className="flex gap-1 items-center">

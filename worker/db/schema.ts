@@ -18,6 +18,7 @@ export async function initializeDatabase(db: D1Database): Promise<void> {
       auto_sync_interval TEXT DEFAULT '12h',
       theme TEXT DEFAULT 'dark',
       notifications_enabled INTEGER DEFAULT 1,
+      is_public INTEGER DEFAULT 1,
       updated_at TEXT NOT NULL
     )`,
 
@@ -472,9 +473,147 @@ export async function initializeDatabase(db: D1Database): Promise<void> {
     'ALTER TABLE practice_problems ADD COLUMN is_paid_only INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE practice_problems ADD COLUMN updated_at TEXT',
     'ALTER TABLE practice_collection_problems ADD COLUMN section_name TEXT',
-    'ALTER TABLE practice_collection_problems ADD COLUMN step_number INTEGER'
+    'ALTER TABLE practice_collection_problems ADD COLUMN step_number INTEGER',
+    'ALTER TABLE users ADD COLUMN username TEXT',
+    'ALTER TABLE users ADD COLUMN country TEXT',
+    'ALTER TABLE users ADD COLUMN college TEXT',
+    'ALTER TABLE users ADD COLUMN avatar_url TEXT',
+    'ALTER TABLE users ADD COLUMN image TEXT',
+    'ALTER TABLE users ADD COLUMN is_public INTEGER NOT NULL DEFAULT 1',
+    "ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active'",
+    'ALTER TABLE users ADD COLUMN bio TEXT',
+    'ALTER TABLE users ADD COLUMN location TEXT',
+    'ALTER TABLE users ADD COLUMN website TEXT',
+    'ALTER TABLE users ADD COLUMN dob TEXT',
+    'ALTER TABLE users ADD COLUMN show_dob INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE users ADD COLUMN profession TEXT',
+    'ALTER TABLE users ADD COLUMN organization TEXT',
+    'ALTER TABLE users ADD COLUMN industry TEXT',
+    'ALTER TABLE users ADD COLUMN interests TEXT',
+    'ALTER TABLE user_settings ADD COLUMN is_public INTEGER DEFAULT 1',
+    'ALTER TABLE user_settings ADD COLUMN show_coding_stats INTEGER NOT NULL DEFAULT 1',
+    'ALTER TABLE user_settings ADD COLUMN show_activity_history INTEGER NOT NULL DEFAULT 1',
+    'ALTER TABLE user_settings ADD COLUMN show_social_links INTEGER NOT NULL DEFAULT 1',
+    'ALTER TABLE user_settings ADD COLUMN show_professional_info INTEGER NOT NULL DEFAULT 1',
+    'ALTER TABLE user_settings ADD COLUMN show_education INTEGER NOT NULL DEFAULT 1'
   ];
   for (const stmt of d1AlterStatements) {
+    try {
+      await db.prepare(stmt).run();
+    } catch {}
+  }
+
+  const leaderboardStatements: string[] = [
+    `CREATE TABLE IF NOT EXISTS leaderboard_scores (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+      overall_score REAL NOT NULL DEFAULT 0,
+      problem_solving_score REAL NOT NULL DEFAULT 0,
+      contest_score REAL NOT NULL DEFAULT 0,
+      consistency_score REAL NOT NULL DEFAULT 0,
+      difficulty_score REAL NOT NULL DEFAULT 0,
+      improvement_score REAL NOT NULL DEFAULT 0,
+      verified_problems_count INTEGER NOT NULL DEFAULT 0,
+      current_streak INTEGER NOT NULL DEFAULT 0,
+      longest_streak INTEGER NOT NULL DEFAULT 0,
+      active_days INTEGER NOT NULL DEFAULT 0,
+      contest_rating_norm REAL NOT NULL DEFAULT 0,
+      monthly_problems_count INTEGER NOT NULL DEFAULT 0,
+      weekly_problems_count INTEGER NOT NULL DEFAULT 0,
+      scoring_version TEXT NOT NULL DEFAULT 'v1.0',
+      calculated_at TEXT NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS leaderboard_snapshots (
+      id TEXT PRIMARY KEY,
+      period_type TEXT NOT NULL,
+      period_key TEXT NOT NULL,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      rank INTEGER NOT NULL,
+      score REAL NOT NULL DEFAULT 0,
+      previous_rank INTEGER,
+      verified_problems_count INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      UNIQUE(period_type, period_key, user_id)
+    )`,
+    `CREATE TABLE IF NOT EXISTS leaderboard_follows (
+      id TEXT PRIMARY KEY,
+      follower_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      followed_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL,
+      UNIQUE(follower_user_id, followed_user_id)
+    )`,
+    `CREATE TABLE IF NOT EXISTS leaderboard_preferences (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      visibility TEXT NOT NULL DEFAULT 'public',
+      show_in_global INTEGER NOT NULL DEFAULT 1,
+      show_in_college INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_leaderboard_scores_overall ON leaderboard_scores(overall_score DESC, verified_problems_count DESC)`,
+    `CREATE INDEX IF NOT EXISTS idx_leaderboard_scores_problems ON leaderboard_scores(verified_problems_count DESC, difficulty_score DESC)`,
+    `CREATE INDEX IF NOT EXISTS idx_leaderboard_scores_streak ON leaderboard_scores(current_streak DESC, longest_streak DESC)`,
+    `CREATE INDEX IF NOT EXISTS idx_leaderboard_scores_contest ON leaderboard_scores(contest_score DESC)`,
+    `CREATE INDEX IF NOT EXISTS idx_leaderboard_scores_improved ON leaderboard_scores(improvement_score DESC)`,
+    `CREATE INDEX IF NOT EXISTS idx_leaderboard_snapshots_period_rank ON leaderboard_snapshots(period_type, period_key, rank)`,
+    `CREATE INDEX IF NOT EXISTS idx_leaderboard_snapshots_user_history ON leaderboard_snapshots(user_id, period_type, created_at DESC)`,
+    `CREATE INDEX IF NOT EXISTS idx_leaderboard_follows_follower ON leaderboard_follows(follower_user_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_leaderboard_follows_followed ON leaderboard_follows(followed_user_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_users_username ON users(username)`,
+    `CREATE INDEX IF NOT EXISTS idx_users_country ON users(country)`,
+    `CREATE INDEX IF NOT EXISTS idx_users_college ON users(college)`,
+    `CREATE TABLE IF NOT EXISTS user_education (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      education_level TEXT,
+      degree TEXT,
+      field_of_study TEXT,
+      institution TEXT,
+      graduation_year TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS user_social_links (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      platform TEXT NOT NULL,
+      label TEXT,
+      url TEXT NOT NULL,
+      display_order INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS user_notification_preferences (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      email_daily_reminder INTEGER NOT NULL DEFAULT 0,
+      email_weekly_report INTEGER NOT NULL DEFAULT 1,
+      email_streak_milestone INTEGER NOT NULL DEFAULT 1,
+      email_leaderboard_update INTEGER NOT NULL DEFAULT 1,
+      email_platform_sync INTEGER NOT NULL DEFAULT 0,
+      email_product_announcements INTEGER NOT NULL DEFAULT 1,
+      inapp_daily_reminder INTEGER NOT NULL DEFAULT 1,
+      inapp_weekly_report INTEGER NOT NULL DEFAULT 1,
+      inapp_streak_milestone INTEGER NOT NULL DEFAULT 1,
+      inapp_leaderboard_update INTEGER NOT NULL DEFAULT 1,
+      inapp_platform_sync INTEGER NOT NULL DEFAULT 1,
+      inapp_product_announcements INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS email_change_requests (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      current_email TEXT NOT NULL,
+      new_email TEXT NOT NULL,
+      token_hash TEXT NOT NULL UNIQUE,
+      expires_at TEXT NOT NULL,
+      verified_at TEXT,
+      created_at TEXT NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_user_education_user ON user_education(user_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_user_social_links_user ON user_social_links(user_id, display_order)`,
+    `CREATE INDEX IF NOT EXISTS idx_email_change_user ON email_change_requests(user_id, created_at DESC)`,
+    `CREATE INDEX IF NOT EXISTS idx_email_change_token ON email_change_requests(token_hash)`
+  ];
+  for (const stmt of leaderboardStatements) {
     try {
       await db.prepare(stmt).run();
     } catch {}
@@ -509,6 +648,13 @@ export async function initializeDatabase(db: D1Database): Promise<void> {
       console.warn('[DB Schema] Trigger setup warning:', e);
     }
   }
+
+  try {
+    await db.prepare('ALTER TABLE user_settings ADD COLUMN is_public INTEGER DEFAULT 1').run();
+  } catch {}
+  try {
+    await db.prepare('ALTER TABLE users ADD COLUMN image TEXT').run();
+  } catch {}
 
   // Ensure default user profile exists
   try {

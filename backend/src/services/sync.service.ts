@@ -1,7 +1,10 @@
 import { getDb } from '../db/database.js';
 import { getCollector } from '../collectors/index.js';
 import { PlatformType, PlatformAccount, NormalizedProfileData, StatSnapshot } from '../types/index.js';
+import { LeaderboardService } from './leaderboard.service.js';
 import crypto from 'crypto';
+
+const leaderboardService = new LeaderboardService();
 
 export class SyncService {
   private static activeSyncLocks = new Set<string>();
@@ -279,6 +282,11 @@ export class SyncService {
 
         db.exec('COMMIT;');
         inTransaction = false;
+        try {
+          leaderboardService.recalculateUserScore(userId);
+        } catch {
+          // Non-fatal: background job will also recalculate
+        }
       } catch (dbError) {
         if (inTransaction) {
           try {

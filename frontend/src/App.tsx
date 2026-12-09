@@ -39,6 +39,7 @@ const ActivityPage = lazy(() => import('./pages/ActivityPage').then(m => ({ defa
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then(m => ({ default: m.SettingsPage })));
 const GitHubPage = lazy(() => import('./pages/GitHubPage').then(m => ({ default: m.GitHubPage })));
 const ProfilePage = lazy(() => import('./pages/ProfilePage').then(m => ({ default: m.ProfilePage })));
+const LeaderboardPage = lazy(() => import('./pages/LeaderboardPage').then(m => ({ default: m.LeaderboardPage })));
 const CodePulseCardPage = lazy(() => import('./pages/CodePulseCardPage').then(m => ({ default: m.CodePulseCardPage })));
 
 const PageSkeleton: React.FC = () => (
@@ -81,13 +82,9 @@ const VALID_NAV_ITEMS: NavItem[] = [
   'activity',
   'github',
   'profile',
+  'leaderboard',
   'card',
-  'settings',
-  'practice-recommendations',
-  'practice-patterns',
-  'practice-interview',
-  'practice-sets',
-  'practice-problems'
+  'settings'
 ];
 
 const NAV_TO_PATH: Record<NavItem, string> = {
@@ -100,18 +97,15 @@ const NAV_TO_PATH: Record<NavItem, string> = {
   activity: '/activity',
   github: '/github',
   profile: '/profile',
+  leaderboard: '/leaderboard',
   card: '/card',
-  settings: '/settings',
-  'practice-recommendations': '/practice-hub/recommendations',
-  'practice-patterns': '/practice-hub/patterns',
-  'practice-interview': '/practice-hub/interview',
-  'practice-sets': '/practice-hub/sets',
-  'practice-problems': '/practice-hub/problems'
+  settings: '/settings'
 };
 
-const parsePublicProfileRoute = (): { isPublicRoute: boolean; handle: string | null; isCard: boolean } => {
-  if (typeof window === 'undefined') return { isPublicRoute: false, handle: null, isCard: false };
-  const path = window.location.pathname.replace(/^\/+|\/+$/g, '');
+const parsePublicProfileRoute = (pathname?: string): { isPublicRoute: boolean; handle: string | null; isCard: boolean } => {
+  if (typeof window === 'undefined' && !pathname) return { isPublicRoute: false, handle: null, isCard: false };
+  const raw = pathname ?? window.location.pathname;
+  const path = raw.replace(/^\/+|\/+$/g, '');
   const lower = path.toLowerCase();
   if (lower.startsWith('@')) {
     const parts = path.slice(1).split('/');
@@ -131,11 +125,6 @@ const parsePublicProfileRoute = (): { isPublicRoute: boolean; handle: string | n
 const getTabFromPathname = (): NavItem => {
   if (typeof window === 'undefined') return 'dashboard';
   const path = window.location.pathname.replace(/^\/+|\/+$/g, '').toLowerCase();
-  if (path === 'practice-hub' || path === 'practice-hub/recommendations') return 'practice-recommendations';
-  if (path === 'practice-hub/patterns') return 'practice-patterns';
-  if (path === 'practice-hub/interview') return 'practice-interview';
-  if (path === 'practice-hub/sets') return 'practice-sets';
-  if (path === 'practice-hub/problems') return 'practice-problems';
   if ((path.startsWith('@') || path.startsWith('profile/')) && path.endsWith('/card')) return 'card';
   if (path.startsWith('@') || path === 'profile' || path.startsWith('profile/')) return 'profile';
   if (VALID_NAV_ITEMS.includes(path as NavItem)) {
@@ -147,8 +136,16 @@ const getTabFromPathname = (): NavItem => {
 const MainAppContent: React.FC = () => {
   const { success: toastSuccess, error: toastError, info: toastInfo } = useToast();
   const [currentTab, setCurrentTab] = useState<NavItem>(getTabFromPathname);
+  const [routePath, setRoutePath] = useState<string>(() => (typeof window !== 'undefined' ? window.location.pathname : '/'));
   const [authStatus, setAuthStatus] = useState<'checking' | 'unauthenticated' | 'authenticated'>('checking');
   const [user, setUser] = useState<UserProfile | null>(null);
+
+  const navigateToPath = useCallback((path: string, tab?: NavItem) => {
+    if (typeof window !== 'undefined' && window.location.pathname !== path) {
+      window.history.pushState(tab ? { tab } : {}, '', path);
+    }
+    setRoutePath(path);
+  }, []);
 
   const handleTabChange = useCallback((tab: NavItem) => {
     setCurrentTab(tab);
@@ -160,20 +157,22 @@ const MainAppContent: React.FC = () => {
       } else if (tab === 'card' && user) {
         newPath = `/@${deriveUsernameHandle(user)}/card`;
       }
-      if (window.location.pathname !== newPath) {
-        window.history.pushState({ tab }, '', newPath);
-      }
+      navigateToPath(newPath, tab);
     }
-  }, [user]);
+  }, [user, navigateToPath]);
 
   // Sync /@username URL when viewing Profile or Card while logged in
   useEffect(() => {
     if (authStatus !== 'authenticated' || !user || typeof window === 'undefined') return;
     const handle = deriveUsernameHandle(user);
     if (currentTab === 'profile' && window.location.pathname === '/profile') {
-      window.history.replaceState({ tab: 'profile' }, '', `/@${handle}`);
+      const next = `/@${handle}`;
+      window.history.replaceState({ tab: 'profile' }, '', next);
+      setRoutePath(next);
     } else if (currentTab === 'card' && window.location.pathname === '/card') {
-      window.history.replaceState({ tab: 'card' }, '', `/@${handle}/card`);
+      const next = `/@${handle}/card`;
+      window.history.replaceState({ tab: 'card' }, '', next);
+      setRoutePath(next);
     }
   }, [authStatus, user, currentTab]);
 
@@ -181,6 +180,7 @@ const MainAppContent: React.FC = () => {
     const handlePopState = () => {
       const tab = getTabFromPathname();
       setCurrentTab(tab);
+      setRoutePath(window.location.pathname);
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
@@ -206,6 +206,94 @@ const MainAppContent: React.FC = () => {
   const [contests, setContests] = useState<ContestRecord[]>([]);
   const [syncLogs, setSyncLogs] = useState<SyncLog[]>([]);
   const [insights, setInsights] = useState<string[]>([]);
+
+  // Public Profile Viewer State (when visiting another user's /@handle link)
+  const [publicChartPeriod, setPublicChartPeriod] = useState<string>('30d');
+  const [publicActivityPlatform, setPublicActivityPlatform] = useState<string>('all');
+  const [publicProfileState, setPublicProfileState] = useState<{
+    status: 'idle' | 'loading' | 'loaded' | 'error';
+    data: Awaited<ReturnType<typeof api.getPublicProfile>> | null;
+    error: string | null;
+  }>({ status: 'idle', data: null, error: null });
+
+  const publicRoute = parsePublicProfileRoute(routePath);
+  const ownHandle = user ? deriveUsernameHandle(user).toLowerCase() : null;
+  const isViewingOtherPublicProfile =
+    publicRoute.isPublicRoute &&
+    !!publicRoute.handle &&
+    (authStatus === 'unauthenticated' ||
+      (authStatus === 'authenticated' && ownHandle !== publicRoute.handle.toLowerCase()));
+
+  useEffect(() => {
+    if (authStatus === 'checking' || !isViewingOtherPublicProfile || !publicRoute.handle) {
+      return;
+    }
+    let cancelled = false;
+    const targetHandle = publicRoute.handle;
+    setPublicProfileState(prev => ({
+      status: prev.data?.handle.toLowerCase() === targetHandle.toLowerCase() ? 'loaded' : 'loading',
+      data: prev.data?.handle.toLowerCase() === targetHandle.toLowerCase() ? prev.data : null,
+      error: null
+    }));
+
+    api
+      .getPublicProfile(targetHandle, {
+        period: publicChartPeriod,
+        platform: publicActivityPlatform
+      })
+      .then((data) => {
+        if (cancelled) return;
+        setPublicProfileState({ status: 'loaded', data, error: null });
+      })
+      .catch((err: any) => {
+        if (cancelled) return;
+        // Fallback to localStorage snapshot if offline or viewing a locally cached profile
+        const snapshot = loadPublicProfileSnapshot(targetHandle);
+        if (snapshot && snapshot.isPublic !== false) {
+          setPublicProfileState({
+            status: 'loaded',
+            data: {
+              handle: snapshot.handle,
+              isPublic: true,
+              user: {
+                id: snapshot.handle,
+                name: snapshot.name,
+                email: '',
+                headline: snapshot.headline || undefined,
+                created_at: snapshot.updatedAt,
+                updated_at: snapshot.updatedAt
+              },
+              platforms: snapshot.platforms,
+              overview: {
+                has_data: snapshot.totalSolved > 0,
+                total_problems: snapshot.totalSolved,
+                active_days: snapshot.activeDays,
+                current_streak: snapshot.loginStreak,
+                longest_streak: snapshot.bestStreak,
+                total_submissions: 0,
+                last_synced_at: snapshot.updatedAt
+              },
+              activityData: snapshot.activityData,
+              difficultyData: snapshot.difficultyData,
+              topicsData: snapshot.topicsData,
+              chartData: snapshot.chartData,
+              contests: snapshot.contests
+            },
+            error: null
+          });
+          return;
+        }
+        setPublicProfileState({
+          status: 'error',
+          data: null,
+          error: err?.message || 'Profile not found or private'
+        });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authStatus, isViewingOtherPublicProfile, publicRoute.handle, publicChartPeriod, publicActivityPlatform]);
 
   // Syncing & UI loading state
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
@@ -693,20 +781,10 @@ const MainAppContent: React.FC = () => {
   }
 
   if (authStatus === 'unauthenticated') {
-    const publicRoute = parsePublicProfileRoute();
     if (publicRoute.isPublicRoute && publicRoute.handle) {
-      const snapshot = loadPublicProfileSnapshot(publicRoute.handle);
-      const isViewable = snapshot && snapshot.isPublic !== false;
-      const visitorUser: UserProfile | null = isViewable
-        ? {
-            id: snapshot.handle,
-            name: snapshot.name,
-            email: '',
-            headline: snapshot.headline || undefined,
-            created_at: snapshot.updatedAt,
-            updated_at: snapshot.updatedAt
-          }
-        : null;
+      const pubData = publicProfileState.data;
+      const isLoadingPublic = publicProfileState.status === 'loading' || publicProfileState.status === 'idle';
+      const isViewable = publicProfileState.status === 'loaded' && !!pubData;
 
       return (
         <div className="min-h-screen bg-transparent text-[var(--text)] relative" data-testid="public-profile-visitor">
@@ -728,71 +806,57 @@ const MainAppContent: React.FC = () => {
               </div>
             </header>
 
-            {isViewable ? (
+            {isLoadingPublic ? (
+              <PageSkeleton />
+            ) : isViewable && pubData ? (
               <Suspense fallback={<PageSkeleton />}>
                 {publicRoute.isCard || currentTab === 'card' ? (
                   <CodePulseCardPage
-                    user={visitorUser}
-                    platforms={snapshot.platforms}
-                    overview={{
-                      has_data: snapshot.totalSolved > 0,
-                      total_problems: snapshot.totalSolved,
-                      active_days: snapshot.activeDays,
-                      current_streak: snapshot.loginStreak,
-                      longest_streak: snapshot.bestStreak,
-                      total_submissions: 0,
-                      last_synced_at: snapshot.updatedAt
-                    }}
+                    user={pubData.user}
+                    platforms={pubData.platforms}
+                    overview={pubData.overview}
                     loginStreak={{
-                      currentStreak: snapshot.loginStreak,
-                      bestStreak: snapshot.bestStreak,
+                      currentStreak: pubData.overview.current_streak || 0,
+                      bestStreak: pubData.overview.longest_streak || 0,
                       lastCheckInDate: null,
                       history: [],
-                      totalCheckIns: snapshot.loginStreak,
+                      totalCheckIns: pubData.overview.current_streak || 0,
                       simulatedOffsetDays: 0
                     }}
                     onBackToProfile={() => {
                       setCurrentTab('profile');
-                      window.history.pushState({}, '', `/@${publicRoute.handle}`);
+                      navigateToPath(`/@${pubData.handle}`, 'profile');
                     }}
                   />
                 ) : (
                   <ProfilePage
-                    user={visitorUser}
-                    platforms={snapshot.platforms}
-                    overview={{
-                      has_data: snapshot.totalSolved > 0,
-                      total_problems: snapshot.totalSolved,
-                      active_days: snapshot.activeDays,
-                      current_streak: snapshot.loginStreak,
-                      longest_streak: snapshot.bestStreak,
-                      total_submissions: 0,
-                      last_synced_at: snapshot.updatedAt
-                    }}
-                    activityData={snapshot.activityData}
-                    selectedPlatform="all"
-                    onSelectPlatform={() => undefined}
-                    difficultyData={snapshot.difficultyData}
-                    topicsData={snapshot.topicsData}
-                    chartData={snapshot.chartData}
-                    period="30d"
-                    onPeriodChange={() => undefined}
-                    contests={snapshot.contests}
+                    user={pubData.user}
+                    platforms={pubData.platforms}
+                    overview={pubData.overview}
+                    activityData={pubData.activityData}
+                    selectedPlatform={publicActivityPlatform}
+                    onSelectPlatform={setPublicActivityPlatform}
+                    difficultyData={pubData.difficultyData}
+                    topicsData={pubData.topicsData}
+                    chartData={pubData.chartData}
+                    period={publicChartPeriod}
+                    onPeriodChange={setPublicChartPeriod}
+                    contests={pubData.contests}
                     loginStreak={{
-                      currentStreak: snapshot.loginStreak,
-                      bestStreak: snapshot.bestStreak,
+                      currentStreak: pubData.overview.current_streak || 0,
+                      bestStreak: pubData.overview.longest_streak || 0,
                       lastCheckInDate: null,
                       history: [],
-                      totalCheckIns: snapshot.loginStreak,
+                      totalCheckIns: pubData.overview.current_streak || 0,
                       simulatedOffsetDays: 0
                     }}
                     onRefresh={() => undefined}
                     isSyncing={false}
                     isOwner={false}
-                    handleOverride={publicRoute.handle}
+                    handleOverride={pubData.handle}
                     onOpenCardView={() => {
                       setCurrentTab('card');
-                      window.history.pushState({}, '', `/@${publicRoute.handle}/card`);
+                      navigateToPath(`/@${pubData.handle}/card`, 'card');
                     }}
                   />
                 )}
@@ -803,7 +867,7 @@ const MainAppContent: React.FC = () => {
                   Profile @{publicRoute.handle} not found or private
                 </h2>
                 <p className="text-xs text-[var(--muted)] leading-relaxed">
-                  This CodePulse profile hasn&apos;t been published on this device yet or is set to private.
+                  {publicProfileState.error || 'This CodePulse profile could not be found or is set to private.'}
                 </p>
                 <div className="flex items-center justify-center gap-3 pt-2">
                   <button
@@ -816,7 +880,7 @@ const MainAppContent: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => {
-                      window.history.pushState({}, '', '/');
+                      navigateToPath('/', 'dashboard');
                       setCurrentTab('dashboard');
                     }}
                     className="liquid-btn glass-pill px-4 py-2 rounded-xl text-xs font-semibold text-[var(--text)]"
@@ -996,6 +1060,7 @@ const MainAppContent: React.FC = () => {
                   onSelectPlatform={setActivityPlatform}
                   overview={overview}
                   recentProblems={recentProblems}
+                  onViewAllProblems={() => handleTabChange('problems')}
                 />
               )}
 
@@ -1003,35 +1068,137 @@ const MainAppContent: React.FC = () => {
                 <GitHubPage user={user} />
               )}
 
-              {currentTab === 'profile' && (
-                <ProfilePage
-                  user={user}
-                  platforms={platforms}
-                  overview={overview}
-                  activityData={activityData}
-                  selectedPlatform={activityPlatform}
-                  onSelectPlatform={setActivityPlatform}
-                  difficultyData={difficultyData}
-                  topicsData={topicsData}
-                  chartData={chartData}
-                  period={chartPeriod}
-                  onPeriodChange={setChartPeriod}
-                  contests={contests}
-                  loginStreak={loginStreak}
-                  onRefresh={handleSyncAll}
-                  isSyncing={isSyncing}
-                  onOpenCardView={() => handleTabChange('card')}
-                  onConnectPlatform={() => openConnectModal('leetcode')}
-                />
+              {(currentTab === 'profile' || currentTab === 'card') && isViewingOtherPublicProfile ? (
+                <div className="space-y-4">
+                  <div className="glass-panel rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                    <span className="text-xs font-mono text-[var(--muted)]">
+                      Viewing public profile <strong className="text-[var(--text)]">@{publicRoute.handle}</strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleTabChange('profile')}
+                      className="liquid-btn glass-pill px-3 py-1.5 rounded-xl text-xs font-semibold text-[var(--accent)]"
+                    >
+                      Back to my profile
+                    </button>
+                  </div>
+                  {publicProfileState.status === 'loading' || publicProfileState.status === 'idle' ? (
+                    <PageSkeleton />
+                  ) : publicProfileState.status === 'loaded' && publicProfileState.data ? (
+                    publicRoute.isCard || currentTab === 'card' ? (
+                      <CodePulseCardPage
+                        user={publicProfileState.data.user}
+                        platforms={publicProfileState.data.platforms}
+                        overview={publicProfileState.data.overview}
+                        loginStreak={{
+                          currentStreak: publicProfileState.data.overview.current_streak || 0,
+                          bestStreak: publicProfileState.data.overview.longest_streak || 0,
+                          lastCheckInDate: null,
+                          history: [],
+                          totalCheckIns: publicProfileState.data.overview.current_streak || 0,
+                          simulatedOffsetDays: 0
+                        }}
+                        onBackToProfile={() => {
+                          setCurrentTab('profile');
+                          navigateToPath(`/@${publicProfileState.data!.handle}`, 'profile');
+                        }}
+                      />
+                    ) : (
+                      <ProfilePage
+                        user={publicProfileState.data.user}
+                        platforms={publicProfileState.data.platforms}
+                        overview={publicProfileState.data.overview}
+                        activityData={publicProfileState.data.activityData}
+                        selectedPlatform={publicActivityPlatform}
+                        onSelectPlatform={setPublicActivityPlatform}
+                        difficultyData={publicProfileState.data.difficultyData}
+                        topicsData={publicProfileState.data.topicsData}
+                        chartData={publicProfileState.data.chartData}
+                        period={publicChartPeriod}
+                        onPeriodChange={setPublicChartPeriod}
+                        contests={publicProfileState.data.contests}
+                        loginStreak={{
+                          currentStreak: publicProfileState.data.overview.current_streak || 0,
+                          bestStreak: publicProfileState.data.overview.longest_streak || 0,
+                          lastCheckInDate: null,
+                          history: [],
+                          totalCheckIns: publicProfileState.data.overview.current_streak || 0,
+                          simulatedOffsetDays: 0
+                        }}
+                        onRefresh={() => undefined}
+                        isSyncing={false}
+                        isOwner={false}
+                        handleOverride={publicProfileState.data.handle}
+                        onOpenCardView={() => {
+                          setCurrentTab('card');
+                          navigateToPath(`/@${publicProfileState.data!.handle}/card`, 'card');
+                        }}
+                      />
+                    )
+                  ) : (
+                    <div className="glass-panel rounded-3xl p-8 text-center max-w-lg mx-auto space-y-3">
+                      <h2 className="text-lg font-bold text-[var(--text)]">
+                        Profile @{publicRoute.handle} not found or private
+                      </h2>
+                      <p className="text-xs text-[var(--muted)]">
+                        {publicProfileState.error || 'This profile could not be found or is set to private.'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => handleTabChange('profile')}
+                        className="liquid-btn glass-pill px-4 py-2 rounded-xl text-xs font-semibold text-[var(--text)]"
+                      >
+                        Back to my profile
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <>
+                  {currentTab === 'profile' && (
+                    <ProfilePage
+                      user={user}
+                      platforms={platforms}
+                      overview={overview}
+                      activityData={activityData}
+                      selectedPlatform={activityPlatform}
+                      onSelectPlatform={setActivityPlatform}
+                      difficultyData={difficultyData}
+                      topicsData={topicsData}
+                      chartData={chartData}
+                      period={chartPeriod}
+                      onPeriodChange={setChartPeriod}
+                      contests={contests}
+                      loginStreak={loginStreak}
+                      onRefresh={handleSyncAll}
+                      isSyncing={isSyncing}
+                      initialIsPublic={settings?.is_public !== 0 && settings?.is_public !== false}
+                      onOpenCardView={() => handleTabChange('card')}
+                      onConnectPlatform={() => openConnectModal('leetcode')}
+                    />
+                  )}
+
+                  {currentTab === 'card' && (
+                    <CodePulseCardPage
+                      user={user}
+                      platforms={platforms}
+                      overview={overview}
+                      loginStreak={loginStreak}
+                      onBackToProfile={() => handleTabChange('profile')}
+                    />
+                  )}
+                </>
               )}
 
-              {currentTab === 'card' && (
-                <CodePulseCardPage
+              {currentTab === 'leaderboard' && (
+                <LeaderboardPage
                   user={user}
-                  platforms={platforms}
-                  overview={overview}
-                  loginStreak={loginStreak}
-                  onBackToProfile={() => handleTabChange('profile')}
+                  onViewMyProfile={() => handleTabChange('profile')}
+                  onOpenPublicProfile={(u) => {
+                    setCurrentTab('profile');
+                    navigateToPath(`/@${u}`, 'profile');
+                  }}
+                  onConnectPlatform={() => openConnectModal('leetcode')}
                 />
               )}
 
@@ -1045,6 +1212,10 @@ const MainAppContent: React.FC = () => {
                   onDisconnectPlatform={handleDisconnectPlatform}
                   onConnectPlatform={openConnectModal}
                   onLogout={handleLogout}
+                  onOpenPublicProfile={(u) => {
+                    setCurrentTab('profile');
+                    navigateToPath(`/@${u}`, 'profile');
+                  }}
                 />
               )}
             </Suspense>

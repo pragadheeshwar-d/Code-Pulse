@@ -23,6 +23,7 @@ import {
   BookOpen,
   Library,
   RefreshCw,
+  Medal,
   HelpCircle,
   Flame,
   Sun,
@@ -44,13 +45,9 @@ export type NavItem =
   | 'activity'
   | 'github'
   | 'profile'
+  | 'leaderboard'
   | 'card'
-  | 'settings'
-  | 'practice-recommendations'
-  | 'practice-patterns'
-  | 'practice-interview'
-  | 'practice-sets'
-  | 'practice-problems';
+  | 'settings';
 
 interface NavSection {
   title: string;
@@ -106,8 +103,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const isLoggedIn = !!user || !!getAuthToken();
   const connectedPlatforms = platforms.filter(p => p.connected);
-  const isPracticeActive = currentTab.startsWith('practice-');
-  const [practiceExpanded, setPracticeExpanded] = useState<boolean>(true);
 
   // Sliding active pill geometry inside the scrollable nav container
   const navContainerRef = useRef<HTMLDivElement | null>(null);
@@ -117,12 +112,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     height: 34,
     visible: false
   });
-
-  useEffect(() => {
-    if (isPracticeActive) {
-      setPracticeExpanded(true);
-    }
-  }, [isPracticeActive]);
 
   const measureActivePill = () => {
     const container = navContainerRef.current;
@@ -149,15 +138,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       cancelAnimationFrame(raf);
       window.clearTimeout(timer);
     };
-  }, [currentTab, practiceExpanded, isCollapsed, connectedPlatforms.length]);
-
-  const practiceSubItems: { id: NavItem; label: string; icon: React.ElementType }[] = [
-    { id: 'practice-recommendations', label: 'Smart Recommendations', icon: Sparkles },
-    { id: 'practice-patterns', label: 'DSA Patterns', icon: Grid3X3 },
-    { id: 'practice-interview', label: 'Interview Prep', icon: Briefcase },
-    { id: 'practice-sets', label: 'Problem Sets', icon: BookOpen },
-    { id: 'practice-problems', label: 'All Problems', icon: Library }
-  ];
+  }, [currentTab, isCollapsed, connectedPlatforms.length]);
 
   const sections: NavSection[] = [
     {
@@ -182,6 +163,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         { id: 'platforms', label: 'Platforms', icon: Layers },
         { id: 'github', label: 'GitHub', icon: GitBranch },
         { id: 'profile', label: 'Profile', icon: UserIcon },
+        { id: 'leaderboard', label: 'Leaderboard', icon: Medal },
         { id: 'card', label: 'CodePulse Card', icon: Sparkles }
       ]
     }
@@ -225,8 +207,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="flex flex-col min-h-0 flex-1 overflow-hidden">
             {/* Brand Header */}
             <div
-              className={`px-3.5 py-3.5 border-b border-[var(--border)] flex items-center ${
-                collapsed ? 'justify-center flex-col gap-2' : 'justify-between'
+              className={`border-b border-[var(--border)] flex items-center ${
+                collapsed ? 'px-1.5 py-2.5 justify-center flex-col gap-1.5' : 'px-3.5 py-3.5 justify-between'
               } shrink-0`}
             >
               {collapsed ? (
@@ -262,35 +244,39 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
 
             {/* Quick Search / Command Palette shortcut trigger */}
-            <div className="p-3 pb-1.5 shrink-0">
+            <div className={`${collapsed ? 'p-1.5 pb-1' : 'p-3 pb-1.5'} shrink-0`}>
               <button
                 onClick={() => {
                   if (onOpenCommandPalette) onOpenCommandPalette();
                   if (onCloseMobile) onCloseMobile();
                 }}
-                title="Search or jump to... (⌘K or /)"
+                title="Jump to page or action... (Ctrl+K or /)"
                 className={`liquid-btn glass-pill w-full flex items-center ${
                   collapsed ? 'justify-center px-2 py-2' : 'justify-between px-2.5 py-2'
                 } rounded-xl text-xs text-[var(--muted)] hover:text-[var(--text)] hover:border-[var(--accent)]/40 transition-all shadow-sm`}
               >
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 min-w-0">
                   <Search className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                  {!collapsed && <span className="truncate">Search...</span>}
+                  {!collapsed && <span className="truncate">Jump to page or action...</span>}
                 </div>
-                {!collapsed && <kbd className="text-[10px] shrink-0 font-mono">⌘K</kbd>}
+                {!collapsed && (
+                  <kbd className="text-[10px] shrink-0 font-mono">
+                    {typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform) ? '⌘K' : 'Ctrl+K'}
+                  </kbd>
+                )}
               </button>
             </div>
 
             {/* Scrollable Navigation Sections with Fluid Sliding Active Pill */}
             <div
               ref={navContainerRef}
-              className="relative p-3 space-y-4 overflow-y-auto flex-1 min-h-0 no-scrollbar"
+              className={`relative ${collapsed ? 'px-1.5 py-2 space-y-2' : 'p-3 space-y-4'} overflow-y-auto flex-1 min-h-0 no-scrollbar`}
             >
               {/* Sliding Active Pill */}
               {pillStyle.visible && (
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute left-3 right-3 rounded-xl bg-[var(--primary)] shadow-[0_6px_20px_rgba(79,70,229,0.22)] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] z-0"
+                  className={`pointer-events-none absolute ${collapsed ? 'left-1.5 right-1.5' : 'left-3 right-3'} rounded-xl bg-[var(--primary)] shadow-[0_6px_20px_rgba(79,70,229,0.22)] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] z-0`}
                   style={{
                     top: `${pillStyle.top}px`,
                     height: `${pillStyle.height}px`
@@ -378,78 +364,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       })}
                     </nav>
                   </div>
-
-                  {/* Expandable Practice Hub */}
-                  {section.title === 'INSIGHTS' && (
-                    <div className="space-y-1 relative z-10">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (collapsed && onToggleCollapse) {
-                            onToggleCollapse();
-                            setPracticeExpanded(true);
-                          } else {
-                            setPracticeExpanded(prev => !prev);
-                          }
-                        }}
-                        aria-expanded={practiceExpanded}
-                        title="Practice Hub"
-                        className={`w-full flex items-center ${
-                          collapsed ? 'justify-center px-2 py-2' : 'gap-2.5 px-2.5 py-1.5'
-                        } rounded-xl text-xs font-medium transition-colors text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] ${
-                          isPracticeActive
-                            ? 'text-[var(--text)] font-semibold bg-[var(--surface-hover)]'
-                            : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)]'
-                        }`}
-                      >
-                        <Rocket
-                          className={`w-4 h-4 shrink-0 transition-colors ${
-                            isPracticeActive ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
-                          }`}
-                        />
-                        {!collapsed && <span className="truncate">Practice Hub</span>}
-                        {!collapsed && (
-                          <span className="ml-auto text-[var(--muted)] shrink-0">
-                            {practiceExpanded ? (
-                              <ChevronDown className="w-3.5 h-3.5" />
-                            ) : (
-                              <ChevronRight className="w-3.5 h-3.5" />
-                            )}
-                          </span>
-                        )}
-                      </button>
-
-                      {practiceExpanded && !collapsed && (
-                        <nav className="pl-3 space-y-0.5 border-l border-[var(--border-subtle)] ml-4">
-                          {practiceSubItems.map(sub => {
-                            const SubIcon = sub.icon;
-                            const isSubActive = currentTab === sub.id;
-                            return (
-                              <button
-                                key={sub.id}
-                                ref={el => {
-                                  itemRefs.current[sub.id] = el;
-                                }}
-                                onClick={() => handleNavClick(sub.id)}
-                                className={`relative w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors duration-200 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] ${
-                                  isSubActive
-                                    ? 'text-[var(--on-primary)] font-semibold'
-                                    : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)]'
-                                }`}
-                              >
-                                <SubIcon
-                                  className={`w-3.5 h-3.5 shrink-0 transition-colors ${
-                                    isSubActive ? 'text-[var(--on-primary)]' : 'text-[var(--muted)]'
-                                  }`}
-                                />
-                                <span className="truncate">{sub.label}</span>
-                              </button>
-                            );
-                          })}
-                        </nav>
-                      )}
-                    </div>
-                  )}
                 </React.Fragment>
               ))}
 
@@ -481,7 +395,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
 
           {/* Bottom Section: User Profile */}
-          <div className="p-3 border-t border-[var(--border)] space-y-2 backdrop-blur-xl shrink-0">
+          <div className={`${collapsed ? 'p-1.5 space-y-1.5' : 'p-3 space-y-2'} border-t border-[var(--border)] backdrop-blur-xl shrink-0`}>
+
             {/* User Session Row */}
             <div
               className={`flex items-center ${
@@ -593,8 +508,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     <>
       {/* 1. Desktop Persistent Glassy Sidebar V10 */}
       <aside
-        className={`hidden lg:flex shrink-0 overflow-hidden z-20 lg:my-4 lg:ml-4 lg:h-[calc(100%-2rem)] lg:rounded-[28px] lg:border lg:border-[var(--border)] lg:shadow-[var(--glass-shadow)] transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-          isCollapsed ? 'w-[78px]' : 'w-[308px] xl:w-[322px]'
+        className={`hidden lg:flex shrink-0 overflow-hidden z-20 lg:my-4 lg:ml-4 lg:h-[calc(100%-2rem)] lg:border lg:border-[var(--border)] lg:shadow-[var(--glass-shadow)] transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          isCollapsed ? 'w-[62px] lg:rounded-[22px]' : 'w-[308px] xl:w-[322px] lg:rounded-[28px]'
         }`}
       >
         {renderContent(false)}

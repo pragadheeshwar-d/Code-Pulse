@@ -6,6 +6,7 @@ import authRoutes from './routes/auth';
 import apiRoutes from './routes/api';
 import domainRoutes from './routes/domain';
 import { SyncService } from './services/sync';
+import { WorkerLeaderboardService } from './services/leaderboard';
 
 const app = new Hono<AppEnv>();
 
@@ -80,6 +81,12 @@ export default {
         } catch (e) {
           console.error(`[AutoSync] Failed for user ${user.id}:`, e);
         }
+      }
+
+      try {
+        await new WorkerLeaderboardService(db).recalculateAll();
+      } catch (e) {
+        console.error('[AutoSync] Leaderboard recalculateAll failed:', e);
       }
     } catch (e) {
       console.error('[AutoSync] Failed to fetch users:', e);

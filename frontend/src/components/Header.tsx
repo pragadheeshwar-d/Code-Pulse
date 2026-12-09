@@ -79,38 +79,18 @@ export const Header: React.FC<HeaderProps> = ({
         };
       case 'settings':
         return {
-          title: 'Settings',
-          subtitle: 'Preferences, automated sync intervals, and telemetry logs'
-        };
-      case 'practice-recommendations':
-        return {
-          title: 'Smart Recommendations',
-          subtitle: 'Personalized next-problem suggestions based on your coding history'
-        };
-      case 'practice-patterns':
-        return {
-          title: 'DSA Patterns',
-          subtitle: '30 structured algorithmic patterns from beginner to advanced'
-        };
-      case 'practice-interview':
-        return {
-          title: 'Interview Preparation',
-          subtitle: 'Company-focused collections for product, service, and startup interviews'
-        };
-      case 'practice-sets':
-        return {
-          title: 'Problem Sets',
-          subtitle: 'Curated sheets and 30/60/90-day structured preparation roadmaps'
-        };
-      case 'practice-problems':
-        return {
-          title: 'All Problems',
-          subtitle: 'Unified multi-platform problem library across 7 coding platforms'
+          title: 'Profile Settings',
+          subtitle: 'Manage your developer identity, account and preferences'
         };
       case 'profile':
         return {
           title: 'Public Profile',
           subtitle: 'Shareable developer identity, unified stats, and contest breakdown'
+        };
+      case 'leaderboard':
+        return {
+          title: 'Leaderboard',
+          subtitle: 'Compete. Improve. Achieve.'
         };
       case 'card':
         return {
@@ -121,7 +101,7 @@ export const Header: React.FC<HeaderProps> = ({
       default:
         return {
           title: 'Dashboard',
-          subtitle: 'Unified competitive programming intelligence across all platforms'
+          subtitle: 'Your coding progress, streaks, and ratings in one place.'
         };
     }
   };
@@ -245,8 +225,10 @@ export const Header: React.FC<HeaderProps> = ({
               className="liquid-btn glass-pill hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs text-[var(--muted)] hover:text-[var(--text)] hover:border-[var(--accent)]/40 transition-all min-h-[34px]"
             >
               <Search className="w-3.5 h-3.5 text-[var(--accent)]" />
-              <span>Search...</span>
-              <kbd className="text-[10px]">⌘K</kbd>
+              <span>Quick jump...</span>
+              <kbd className="text-[10px]">
+                {typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform) ? '⌘K' : 'Ctrl+K'}
+              </kbd>
             </button>
 
             {/* Sync Now button */}

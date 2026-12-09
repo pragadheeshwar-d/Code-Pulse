@@ -5,6 +5,8 @@ import { SyncService } from '../services/sync.service.js';
 import { AnalyticsService } from '../services/analytics.service.js';
 import { GoalService } from '../services/goal.service.js';
 import { VerificationService } from '../verification/verification.service.js';
+import leaderboardRoutes from './leaderboard.routes.js';
+import settingsRoutes from './settings.routes.js';
 import { getDb } from '../db/database.js';
 import { PlatformType } from '../types/index.js';
 
@@ -28,8 +30,11 @@ router.get('/profile', (req: Request, res: Response) => {
   const userId = getUserId(req);
   const db = getDb();
   let user = db.prepare('SELECT id, name, email, "emailVerified", image, createdAt as created_at, updatedAt as updated_at FROM "user" WHERE id = ?').get(userId) as any;
+  const legacyUser = db.prepare('SELECT id, name, username, email, headline, created_at, updated_at FROM users WHERE id = ?').get(userId) as any;
   if (!user) {
-    user = db.prepare('SELECT id, name, email, headline, created_at, updated_at FROM users WHERE id = ?').get(userId);
+    user = legacyUser;
+  } else if (legacyUser) {
+    user.username = legacyUser.username ?? null;
   }
   let settings = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId);
   if (!settings) {
@@ -48,48 +53,298 @@ router.get('/profile', (req: Request, res: Response) => {
  */
 router.patch('/profile', requireAuth, (req: Request, res: Response) => {
   const userId = getUserId(req);
-  const { name, headline, email, auto_sync_interval, theme } = req.body;
+  const { name, username, headline, email, image, auto_sync_interval, theme, is_public } = req.body;
   const db = getDb();
   const now = new Date().toISOString();
 
-  if (name || headline || email) {
-    db.prepare(`
-      UPDATE users
-      SET name = COALESCE(?, name),
-          headline = COALESCE(?, headline),
-          email = COALESCE(?, email),
-          updated_at = ?
-      WHERE id = ?
-    `).run(name || null, headline || null, email || null, now, userId);
+  let normalizedUsername: string | null = null;
+  if (typeof username === 'string' && username.trim().length > 0) {
+    normalizedUsername = username.trim().replace(/^@+/, '');
+    if (!/^[a-zA-Z0-9._-]{2,40}$/.test(normalizedUsername)) {
+      res.status(400).json({
+        success: false,
+        error: 'Username must be 2–40 characters using only letters, numbers, ".", "_", or "-".'
+      });
+      return;
+    }
+    const existing = db
+      .prepare('SELECT id FROM users WHERE LOWER(username) = LOWER(?) AND id != ?')
+      .get(normalizedUsername, userId) as { id: string } | undefined;
+    if (existing) {
+      res.status(409).json({
+        success: false,
+        error: 'That username is already taken. Please choose another.'
+      });
+      return;
+    }
+  }
+
+  if (name || normalizedUsername || headline || email || image !== undefined) {
+    try {
+      db.prepare(`
+        UPDATE users
+        SET name = COALESCE(?, name),
+            username = COALESCE(?, username),
+            headline = COALESCE(?, headline),
+            email = COALESCE(?, email),
+            image = COALESCE(?, image),
+            updated_at = ?
+        WHERE id = ?
+      `).run(name || null, normalizedUsername, headline || null, email || null, image ?? null, now, userId);
+    } catch {
+      try {
+        db.exec('ALTER TABLE users ADD COLUMN image TEXT;');
+        db.prepare(`
+          UPDATE users
+          SET name = COALESCE(?, name),
+              username = COALESCE(?, username),
+              headline = COALESCE(?, headline),
+              email = COALESCE(?, email),
+              image = COALESCE(?, image),
+              updated_at = ?
+          WHERE id = ?
+        `).run(name || null, normalizedUsername, headline || null, email || null, image ?? null, now, userId);
+      } catch {}
+    }
 
     try {
       db.prepare(`
         UPDATE "user"
         SET name = COALESCE(?, name),
             email = COALESCE(?, email),
+            image = COALESCE(?, image),
             updatedAt = ?
         WHERE id = ?
-      `).run(name || null, email || null, now, userId);
+      `).run(name || null, email || null, image ?? null, now, userId);
     } catch {}
   }
 
-  if (auto_sync_interval || theme) {
+  if (auto_sync_interval || theme || typeof is_public === 'boolean') {
+    const isPublicInt = typeof is_public === 'boolean' ? (is_public ? 1 : 0) : null;
     db.prepare(`
       UPDATE user_settings
       SET auto_sync_interval = COALESCE(?, auto_sync_interval),
           theme = COALESCE(?, theme),
+          is_public = COALESCE(?, is_public),
           updated_at = ?
       WHERE user_id = ?
-    `).run(auto_sync_interval || null, theme || null, now, userId);
+    `).run(auto_sync_interval || null, theme || null, isPublicInt, now, userId);
   }
 
   let updatedUser = db.prepare('SELECT id, name, email, "emailVerified", image, createdAt as created_at, updatedAt as updated_at FROM "user" WHERE id = ?').get(userId) as any;
+  const updatedLegacy = db.prepare('SELECT id, name, username, email, headline, created_at, updated_at FROM users WHERE id = ?').get(userId) as any;
   if (!updatedUser) {
-    updatedUser = db.prepare('SELECT id, name, email, headline, created_at, updated_at FROM users WHERE id = ?').get(userId);
+    updatedUser = updatedLegacy;
+  } else if (updatedLegacy) {
+    updatedUser.username = updatedLegacy.username ?? null;
   }
   const updatedSettings = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId);
 
   res.json({ success: true, data: { user: updatedUser, settings: updatedSettings } });
+});
+
+function deriveUserHandle(user: { name?: string | null; email?: string | null }): string {
+  if (user.name) {
+    const slug = user.name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    if (slug) return slug;
+  }
+  if (user.email) {
+    return user.email.split('@')[0].toLowerCase().replace(/[^a-z0-9._-]+/g, '-');
+  }
+  return 'developer';
+}
+
+/**
+ * GET /api/public/profile/:handle
+ * Publicly fetch another user's progress & stats by their handle
+ */
+router.get('/public/profile/:handle', async (req: Request, res: Response) => {
+  try {
+    const rawHandle = String(req.params.handle || '').replace(/^@+/, '').trim().toLowerCase();
+    if (!rawHandle) {
+      res.status(400).json({ success: false, error: 'Profile handle is required' });
+      return;
+    }
+
+    const db = getDb();
+    const candidates: Array<{
+      id: string;
+      name: string;
+      username?: string | null;
+      email?: string | null;
+      headline?: string | null;
+      bio?: string | null;
+      location?: string | null;
+      website?: string | null;
+      profession?: string | null;
+      organization?: string | null;
+      industry?: string | null;
+      interests?: string | null;
+      image?: string | null;
+      avatar_url?: string | null;
+      is_public?: number;
+      created_at?: string;
+      updated_at?: string;
+    }> = [];
+
+    try {
+      const authUsers = db
+        .prepare('SELECT id, name, email, image, createdAt as created_at, updatedAt as updated_at FROM "user"')
+        .all() as any[];
+      candidates.push(...authUsers);
+    } catch {
+      // Better Auth table may not exist in minimal test DBs
+    }
+
+    try {
+      const appUsers = db
+        .prepare(`
+          SELECT id, name, username, email, headline, bio, location, website,
+                 profession, organization, industry, interests, image, avatar_url,
+                 is_public, created_at, updated_at
+          FROM users
+        `)
+        .all() as any[];
+      for (const appUser of appUsers) {
+        const existing = candidates.find((c) => c.id === appUser.id);
+        if (existing) {
+          existing.username = appUser.username ?? existing.username;
+          existing.headline = appUser.headline ?? existing.headline;
+          existing.bio = appUser.bio ?? existing.bio;
+          existing.location = appUser.location ?? existing.location;
+          existing.website = appUser.website ?? existing.website;
+          existing.profession = appUser.profession ?? existing.profession;
+          existing.organization = appUser.organization ?? existing.organization;
+          existing.industry = appUser.industry ?? existing.industry;
+          existing.interests = appUser.interests ?? existing.interests;
+          existing.is_public = appUser.is_public ?? existing.is_public;
+          existing.image = appUser.avatar_url || existing.image || appUser.image;
+        } else {
+          candidates.push(appUser);
+        }
+      }
+    } catch {}
+
+    const matched = candidates.find(
+      (u) =>
+        (u.username && u.username.toLowerCase() === rawHandle) ||
+        deriveUserHandle(u) === rawHandle ||
+        u.id.toLowerCase() === rawHandle
+    );
+
+    if (!matched) {
+      res.status(404).json({ success: false, error: 'Public profile not found' });
+      return;
+    }
+
+    let isPublic = matched.is_public !== 0;
+    let showCodingStats = true;
+    let showActivityHistory = true;
+    let showSocialLinks = true;
+    let showProfessionalInfo = true;
+    let showEducation = true;
+
+    try {
+      const settings = db
+        .prepare(`
+          SELECT is_public, show_coding_stats, show_activity_history,
+                 show_social_links, show_professional_info, show_education
+          FROM user_settings WHERE user_id = ?
+        `)
+        .get(matched.id) as any;
+      if (settings) {
+        if (settings.is_public === 0) isPublic = false;
+        showCodingStats = settings.show_coding_stats !== 0;
+        showActivityHistory = settings.show_activity_history !== 0;
+        showSocialLinks = settings.show_social_links !== 0;
+        showProfessionalInfo = settings.show_professional_info !== 0;
+        showEducation = settings.show_education !== 0;
+      }
+    } catch {}
+
+    if (!isPublic) {
+      res.status(403).json({ success: false, error: 'This profile is private' });
+      return;
+    }
+
+    const period = (req.query.period as string) || '30d';
+    const platformFilter = req.query.platform as string | undefined;
+
+    const platforms = showCodingStats ? await platformService.getPlatformAccountsWithStats(matched.id) : [];
+    const overview = showCodingStats
+      ? analyticsService.getDashboardOverview(matched.id)
+      : { total_solved: 0, easy_solved: 0, medium_solved: 0, hard_solved: 0, current_streak: 0, longest_streak: 0, active_days: 0, platforms_connected: 0 };
+    const activityData = showActivityHistory ? analyticsService.getCodingActivity(matched.id, platformFilter) : [];
+    const difficultyData = showCodingStats ? analyticsService.getDifficultyDistribution(matched.id) : { easy: 0, medium: 0, hard: 0 };
+    const topicsData = showCodingStats ? analyticsService.getTopicDistribution(matched.id) : [];
+    const chartData = showActivityHistory ? analyticsService.getProblemsSolvedHistory(matched.id, period) : [];
+    const contests = showCodingStats ? analyticsService.getContests(matched.id) : [];
+
+    let parsedInterests: string[] = [];
+    if (showProfessionalInfo && matched.interests) {
+      try {
+        const arr = JSON.parse(matched.interests);
+        if (Array.isArray(arr)) parsedInterests = arr;
+      } catch {}
+    }
+
+    const education = showEducation
+      ? db.prepare('SELECT id, education_level, degree, field_of_study, institution, graduation_year FROM user_education WHERE user_id = ?').all(matched.id)
+      : [];
+    const socialLinks = showSocialLinks
+      ? db.prepare('SELECT id, platform, label, url FROM user_social_links WHERE user_id = ? ORDER BY display_order ASC').all(matched.id)
+      : [];
+
+    res.json({
+      success: true,
+      data: {
+        handle: matched.username || deriveUserHandle(matched),
+        isPublic: true,
+        visibility: {
+          show_coding_stats: showCodingStats,
+          show_activity_history: showActivityHistory,
+          show_social_links: showSocialLinks,
+          show_professional_info: showProfessionalInfo,
+          show_education: showEducation
+        },
+        user: {
+          id: '',
+          name: matched.name,
+          username: matched.username || deriveUserHandle(matched),
+          email: '',
+          headline: matched.headline || undefined,
+          bio: matched.bio || undefined,
+          location: matched.location || undefined,
+          website: matched.website || undefined,
+          image: matched.avatar_url || matched.image || undefined,
+          created_at: matched.created_at || new Date().toISOString(),
+          updated_at: matched.updated_at || new Date().toISOString()
+        },
+        professional: showProfessionalInfo
+          ? {
+              profession: matched.profession || '',
+              organization: matched.organization || '',
+              industry: matched.industry || '',
+              interests: parsedInterests
+            }
+          : null,
+        education,
+        social_links: socialLinks,
+        platforms,
+        overview,
+        activityData,
+        difficultyData,
+        topicsData,
+        chartData,
+        contests
+      }
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
 });
 
 /**
@@ -507,5 +762,8 @@ router.get('/sync-logs', (req: Request, res: Response) => {
     res.status(500).json({ success: false, error: err.message });
   }
 });
+
+router.use('/leaderboard', leaderboardRoutes);
+router.use('/settings', settingsRoutes);
 
 export default router;

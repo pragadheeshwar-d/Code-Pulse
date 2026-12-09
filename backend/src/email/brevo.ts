@@ -142,3 +142,61 @@ export async function sendPasswordResetEmail({ email, name, url }: SendPasswordR
     urlForMock: url
   });
 }
+
+/**
+ * Sends a verification link to confirm a new email address.
+ */
+export async function sendEmailChangeVerification(params: {
+  email: string;
+  name?: string;
+  url: string;
+}): Promise<{ success: boolean; id?: string }> {
+  const safeName = params.name || 'Developer';
+  const subject = 'Confirm your new CodePulse email address';
+  const html = `<p>Hi ${safeName},</p><p>You requested to change your CodePulse email address. Click the link below to verify your new email:</p><p><a href="${params.url}">Verify New Email</a></p><p>If you did not request this change, you can safely ignore this email.</p>`;
+  const text = `Hi ${safeName},\n\nConfirm your new CodePulse email address: ${params.url}\n\nIf you did not request this change, you can ignore this email.`;
+
+  return sendViaBrevo({
+    email: params.email,
+    name: params.name,
+    subject,
+    html,
+    text,
+    mockId: 'mock-email-change-id',
+    logLabel: 'Email Change Verification',
+    urlForMock: params.url
+  });
+}
+
+/**
+ * Notifies the previous email address when an email change is requested or completed.
+ */
+export async function sendEmailChangeSecurityNotice(params: {
+  email: string;
+  name?: string;
+  newEmail: string;
+  stage: 'requested' | 'completed';
+}): Promise<{ success: boolean; id?: string }> {
+  const safeName = params.name || 'Developer';
+  const subject =
+    params.stage === 'completed'
+      ? 'Your CodePulse email address was changed'
+      : 'Email change requested on your CodePulse account';
+  const bodyMsg =
+    params.stage === 'completed'
+      ? `Your CodePulse account email has been updated to ${params.newEmail}.`
+      : `A request was made to change your CodePulse email to ${params.newEmail}. Your current email remains active until verified.`;
+  const html = `<p>Hi ${safeName},</p><p>${bodyMsg}</p><p>If this was not you, please change your password immediately.</p>`;
+  const text = `Hi ${safeName},\n\n${bodyMsg}\n\nIf this was not you, please change your password immediately.`;
+
+  return sendViaBrevo({
+    email: params.email,
+    name: params.name,
+    subject,
+    html,
+    text,
+    mockId: 'mock-email-notice-id',
+    logLabel: 'Email Change Security Notice',
+    urlForMock: 'N/A'
+  });
+}

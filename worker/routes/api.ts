@@ -7,6 +7,8 @@ import { AnalyticsService } from '../services/analytics';
 import { GoalService } from '../services/goal';
 import { VerificationService } from '../services/verification';
 import practiceRoutes from './practice';
+import leaderboardRoutes from './leaderboard';
+import settingsRoutes from './settings';
 import type { AppEnv, PlatformType } from '../types';
 
 const app = new Hono<AppEnv>();
@@ -30,14 +32,18 @@ app.get('/profile', async (c) => {
     'SELECT id, name, email, "emailVerified", image, createdAt as created_at, updatedAt as updated_at FROM "user" WHERE id = ?'
   ).bind(userId).first<any>();
 
+  const legacyUser = await db.prepare(
+    'SELECT id, name, username, email, headline, created_at, updated_at FROM users WHERE id = ?'
+  ).bind(userId).first<any>();
+
   if (!user) {
-    user = await db.prepare(
-      'SELECT id, name, email, headline, created_at, updated_at FROM users WHERE id = ?'
-    ).bind(userId).first<any>();
+    user = legacyUser;
+  } else if (legacyUser) {
+    user.username = legacyUser.username ?? null;
   }
 
   let settings = await db.prepare(
-    'SELECT id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at FROM user_settings WHERE user_id = ?'
+    'SELECT id, user_id, auto_sync_interval, theme, notifications_enabled, is_public, updated_at FROM user_settings WHERE user_id = ?'
   ).bind(userId).first<any>();
 
   if (!settings) {
@@ -57,33 +63,261 @@ app.patch('/profile', requireAuth, async (c) => {
   const db = c.env.DB;
   const now = new Date().toISOString();
   
-  if (body.name || body.email) {
-    await db.prepare('UPDATE users SET name = COALESCE(?, name), email = COALESCE(?, email), updated_at = ? WHERE id = ?').bind(body.name || null, body.email || null, now, userId).run();
+  let normalizedUsername: string | null = null;
+  if (typeof body.username === 'string' && body.username.trim().length > 0) {
+    normalizedUsername = body.username.trim().replace(/^@+/, '');
+    if (!/^[a-zA-Z0-9._-]{2,40}$/.test(normalizedUsername)) {
+      return c.json({
+        success: false,
+        error: 'Username must be 2–40 characters using only letters, numbers, ".", "_", or "-".'
+      }, 400);
+    }
+    const existing = await db
+      .prepare('SELECT id FROM users WHERE LOWER(username) = LOWER(?) AND id != ?')
+      .bind(normalizedUsername, userId)
+      .first<any>();
+    if (existing) {
+      return c.json({
+        success: false,
+        error: 'That username is already taken. Please choose another.'
+      }, 409);
+    }
+  }
+
+  if (body.name || normalizedUsername || body.email || body.image !== undefined) {
     try {
-      await db.prepare('UPDATE "user" SET name = COALESCE(?, name), email = COALESCE(?, email), updatedAt = ? WHERE id = ?').bind(body.name || null, body.email || null, now, userId).run();
+      await db.prepare('UPDATE users SET name = COALESCE(?, name), username = COALESCE(?, username), email = COALESCE(?, email), image = COALESCE(?, image), updated_at = ? WHERE id = ?').bind(body.name || null, normalizedUsername, body.email || null, body.image ?? null, now, userId).run();
+    } catch {
+      await db.prepare('UPDATE users SET name = COALESCE(?, name), username = COALESCE(?, username), email = COALESCE(?, email), updated_at = ? WHERE id = ?').bind(body.name || null, normalizedUsername, body.email || null, now, userId).run();
+    }
+    try {
+      await db.prepare('UPDATE "user" SET name = COALESCE(?, name), email = COALESCE(?, email), image = COALESCE(?, image), updatedAt = ? WHERE id = ?').bind(body.name || null, body.email || null, body.image ?? null, now, userId).run();
     } catch {}
   }
   
-  if (body.settings || body.auto_sync_interval || body.theme || body.notifications_enabled !== undefined) {
+  if (body.settings || body.auto_sync_interval || body.theme || body.notifications_enabled !== undefined || typeof body.is_public === 'boolean') {
     const s = body.settings || body;
+    const isPublicInt = typeof s.is_public === 'boolean' ? (s.is_public ? 1 : 0) : null;
     await db.prepare(
-      `INSERT INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at) 
-       VALUES (?, ?, ?, ?, ?, ?) 
+      `INSERT INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, is_public, updated_at) 
+       VALUES (?, ?, ?, ?, ?, ?, ?) 
        ON CONFLICT(user_id) DO UPDATE SET 
        auto_sync_interval = COALESCE(excluded.auto_sync_interval, user_settings.auto_sync_interval), 
        theme = COALESCE(excluded.theme, user_settings.theme), 
-       notifications_enabled = COALESCE(excluded.notifications_enabled, user_settings.notifications_enabled), 
+       notifications_enabled = COALESCE(excluded.notifications_enabled, user_settings.notifications_enabled),
+       is_public = COALESCE(excluded.is_public, user_settings.is_public),
        updated_at = excluded.updated_at`
-    ).bind(crypto.randomUUID(), userId, s.auto_sync_interval || '12h', s.theme || 'dark', s.notifications_enabled !== undefined ? s.notifications_enabled : 1, now).run();
+    ).bind(crypto.randomUUID(), userId, s.auto_sync_interval || '12h', s.theme || 'dark', s.notifications_enabled !== undefined ? s.notifications_enabled : 1, isPublicInt ?? 1, now).run();
   }
   
   let updatedUser = await db.prepare('SELECT id, name, email, "emailVerified", image, createdAt as created_at, updatedAt as updated_at FROM "user" WHERE id = ?').bind(userId).first<any>();
+  const updatedLegacy = await db.prepare('SELECT id, name, username, email, created_at, updated_at FROM users WHERE id = ?').bind(userId).first<any>();
   if (!updatedUser) {
-    updatedUser = await db.prepare('SELECT id, name, email, created_at, updated_at FROM users WHERE id = ?').bind(userId).first<any>();
+    updatedUser = updatedLegacy;
+  } else if (updatedLegacy) {
+    updatedUser.username = updatedLegacy.username ?? null;
   }
-  const updatedSettings = await db.prepare('SELECT id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at FROM user_settings WHERE user_id = ?').bind(userId).first<any>();
+  const updatedSettings = await db.prepare('SELECT id, user_id, auto_sync_interval, theme, notifications_enabled, is_public, updated_at FROM user_settings WHERE user_id = ?').bind(userId).first<any>();
 
   return c.json({ success: true, data: { user: updatedUser, settings: updatedSettings } });
+});
+
+function deriveUserHandle(user: { name?: string | null; email?: string | null }): string {
+  if (user.name) {
+    const slug = user.name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    if (slug) return slug;
+  }
+  if (user.email) {
+    return user.email.split('@')[0].toLowerCase().replace(/[^a-z0-9._-]+/g, '-');
+  }
+  return 'developer';
+}
+
+app.get('/public/profile/:handle', async (c) => {
+  const rawHandle = String(c.req.param('handle') || '').replace(/^@+/, '').trim().toLowerCase();
+  if (!rawHandle) {
+    return c.json({ success: false, error: 'Profile handle is required' }, 400);
+  }
+
+  const db = c.env.DB;
+  const candidates: Array<{
+    id: string;
+    name: string;
+    username?: string | null;
+    email?: string | null;
+    headline?: string | null;
+    bio?: string | null;
+    location?: string | null;
+    website?: string | null;
+    profession?: string | null;
+    organization?: string | null;
+    industry?: string | null;
+    interests?: string | null;
+    image?: string | null;
+    avatar_url?: string | null;
+    is_public?: number;
+    created_at?: string;
+    updated_at?: string;
+  }> = [];
+
+  try {
+    const authRes = await db
+      .prepare('SELECT id, name, email, image, createdAt as created_at, updatedAt as updated_at FROM "user"')
+      .all<any>();
+    if (authRes?.results) candidates.push(...authRes.results);
+  } catch {}
+
+  try {
+    const appRes = await db
+      .prepare(
+        `SELECT id, name, username, email, headline, bio, location, website,
+                profession, organization, industry, interests, image, avatar_url,
+                is_public, created_at, updated_at
+         FROM users`
+      )
+      .all<any>();
+    if (appRes?.results) {
+      for (const appUser of appRes.results) {
+        const existing = candidates.find((u) => u.id === appUser.id);
+        if (existing) {
+          existing.username = appUser.username ?? existing.username;
+          existing.headline = appUser.headline ?? existing.headline;
+          existing.bio = appUser.bio ?? existing.bio;
+          existing.location = appUser.location ?? existing.location;
+          existing.website = appUser.website ?? existing.website;
+          existing.profession = appUser.profession ?? existing.profession;
+          existing.organization = appUser.organization ?? existing.organization;
+          existing.industry = appUser.industry ?? existing.industry;
+          existing.interests = appUser.interests ?? existing.interests;
+          existing.is_public = appUser.is_public ?? existing.is_public;
+          existing.image = appUser.avatar_url || existing.image || appUser.image;
+        } else {
+          candidates.push(appUser);
+        }
+      }
+    }
+  } catch {}
+
+  const matched = candidates.find(
+    (u) =>
+      (u.username && u.username.toLowerCase() === rawHandle) ||
+      deriveUserHandle(u) === rawHandle ||
+      u.id.toLowerCase() === rawHandle
+  );
+
+  if (!matched) {
+    return c.json({ success: false, error: 'Public profile not found' }, 404);
+  }
+
+  let isPublic = matched.is_public !== 0;
+  let showCodingStats = true;
+  let showActivityHistory = true;
+  let showSocialLinks = true;
+  let showProfessionalInfo = true;
+  let showEducation = true;
+
+  try {
+    const settings = await db
+      .prepare(
+        `SELECT is_public, show_coding_stats, show_activity_history,
+                show_social_links, show_professional_info, show_education
+         FROM user_settings WHERE user_id = ?`
+      )
+      .bind(matched.id)
+      .first<any>();
+    if (settings) {
+      if (settings.is_public === 0) isPublic = false;
+      showCodingStats = settings.show_coding_stats !== 0;
+      showActivityHistory = settings.show_activity_history !== 0;
+      showSocialLinks = settings.show_social_links !== 0;
+      showProfessionalInfo = settings.show_professional_info !== 0;
+      showEducation = settings.show_education !== 0;
+    }
+  } catch {}
+
+  if (!isPublic) {
+    return c.json({ success: false, error: 'This profile is private' }, 403);
+  }
+
+  const period = c.req.query('period') || '30d';
+  const platformFilter = c.req.query('platform') || undefined;
+
+  const platformService = new PlatformService(db);
+  const analyticsService = new AnalyticsService(db);
+
+  const [platforms, overview, activityData, difficultyData, topicsData, chartData, contests, eduRes, socRes] = await Promise.all([
+    showCodingStats ? platformService.getPlatformAccountsWithStats(matched.id) : Promise.resolve([]),
+    showCodingStats
+      ? analyticsService.getDashboardOverview(matched.id)
+      : Promise.resolve({ total_solved: 0, easy_solved: 0, medium_solved: 0, hard_solved: 0, current_streak: 0, longest_streak: 0, active_days: 0, platforms_connected: 0 }),
+    showActivityHistory ? analyticsService.getCodingActivity(matched.id, platformFilter) : Promise.resolve([]),
+    showCodingStats ? analyticsService.getDifficultyDistribution(matched.id) : Promise.resolve({ easy: 0, medium: 0, hard: 0 }),
+    showCodingStats ? analyticsService.getTopicDistribution(matched.id) : Promise.resolve([]),
+    showActivityHistory ? analyticsService.getProblemsSolvedHistory(matched.id, period) : Promise.resolve([]),
+    showCodingStats ? analyticsService.getContests(matched.id) : Promise.resolve([]),
+    showEducation
+      ? db.prepare('SELECT id, education_level, degree, field_of_study, institution, graduation_year FROM user_education WHERE user_id = ?').bind(matched.id).all()
+      : Promise.resolve({ results: [] }),
+    showSocialLinks
+      ? db.prepare('SELECT id, platform, label, url FROM user_social_links WHERE user_id = ? ORDER BY display_order ASC').bind(matched.id).all()
+      : Promise.resolve({ results: [] })
+  ]);
+
+  let parsedInterests: string[] = [];
+  if (showProfessionalInfo && matched.interests) {
+    try {
+      const arr = JSON.parse(matched.interests);
+      if (Array.isArray(arr)) parsedInterests = arr;
+    } catch {}
+  }
+
+  return c.json({
+    success: true,
+    data: {
+      handle: matched.username || deriveUserHandle(matched),
+      isPublic: true,
+      visibility: {
+        show_coding_stats: showCodingStats,
+        show_activity_history: showActivityHistory,
+        show_social_links: showSocialLinks,
+        show_professional_info: showProfessionalInfo,
+        show_education: showEducation
+      },
+      user: {
+        id: '',
+        name: matched.name,
+        username: matched.username || deriveUserHandle(matched),
+        email: '',
+        headline: matched.headline || undefined,
+        bio: matched.bio || undefined,
+        location: matched.location || undefined,
+        website: matched.website || undefined,
+        image: matched.avatar_url || matched.image || undefined,
+        created_at: matched.created_at || new Date().toISOString(),
+        updated_at: matched.updated_at || new Date().toISOString()
+      },
+      professional: showProfessionalInfo
+        ? {
+            profession: matched.profession || '',
+            organization: matched.organization || '',
+            industry: matched.industry || '',
+            interests: parsedInterests
+          }
+        : null,
+      education: eduRes.results || [],
+      social_links: socRes.results || [],
+      platforms,
+      overview,
+      activityData,
+      difficultyData,
+      topicsData,
+      chartData,
+      contests
+    }
+  });
 });
 
 app.get('/platforms', async (c) => {
@@ -430,5 +664,7 @@ app.get('/sync-logs', async (c) => {
 });
 
 app.route('/practice', practiceRoutes);
+app.route('/leaderboard', leaderboardRoutes);
+app.route('/settings', settingsRoutes);
 
 export default app;
