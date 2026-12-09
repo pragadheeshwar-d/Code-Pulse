@@ -80,7 +80,7 @@ export const ActivityHeatmap: React.FC<ActivityHeatmapProps> = ({
         if (cursor.getMonth() !== lastMonth) {
           lastMonth = cursor.getMonth();
           const monthShort = cursor.toLocaleString('default', { month: 'short' });
-          if (w < 50) {
+          if (w <= 50) {
             months.push({ label: monthShort, weekIndex: w });
           }
         }
@@ -134,7 +134,7 @@ export const ActivityHeatmap: React.FC<ActivityHeatmapProps> = ({
   };
 
   return (
-    <div className="glass-panel rounded-2xl p-4 sm:p-5 h-full flex flex-col justify-between">
+    <div className="glass-panel rounded-2xl p-4 sm:p-5 flex flex-col">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
         <div className="flex items-center gap-2">
@@ -145,7 +145,7 @@ export const ActivityHeatmap: React.FC<ActivityHeatmapProps> = ({
         </div>
 
         {/* Platform Tabs */}
-        <div className="flex items-center gap-1 bg-white/[0.04] backdrop-blur-md p-1 rounded-xl border border-white/10 self-start sm:self-auto overflow-x-auto no-scrollbar touch-scroll max-w-full">
+        <div className="flex items-center gap-1 bg-[var(--glass-pill-bg)] backdrop-blur-md p-1 rounded-xl border border-[var(--border)] self-start sm:self-auto overflow-x-auto no-scrollbar touch-scroll max-w-full">
           {platforms.map(p => (
             <button
               key={p.id}
@@ -153,7 +153,7 @@ export const ActivityHeatmap: React.FC<ActivityHeatmapProps> = ({
               className={`liquid-btn elastic-pill px-2.5 py-1 rounded-lg text-xs font-semibold transition-all whitespace-nowrap min-h-[28px] ${
                 selectedPlatform === p.id
                   ? 'bg-gradient-to-r from-[#00F0FF] to-[#8A2BE2] text-[#050612] font-bold shadow-[0_0_14px_rgba(0,240,255,0.3)]'
-                  : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-white/[0.08]'
+                  : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)]'
               }`}
             >
               {p.label}
@@ -163,43 +163,53 @@ export const ActivityHeatmap: React.FC<ActivityHeatmapProps> = ({
       </div>
 
       {/* Grid Container */}
-      <div
-        ref={scrollRef}
-        className="overflow-x-auto pb-2 touch-scroll scroll-smooth my-auto"
-      >
-        <div className="min-w-[760px]">
-          {/* Month Labels */}
-          <div className="relative h-4 mb-1.5 ml-8 text-[10px] text-[var(--muted)] font-mono">
-            {monthLabels.map((m, idx) => (
-              <span
-                key={idx}
-                className="absolute whitespace-nowrap"
-                style={{ left: `${m.weekIndex * 14}px` }}
-              >
-                {m.label}
-              </span>
-            ))}
+      <div className="flex gap-2">
+        {/* Fixed Weekday Labels */}
+        <div className="flex flex-col shrink-0 w-6 select-none">
+          <div className="h-4 mb-1.5 shrink-0" aria-hidden="true" />
+          <div className="flex-1 flex flex-col justify-between text-[10px] leading-none text-[var(--muted)] py-[1px] font-mono">
+            <span>Mon</span>
+            <span>Wed</span>
+            <span>Fri</span>
+            <span>Sun</span>
           </div>
+        </div>
 
-          <div className="flex gap-2">
-            {/* Weekday Labels */}
-            <div className="flex flex-col justify-between text-[10px] text-[var(--muted)] py-0.5 select-none w-6 shrink-0 h-[95px] font-mono">
-              <span>Mon</span>
-              <span>Wed</span>
-              <span>Fri</span>
-              <span>Sun</span>
+        {/* Scrollable Heatmap Area */}
+        <div
+          ref={scrollRef}
+          className="flex-1 min-w-0 overflow-x-auto no-scrollbar touch-scroll scroll-smooth"
+        >
+          <div className="min-w-[540px] w-full">
+            {/* Month Labels */}
+            <div className="relative h-4 mb-1.5 text-[10px] text-[var(--muted)] font-mono">
+              {monthLabels.map((m, idx) => (
+                <span
+                  key={idx}
+                  className="absolute whitespace-nowrap"
+                  style={{
+                    left: `${(m.weekIndex / 52) * 100}%`,
+                    transform: m.weekIndex >= 50 ? 'translateX(-45%)' : undefined
+                  }}
+                >
+                  {m.label}
+                </span>
+              ))}
             </div>
 
             {/* Heatmap Grid */}
-            <div className="flex gap-[3px] flex-1">
+            <div
+              className="grid gap-[2px] sm:gap-[3px] w-full"
+              style={{ gridTemplateColumns: 'repeat(52, minmax(0, 1fr))' }}
+            >
               {weeks.map((week, wIdx) => (
-                <div key={wIdx} className="flex flex-col gap-[3px]">
+                <div key={wIdx} className="flex flex-col gap-[2px] sm:gap-[3px]">
                   {week.map((day, dIdx) => {
                     if (day.isFuture) {
                       return (
                         <div
                           key={dIdx}
-                          className="w-[11px] h-[11px] opacity-0 pointer-events-none"
+                          className="w-full aspect-square opacity-0 pointer-events-none"
                         />
                       );
                     }
@@ -227,7 +237,7 @@ export const ActivityHeatmap: React.FC<ActivityHeatmapProps> = ({
                         key={dIdx}
                         onClick={() => onSelectDay?.(day.dateStr)}
                         title={titleText}
-                        className={`w-[11px] h-[11px] rounded-[2px] border ${getColorClass(
+                        className={`w-full aspect-square rounded-[2px] border ${getColorClass(
                           level,
                           isToday
                         )} ${
@@ -250,7 +260,7 @@ export const ActivityHeatmap: React.FC<ActivityHeatmapProps> = ({
         <div className="flex items-center gap-2 self-end 2xs:self-auto ml-auto">
           <span className="text-[10px] text-[var(--muted)] font-mono">Less</span>
           <div className="flex gap-1 items-center">
-            <div title="No activity" className="w-2.5 h-2.5 rounded-[2px] bg-[#161619] border border-[#222429]" />
+            <div title="No activity" className="w-2.5 h-2.5 rounded-[2px] bg-[var(--heatmap-0)] border border-[var(--border)]" />
             <div title="1-2 solved/subs" className="w-2.5 h-2.5 rounded-[2px] bg-[#0E4429] border border-[#165634]" />
             <div title="3-5 solved/subs" className="w-2.5 h-2.5 rounded-[2px] bg-[#006D32] border border-[#1C823D]" />
             <div title="6-9 solved/subs" className="w-2.5 h-2.5 rounded-[2px] bg-[#26A641] border border-[#34D399]" />
