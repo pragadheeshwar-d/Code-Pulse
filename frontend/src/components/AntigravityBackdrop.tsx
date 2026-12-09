@@ -65,8 +65,8 @@ export const AntigravityBackdrop: React.FC = () => {
 
     const count = width < 768 ? 18 : 30;
     const palette = isLight
-      ? ['79, 70, 229', '124, 58, 237', '56, 189, 248']     // Indigo, Violet, Soft Sky
-      : ['168, 85, 247', '147, 51, 234', '192, 132, 252'];  // Purple, Amethyst, Lavender
+      ? ['56, 189, 248', '125, 211, 252', '79, 70, 229']     // Sky Blue, Light Sky, Indigo
+      : ['56, 189, 248', '125, 211, 252', '168, 85, 247'];   // Sky Blue, Light Sky, Purple
 
     const orbs = Array.from({ length: count }, (_, i) => ({
       x: Math.random() * width,
@@ -164,8 +164,8 @@ export const AntigravityBackdrop: React.FC = () => {
         }`}
         style={{
           background: isLight
-            ? 'radial-gradient(circle, rgba(167, 139, 250, 0.55) 0%, rgba(196, 181, 253, 0.25) 55%, transparent 75%)'
-            : 'radial-gradient(circle, rgba(147, 51, 234, 0.65) 0%, rgba(124, 58, 237, 0.28) 55%, transparent 75%)',
+            ? 'radial-gradient(circle, rgba(125, 211, 252, 0.52) 0%, rgba(186, 230, 253, 0.28) 55%, transparent 76%)'
+            : 'radial-gradient(circle, rgba(56, 189, 248, 0.36) 0%, rgba(125, 211, 252, 0.16) 55%, transparent 76%)',
           animation: 'blobMorph 22s ease-in-out infinite'
         }}
       />
@@ -175,8 +175,8 @@ export const AntigravityBackdrop: React.FC = () => {
         }`}
         style={{
           background: isLight
-            ? 'radial-gradient(circle, rgba(125, 211, 252, 0.55) 0%, rgba(165, 180, 252, 0.22) 55%, transparent 75%)'
-            : 'radial-gradient(circle, rgba(168, 85, 247, 0.55) 0%, rgba(107, 33, 168, 0.25) 55%, transparent 75%)',
+            ? 'radial-gradient(circle, rgba(56, 189, 248, 0.48) 0%, rgba(186, 230, 253, 0.24) 55%, transparent 75%)'
+            : 'radial-gradient(circle, rgba(125, 211, 252, 0.28) 0%, rgba(99, 102, 241, 0.16) 55%, transparent 75%)',
           animation: 'blobMorph 26s ease-in-out -8s infinite'
         }}
       />
@@ -190,9 +190,9 @@ export const AntigravityBackdrop: React.FC = () => {
       >
         <defs>
           <linearGradient id="agWave1" x1="0%" y1="0%" x2="100%" y2="0%">
-            <stop offset="0%" stopColor={isLight ? '#818CF8' : '#7E22CE'} stopOpacity="0.32" />
-            <stop offset="50%" stopColor={isLight ? '#C4B5FD' : '#A855F7'} stopOpacity="0.28" />
-            <stop offset="100%" stopColor={isLight ? '#7DD3FC' : '#9333EA'} stopOpacity="0.32" />
+            <stop offset="0%" stopColor={isLight ? '#7DD3FC' : '#38BDF8'} stopOpacity="0.34" />
+            <stop offset="50%" stopColor={isLight ? '#BAE6FD' : '#7DD3FC'} stopOpacity="0.26" />
+            <stop offset="100%" stopColor={isLight ? '#38BDF8' : '#6366F1'} stopOpacity="0.3" />
           </linearGradient>
         </defs>
         <path

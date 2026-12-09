@@ -312,23 +312,23 @@ export const CodePulseCardPage: React.FC<CodePulseCardPageProps> = ({
                   </div>
                 </div>
               ) : (
-                <div className="grid grid-cols-2 gap-3 w-full">
+                <div className="grid grid-cols-2 gap-3.5 w-full">
                   <div className="glass-pill rounded-2xl p-3.5 text-left">
-                    <div className="flex items-center gap-1.5 text-[10px] font-mono text-[var(--muted)] uppercase">
-                      <GitBranch className="w-3.5 h-3.5 text-[var(--accent)]" />
-                      <span>Submissions</span>
+                    <div className="flex items-center gap-2 text-[10px] font-mono text-[var(--muted)] uppercase">
+                      <PlatformIcon platform="github" className="w-3.5 h-3.5" />
+                      <span>GitHub</span>
                     </div>
-                    <div className="text-2xl font-bold font-mono text-[var(--text)] mt-1 tabular-nums">
-                      {totalSubmissions}
+                    <div className="text-sm font-bold font-mono text-[var(--text)] mt-1.5 truncate">
+                      @{handle}
                     </div>
                   </div>
                   <div className="glass-pill rounded-2xl p-3.5 text-left">
-                    <div className="flex items-center gap-1.5 text-[10px] font-mono text-[var(--muted)] uppercase">
-                      <Calendar className="w-3.5 h-3.5 text-[var(--neon-violet)]" />
-                      <span>Platforms</span>
+                    <div className="flex items-center gap-2 text-[10px] font-mono text-[var(--muted)] uppercase">
+                      <GitBranch className="w-3.5 h-3.5 text-sky-400" />
+                      <span>Activity</span>
                     </div>
                     <div className="text-2xl font-bold font-mono text-[var(--text)] mt-1 tabular-nums">
-                      {connectedPlatforms.length}
+                      {totalSubmissions}
                     </div>
                   </div>
                 </div>
@@ -344,26 +344,34 @@ export const CodePulseCardPage: React.FC<CodePulseCardPageProps> = ({
                 </span>
               </div>
 
-              {/* Connected Platform Logos */}
-              <div className="flex items-center justify-center gap-2.5 flex-wrap pt-1">
-                {mode === 'development' && (
-                  <div className="glass-pill w-9 h-9 rounded-xl flex items-center justify-center" title="GitHub">
-                    <PlatformIcon platform="github" className="w-4 h-4" />
-                  </div>
-                )}
-                {displayPlatforms.map(p => (
+              {/* Platform Logos (GitHub only in Development/Deployment view; coding platforms in Code view) */}
+              {mode === 'development' ? (
+                <div className="flex items-center justify-center pt-1.5" data-testid="card-development-github-only">
                   <div
-                    key={p.platform}
-                    className="glass-pill w-9 h-9 rounded-xl flex items-center justify-center"
-                    title={p.platform}
+                    className="glass-pill px-4 py-2.5 rounded-2xl inline-flex items-center gap-3 border border-sky-400/20"
+                    title="GitHub"
                   >
-                    <PlatformIcon platform={p.platform} className="w-4 h-4" />
+                    <PlatformIcon platform="github" className="w-5 h-5" />
+                    <span className="text-xs font-semibold text-[var(--text)]">GitHub</span>
+                    <span className="text-[11px] font-mono text-[var(--muted)]">@{handle}</span>
                   </div>
-                ))}
-              </div>
+                </div>
+              ) : (
+                <div className="flex items-center justify-center gap-3.5 flex-wrap pt-1.5" data-testid="card-code-platforms">
+                  {displayPlatforms.map(p => (
+                    <div
+                      key={p.platform}
+                      className="glass-pill w-11 h-11 rounded-2xl flex items-center justify-center p-2.5 border border-sky-400/15"
+                      title={p.platform}
+                    >
+                      <PlatformIcon platform={p.platform} className="w-5 h-5" />
+                    </div>
+                  ))}
+                </div>
+              )}
 
               {/* Skill / Tag Pills */}
-              <div className="flex items-center justify-center gap-1.5 flex-wrap">
+              <div className="flex items-center justify-center gap-2 flex-wrap">
                 {tags.map(tag => (
                   <span
                     key={tag}
@@ -397,12 +405,12 @@ export const CodePulseCardPage: React.FC<CodePulseCardPageProps> = ({
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <button
                 type="button"
                 onClick={handleDownloadPng}
                 data-testid="download-card-png"
-                className="liquid-btn glass-pill py-3 px-4 rounded-xl text-xs font-semibold text-[var(--text)] flex items-center justify-center gap-2 hover:border-[var(--accent)]/50"
+                className="liquid-btn glass-pill py-3 px-4 rounded-xl text-xs font-semibold text-[var(--text)] flex items-center justify-center gap-2.5 hover:border-sky-400/50"
               >
                 <Download className="w-4 h-4 text-[var(--accent)]" />
                 <span>Download PNG</span>
@@ -412,7 +420,7 @@ export const CodePulseCardPage: React.FC<CodePulseCardPageProps> = ({
                 type="button"
                 onClick={handleDownloadSvg}
                 data-testid="download-card-svg"
-                className="liquid-btn glass-pill py-3 px-4 rounded-xl text-xs font-semibold text-[var(--text)] flex items-center justify-center gap-2 hover:border-[var(--neon-violet)]/50"
+                className="liquid-btn glass-pill py-3 px-4 rounded-xl text-xs font-semibold text-[var(--text)] flex items-center justify-center gap-2.5 hover:border-sky-400/50"
               >
                 <Download className="w-4 h-4 text-[var(--neon-violet)]" />
                 <span>Download SVG</span>
@@ -422,7 +430,7 @@ export const CodePulseCardPage: React.FC<CodePulseCardPageProps> = ({
                 type="button"
                 onClick={handleCopyLink}
                 data-testid="card-copy-link"
-                className="liquid-btn glass-pill py-3 px-4 rounded-xl text-xs font-semibold text-[var(--text)] flex items-center justify-center gap-2 hover:border-[var(--accent)]/50"
+                className="liquid-btn glass-pill py-3 px-4 rounded-xl text-xs font-semibold text-[var(--text)] flex items-center justify-center gap-2.5 hover:border-sky-400/50"
               >
                 {copiedLink ? <Check className="w-4 h-4 text-[var(--neon-emerald)]" /> : <Copy className="w-4 h-4 text-[var(--accent)]" />}
                 <span>{copiedLink ? 'Link Copied' : 'Copy Link'}</span>
@@ -431,7 +439,7 @@ export const CodePulseCardPage: React.FC<CodePulseCardPageProps> = ({
               <button
                 type="button"
                 onClick={handleExternalShare}
-                className="liquid-btn glass-pill py-3 px-4 rounded-xl text-xs font-semibold text-[var(--text)] flex items-center justify-center gap-2 hover:border-[var(--accent)]/50"
+                className="liquid-btn glass-pill py-3 px-4 rounded-xl text-xs font-semibold text-[var(--text)] flex items-center justify-center gap-2.5 hover:border-sky-400/50"
               >
                 <ExternalLink className="w-4 h-4 text-[var(--accent)]" />
                 <span>External Share</span>

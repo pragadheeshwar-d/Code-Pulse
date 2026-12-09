@@ -28,29 +28,27 @@ export const PlatformIcon: React.FC<PlatformIconProps> = ({ platform, className 
     case 'codechef':
       return (
         <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          {/* CodeChef Chef Hat & Bowl Mark */}
           <path
-            fill="#D97706"
-            d="M19.5 10.5C19.5 8 17.5 6 15 6c-.6 0-1.2.1-1.7.4C12.7 4.4 10.9 3 8.7 3 6.1 3 4 5.1 4 7.7c0 .5.1 1 .3 1.4C2.9 9.8 2 11.3 2 13c0 2.2 1.8 4 4 4h12c2.2 0 4-1.8 4-4 0-1.4-.9-2.6-2.5-2.5z"
+            fill="#5B4638"
+            d="M17.5 8.2a3.3 3.3 0 0 0-2.1.75A4 4 0 0 0 12 6.5a4 4 0 0 0-3.4 2.45 3.3 3.3 0 0 0-2.1-.75A3.5 3.5 0 0 0 3 11.7c0 1.4.85 2.65 2.1 3.2v1.6c0 .83.67 1.5 1.5 1.5h10.8c.83 0 1.5-.67 1.5-1.5v-1.6A3.5 3.5 0 0 0 21 11.7a3.5 3.5 0 0 0-3.5-3.5z"
           />
-          <path fill="#B45309" d="M6 18.2h12v1.6a.4.4 0 0 1-.4.4H6.4a.4.4 0 0 1-.4-.4v-1.6z" />
-          <path fill="#92400E" d="M7.5 21h9v1h-9z" />
+          <path
+            fill="#F59E0B"
+            d="M7.2 19.2h9.6a.8.8 0 0 1 0 1.6H7.2a.8.8 0 0 1 0-1.6z"
+          />
+          <circle cx="9.6" cy="12.6" r="1" fill="#FFFFFF" />
+          <circle cx="14.4" cy="12.6" r="1" fill="#FFFFFF" />
         </svg>
       );
 
     case 'geeksforgeeks':
       return (
         <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          {/* GeeksforGeeks Facing Double-G Mark */}
           <path
-            fill="#16A34A"
-            d="M8.5 4H5.5A1.5 1.5 0 0 0 4 5.5V9c0 .85-.45 1.6-1.15 2.05a.5.5 0 0 0 0 .9C3.55 12.4 4 13.15 4 14v3.5A1.5 1.5 0 0 0 5.5 19h3a.5.5 0 0 0 0-1H6v-3.5C6 13.12 5.38 12.3 4.5 12 5.38 11.7 6 10.88 6 9.5V5h2.5a.5.5 0 0 0 0-1z"
-          />
-          <path
-            fill="#16A34A"
-            d="M15.5 4h3A1.5 1.5 0 0 1 20 5.5V9c0 .88.62 1.7 1.5 2-.88.3-1.5 1.12-1.5 2.5v3.5a1.5 1.5 0 0 1-1.5 1.5h-3a.5.5 0 0 1 0-1H18v-3.5c0-.85.45-1.6 1.15-2.05a.5.5 0 0 0 0-.9C18.45 11.6 18 10.85 18 10V5h-2.5a.5.5 0 0 1 0-1z"
-          />
-          <path
-            fill="#22C55E"
-            d="M9.5 10.5A1.5 1.5 0 0 1 11 9h2a.5.5 0 0 1 0 1h-2a.5.5 0 0 0-.5.5v3a.5.5 0 0 0 .5.5h1.5v-1H12a.5.5 0 0 1 0-1h1.5a.5.5 0 0 1 .5.5v2.5a.5.5 0 0 1-.5.5H11a1.5 1.5 0 0 1-1.5-1.5v-3z"
+            fill="#2F8D46"
+            d="M6.8 6.5A5.5 5.5 0 0 0 1.5 12a5.5 5.5 0 0 0 5.3 5.5c2.2 0 4.05-1.26 4.9-3.1H7.2v-2.1h6.8c.1-.42.15-.85.15-1.3 0-.45-.05-.88-.15-1.3H6.8V7.6h3.95A5.48 5.48 0 0 0 6.8 6.5zm10.4 0a5.48 5.48 0 0 0-3.95 1.1H17.2v2.1H10c-.1.42-.15.85-.15 1.3 0 .45.05.88.15 1.3h6.8v2.1h-4.5c.85 1.84 2.7 3.1 4.9 3.1a5.5 5.5 0 0 0 5.3-5.5 5.5 5.5 0 0 0-5.3-5.5z"
           />
         </svg>
       );
@@ -67,11 +65,13 @@ export const PlatformIcon: React.FC<PlatformIconProps> = ({ platform, className 
     case 'atcoder':
       return (
         <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          {/* AtCoder Stylized A Crest */}
           <path
             fill="currentColor"
-            className="text-[var(--accent)]"
-            d="M12 2.5L3 20h3.6l1.9-4h7l1.9 4H21L12 2.5zm0 5.4L14.3 13H9.7L12 7.9z"
+            className="text-[var(--text)]"
+            d="M12 2.5L3 19.5h3.5l2.1-4.2h6.8l2.1 4.2H21L12 2.5zm0 5.6l2.3 4.8H9.7L12 8.1z"
           />
+          <path fill="#38BDF8" d="M6.2 20.5h11.6l-.9-1.5H7.1l-.9 1.5z" />
         </svg>
       );
 
@@ -80,7 +80,11 @@ export const PlatformIcon: React.FC<PlatformIconProps> = ({ platform, className 
         <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
           <path
             fill="#00EA64"
-            d="M12 1.5L3 6.7v10.6l9 5.2 9-5.2V6.7L12 1.5zm3.5 15h-2v-3.6h-3v3.6h-2V7.5h2v3.4h3V7.5h2v9z"
+            d="M12 1.5L2.8 6.8v10.4L12 22.5l9.2-5.3V6.8L12 1.5z"
+          />
+          <path
+            fill="#FFFFFF"
+            d="M8.5 7.5h2.1v3.4h2.8V7.5h2.1v9h-2.1v-3.5h-2.8v3.5H8.5v-9z"
           />
         </svg>
       );
@@ -88,10 +92,11 @@ export const PlatformIcon: React.FC<PlatformIconProps> = ({ platform, className 
     case 'codestudio':
       return (
         <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
-          <rect x="3" y="3" width="18" height="18" rx="5" fill="#F97316" />
+          {/* Coding Ninjas / CodeStudio Emblem */}
+          <rect x="2.5" y="2.5" width="19" height="19" rx="5.5" fill="#F97316" />
           <path
             fill="#FFFFFF"
-            d="M14.8 8.7a3.8 3.8 0 1 0 0 6.6l-1.4-1.5a1.9 1.9 0 1 1 0-3.6l1.4-1.5z"
+            d="M7.2 9.4l4.8 2.4 4.8-2.4v1.9L12 13.7 7.2 11.3V9.4zm0 3.7l4.8 2.4 4.8-2.4v1.9L12 17.4l-4.8-2.4v-1.9z"
           />
         </svg>
       );

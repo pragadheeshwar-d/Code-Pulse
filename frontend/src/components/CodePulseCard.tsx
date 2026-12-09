@@ -204,14 +204,14 @@ export const CodePulseCard: React.FC<CodePulseCardProps> = ({
         </div>
 
         {/* Connected Platform Logos & Highlights */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-[var(--border)]">
-          <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-3 border-t border-[var(--border)]">
+          <div className="flex items-center gap-3 flex-wrap">
             {displayPlatforms.map(p => (
               <div
                 key={p.platform}
-                className="glass-pill px-3 py-1.5 rounded-full inline-flex items-center gap-2 text-xs text-[var(--text)]"
+                className="glass-pill px-3.5 py-2 rounded-full inline-flex items-center gap-2.5 text-xs text-[var(--text)] border border-sky-400/15"
               >
-                <PlatformIcon platform={p.platform} className="w-4 h-4" />
+                <PlatformIcon platform={p.platform} className="w-4 h-4 shrink-0" />
                 <span className="font-semibold capitalize">{p.platform}</span>
                 {p.connected && p.username && (
                   <span className="font-mono text-[11px] text-[var(--muted)]">@{p.username}</span>
