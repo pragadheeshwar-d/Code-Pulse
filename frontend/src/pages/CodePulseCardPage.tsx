@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Download,
@@ -10,7 +10,10 @@ import {
   Calendar,
   Code2,
   Sparkles,
-  Linkedin
+  Linkedin,
+  Pause,
+  Play,
+  GitBranch
 } from 'lucide-react';
 import { UserProfile, PlatformCardData, DashboardOverview } from '../types';
 import { LoginStreakState } from '../utils/loginStreak';
@@ -18,6 +21,7 @@ import { deriveUsernameHandle } from './ProfilePage';
 import { PlatformIcon } from '../components/PlatformIcon';
 import { AntigravityCard } from '../components/AntigravityCard';
 import { useToast } from '../components/Toast';
+import { getStoredAvatar, subscribeAvatarChange } from '../utils/avatarStorage';
 
 interface CodePulseCardPageProps {
   user: UserProfile | null;
@@ -27,7 +31,7 @@ interface CodePulseCardPageProps {
   onBackToProfile: () => void;
 }
 
-type CardMode = 'problem-solving' | 'development' | 'overview';
+type CardMode = 'code' | 'development';
 
 export const CodePulseCardPage: React.FC<CodePulseCardPageProps> = ({
   user,
@@ -37,9 +41,33 @@ export const CodePulseCardPage: React.FC<CodePulseCardPageProps> = ({
   onBackToProfile
 }) => {
   const { success, info } = useToast();
-  const [mode, setMode] = useState<CardMode>('problem-solving');
+  const [mode, setMode] = useState<CardMode>('code');
+  const [autoRotate, setAutoRotate] = useState(true);
+  const [isHovered, setIsHovered] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedCaption, setCopiedCaption] = useState(false);
+
+  const userKey = user?.email || user?.id;
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(() => getStoredAvatar(userKey));
+
+  useEffect(() => {
+    setAvatarUrl(getStoredAvatar(userKey));
+    return subscribeAvatarChange(() => setAvatarUrl(getStoredAvatar(userKey)));
+  }, [userKey]);
+
+  // Auto-rotate smoothly between Code and Development modes
+  useEffect(() => {
+    if (!autoRotate || isHovered) return;
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReducedMotion) return;
+
+    const timer = window.setInterval(() => {
+      setMode(prev => (prev === 'code' ? 'development' : 'code'));
+    }, 4500);
+    return () => window.clearInterval(timer);
+  }, [autoRotate, isHovered]);
 
   const handle = deriveUsernameHandle(user);
   const displayName = user?.name || 'CodePulse Developer';
@@ -50,51 +78,53 @@ export const CodePulseCardPage: React.FC<CodePulseCardPageProps> = ({
     overview?.total_problems ?? platforms.reduce((sum, p) => sum + (p.stats?.total_solved || 0), 0);
   const activeDays =
     overview?.active_days ?? Math.max(0, ...platforms.map(p => p.stats?.active_days || 0));
+  const totalSubmissions =
+    overview?.total_submissions ?? platforms.reduce((sum, p) => sum + (p.stats?.total_submissions || 0), 0);
   const connectedPlatforms = platforms.filter(p => p.connected);
   const displayPlatforms = connectedPlatforms.length > 0 ? connectedPlatforms : platforms.slice(0, 4);
 
   const tags =
-    mode === 'problem-solving'
+    mode === 'code'
       ? ['#DSA', '#CP', '#ALGORITHMS', '#STREAK']
-      : mode === 'development'
-        ? ['#CODEPULSE', '#GITHUB', '#FULLSTACK', '#CONSISTENCY']
-        : ['#CODEPULSE', '#DSA', '#STREAK', '#GROWTH'];
+      : ['#DEVELOPMENT', '#GITHUB', '#FULLSTACK', '#OPENSOURCE'];
 
-  const linkedInCaption = `Tracking my coding consistency with #CodePulseCard! ${totalSolved} problems solved, ${activeDays} active days, and a ${loginStreak.currentStreak}-day login streak. View my profile: ${profileUrl}`;
+  const linkedInCaption = `Tracking my coding consistency with #CodePulseCard! ${totalSolved} problems solved, ${activeDays} active days, and a ${loginStreak.currentStreak}-day streak. View my profile: ${profileUrl}`;
 
   const buildCardSvg = () => {
     const safeName = displayName.replace(/[<>&"']/g, '');
     const safeHandle = handle.replace(/[<>&"']/g, '');
+    const metric1Label = mode === 'code' ? 'SOLVED' : 'SUBMISSIONS';
+    const metric1Val = mode === 'code' ? totalSolved : totalSubmissions;
     return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="440" height="580" viewBox="0 0 440 580">
   <defs>
     <linearGradient id="cardBg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#1E1B4B"/>
-      <stop offset="55%" stop-color="#312E81"/>
-      <stop offset="100%" stop-color="#4C1D95"/>
+      <stop offset="0%" stop-color="#18181B"/>
+      <stop offset="55%" stop-color="#27272A"/>
+      <stop offset="100%" stop-color="#09090B"/>
     </linearGradient>
     <linearGradient id="avatarGrad" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#6366F1"/>
-      <stop offset="100%" stop-color="#A855F7"/>
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#6366F1"/>
     </linearGradient>
   </defs>
   <rect width="440" height="580" rx="32" fill="url(#cardBg)"/>
-  <rect x="16" y="16" width="408" height="548" rx="26" fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.22)" stroke-width="1.5"/>
+  <rect x="16" y="16" width="408" height="548" rx="26" fill="rgba(255,255,255,0.04)" stroke="rgba(255,255,255,0.16)" stroke-width="1.5"/>
   <circle cx="220" cy="108" r="44" fill="url(#avatarGrad)"/>
   <text x="220" y="121" text-anchor="middle" fill="#FFFFFF" font-family="Inter,system-ui,sans-serif" font-size="34" font-weight="800">${safeName.charAt(0).toUpperCase()}</text>
   <text x="220" y="182" text-anchor="middle" fill="#FFFFFF" font-family="Inter,system-ui,sans-serif" font-size="24" font-weight="800">${safeName}</text>
-  <text x="220" y="208" text-anchor="middle" fill="#C4B5FD" font-family="monospace" font-size="14">@${safeHandle}</text>
-  <rect x="36" y="242" width="174" height="92" rx="18" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.16)"/>
-  <text x="54" y="274" fill="#CBD5E1" font-family="monospace" font-size="11">SOLVED</text>
-  <text x="54" y="314" fill="#FFFFFF" font-family="monospace" font-size="30" font-weight="800">${totalSolved}</text>
-  <rect x="230" y="242" width="174" height="92" rx="18" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.16)"/>
-  <text x="248" y="274" fill="#CBD5E1" font-family="monospace" font-size="11">ACTIVE DAYS</text>
+  <text x="220" y="208" text-anchor="middle" fill="#A1A1AA" font-family="monospace" font-size="14">@${safeHandle}</text>
+  <rect x="36" y="242" width="174" height="92" rx="18" fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.12)"/>
+  <text x="54" y="274" fill="#A1A1AA" font-family="monospace" font-size="11">${metric1Label}</text>
+  <text x="54" y="314" fill="#FFFFFF" font-family="monospace" font-size="30" font-weight="800">${metric1Val}</text>
+  <rect x="230" y="242" width="174" height="92" rx="18" fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.12)"/>
+  <text x="248" y="274" fill="#A1A1AA" font-family="monospace" font-size="11">ACTIVE DAYS</text>
   <text x="248" y="314" fill="#FFFFFF" font-family="monospace" font-size="30" font-weight="800">${activeDays}</text>
-  <rect x="36" y="352" width="368" height="82" rx="18" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.16)"/>
-  <text x="54" y="384" fill="#CBD5E1" font-family="monospace" font-size="11">LOGIN STREAK</text>
-  <text x="54" y="416" fill="#FBBF24" font-family="monospace" font-size="26" font-weight="800">${loginStreak.currentStreak}d (Best: ${loginStreak.bestStreak}d)</text>
-  <text x="220" y="486" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="12">${tags.join('  ')}</text>
-  <text x="220" y="534" text-anchor="middle" fill="#A5B4FC" font-family="monospace" font-size="12">#CodePulseCard · /@${safeHandle}</text>
+  <rect x="36" y="352" width="368" height="82" rx="18" fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.12)"/>
+  <text x="54" y="384" fill="#A1A1AA" font-family="monospace" font-size="11">STREAK</text>
+  <text x="54" y="416" fill="#F59E0B" font-family="monospace" font-size="26" font-weight="800">${loginStreak.currentStreak}d (Best: ${loginStreak.bestStreak}d)</text>
+  <text x="220" y="486" text-anchor="middle" fill="#E4E4E7" font-family="monospace" font-size="12">${tags.join('  ')}</text>
+  <text x="220" y="534" text-anchor="middle" fill="#10B981" font-family="monospace" font-size="12">#CodePulseCard · /@${safeHandle}</text>
 </svg>`;
   };
 
@@ -184,7 +214,7 @@ export const CodePulseCardPage: React.FC<CodePulseCardPageProps> = ({
 
   return (
     <div className="space-y-6 animate-liquid-reveal" data-testid="codepulse-card-page">
-      {/* Top Bar: Back + Mode Switcher */}
+      {/* Top Bar: Back + 2-Mode Switcher (Code / Development) + Auto-Rotate Control */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <button
           type="button"
@@ -195,44 +225,84 @@ export const CodePulseCardPage: React.FC<CodePulseCardPageProps> = ({
           <span>Back to Profile</span>
         </button>
 
-        <div className="flex items-center gap-1 p-1 rounded-2xl bg-[var(--glass-pill-bg)] border border-[var(--border)] self-start sm:self-auto">
-          {(
-            [
-              { id: 'problem-solving', label: 'Problem Solving' },
-              { id: 'development', label: 'Development' },
-              { id: 'overview', label: 'Overview' }
-            ] as const
-          ).map(tab => (
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          <div className="flex items-center gap-1 p-1 rounded-2xl bg-[var(--glass-pill-bg)] border border-[var(--border)]">
             <button
-              key={tab.id}
               type="button"
-              onClick={() => setMode(tab.id)}
-              className={`liquid-btn elastic-pill px-3 py-1.5 rounded-xl text-xs font-semibold transition-all ${
-                mode === tab.id
+              onClick={() => {
+                setMode('code');
+                setAutoRotate(false);
+              }}
+              data-testid="card-mode-code"
+              className={`liquid-btn elastic-pill px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all inline-flex items-center gap-1.5 ${
+                mode === 'code'
                   ? 'bg-[var(--primary)] text-[var(--on-primary)] shadow-sm'
                   : 'text-[var(--muted)] hover:text-[var(--text)]'
               }`}
             >
-              {tab.label}
+              <Code2 className="w-3.5 h-3.5" />
+              <span>Code</span>
             </button>
-          ))}
+            <button
+              type="button"
+              onClick={() => {
+                setMode('development');
+                setAutoRotate(false);
+              }}
+              data-testid="card-mode-development"
+              className={`liquid-btn elastic-pill px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all inline-flex items-center gap-1.5 ${
+                mode === 'development'
+                  ? 'bg-[var(--primary)] text-[var(--on-primary)] shadow-sm'
+                  : 'text-[var(--muted)] hover:text-[var(--text)]'
+              }`}
+            >
+              <GitBranch className="w-3.5 h-3.5" />
+              <span>Development</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setAutoRotate(prev => !prev)}
+            title={autoRotate ? 'Pause auto-rotate' : 'Resume auto-rotate'}
+            aria-label={autoRotate ? 'Pause auto-rotate' : 'Resume auto-rotate'}
+            className="liquid-btn glass-pill p-2 rounded-xl text-[var(--muted)] hover:text-[var(--text)]"
+          >
+            {autoRotate ? <Pause className="w-3.5 h-3.5 text-[var(--accent)]" /> : <Play className="w-3.5 h-3.5" />}
+          </button>
         </div>
       </div>
 
-      {/* Main Split Stage: Portrait Card Preview + Share Panel */}
+      {/* Main Split Stage: Auto-Rotating Portrait Card Preview + Share Panel */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
         {/* Left: Portrait CodePulse Card Preview */}
-        <div className="lg:col-span-6 flex justify-center">
+        <div
+          className="lg:col-span-6 flex justify-center"
+          onMouseEnter={() => setIsHovered(true)}
+          onMouseLeave={() => setIsHovered(false)}
+        >
           <AntigravityCard
             floatIndex={2}
-            glowTone="violet"
-            className="w-full max-w-[380px] p-7 rounded-3xl"
+            glowTone="emerald"
+            className="w-full max-w-[380px] p-7 rounded-3xl transition-all duration-500"
             data-testid="portrait-codepulse-card"
           >
-            <div className="flex flex-col items-center text-center space-y-5">
+            <div key={mode} className="flex flex-col items-center text-center space-y-5 animate-liquid-reveal">
+              {/* Mode Badge */}
+              <div className="w-full flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-[var(--muted)]">
+                <span className="glass-pill px-2.5 py-0.5 rounded-full text-[var(--accent)] font-semibold">
+                  {mode === 'code' ? 'Code Mode' : 'Development Mode'}
+                </span>
+                <span>{autoRotate && !isHovered ? 'Auto-rotating' : 'Paused'}</span>
+              </div>
+
               {/* Avatar & Identity */}
-              <div className="w-20 h-20 rounded-3xl bg-gradient-to-br from-[var(--accent)] to-[var(--neon-violet)] text-white flex items-center justify-center font-black text-3xl font-mono shadow-xl">
-                {displayName.charAt(0).toUpperCase()}
+              <div className="w-20 h-20 rounded-3xl overflow-hidden bg-gradient-to-br from-[var(--accent)] to-[var(--neon-violet)] text-white flex items-center justify-center font-black text-3xl font-mono shadow-xl">
+                {avatarUrl ? (
+                  <img src={avatarUrl} alt="Profile avatar" className="w-full h-full object-cover" />
+                ) : (
+                  displayName.charAt(0).toUpperCase()
+                )}
               </div>
               <div>
                 <h2 className="text-xl font-bold text-[var(--text)] tracking-tight">
@@ -241,32 +311,55 @@ export const CodePulseCardPage: React.FC<CodePulseCardPageProps> = ({
                 <p className="text-xs font-mono text-[var(--accent)] mt-0.5">@{handle}</p>
               </div>
 
-              {/* Stats Highlights */}
-              <div className="grid grid-cols-2 gap-3 w-full">
-                <div className="glass-pill rounded-2xl p-3.5 text-left">
-                  <div className="flex items-center gap-1.5 text-[10px] font-mono text-[var(--muted)] uppercase">
-                    <Code2 className="w-3.5 h-3.5 text-[var(--accent)]" />
-                    <span>Solved</span>
+              {/* Mode-Specific Stats Highlights */}
+              {mode === 'code' ? (
+                <div className="grid grid-cols-2 gap-3 w-full">
+                  <div className="glass-pill rounded-2xl p-3.5 text-left">
+                    <div className="flex items-center gap-1.5 text-[10px] font-mono text-[var(--muted)] uppercase">
+                      <Code2 className="w-3.5 h-3.5 text-[var(--accent)]" />
+                      <span>Solved</span>
+                    </div>
+                    <div className="text-2xl font-bold font-mono text-[var(--text)] mt-1 tabular-nums">
+                      {totalSolved}
+                    </div>
                   </div>
-                  <div className="text-2xl font-bold font-mono text-[var(--text)] mt-1 tabular-nums">
-                    {totalSolved}
+                  <div className="glass-pill rounded-2xl p-3.5 text-left">
+                    <div className="flex items-center gap-1.5 text-[10px] font-mono text-[var(--muted)] uppercase">
+                      <Calendar className="w-3.5 h-3.5 text-[var(--neon-violet)]" />
+                      <span>Active Days</span>
+                    </div>
+                    <div className="text-2xl font-bold font-mono text-[var(--text)] mt-1 tabular-nums">
+                      {activeDays}
+                    </div>
                   </div>
                 </div>
-                <div className="glass-pill rounded-2xl p-3.5 text-left">
-                  <div className="flex items-center gap-1.5 text-[10px] font-mono text-[var(--muted)] uppercase">
-                    <Calendar className="w-3.5 h-3.5 text-[var(--neon-violet)]" />
-                    <span>Active Days</span>
+              ) : (
+                <div className="grid grid-cols-2 gap-3 w-full">
+                  <div className="glass-pill rounded-2xl p-3.5 text-left">
+                    <div className="flex items-center gap-1.5 text-[10px] font-mono text-[var(--muted)] uppercase">
+                      <GitBranch className="w-3.5 h-3.5 text-[var(--accent)]" />
+                      <span>Submissions</span>
+                    </div>
+                    <div className="text-2xl font-bold font-mono text-[var(--text)] mt-1 tabular-nums">
+                      {totalSubmissions}
+                    </div>
                   </div>
-                  <div className="text-2xl font-bold font-mono text-[var(--text)] mt-1 tabular-nums">
-                    {activeDays}
+                  <div className="glass-pill rounded-2xl p-3.5 text-left">
+                    <div className="flex items-center gap-1.5 text-[10px] font-mono text-[var(--muted)] uppercase">
+                      <Calendar className="w-3.5 h-3.5 text-[var(--neon-violet)]" />
+                      <span>Platforms</span>
+                    </div>
+                    <div className="text-2xl font-bold font-mono text-[var(--text)] mt-1 tabular-nums">
+                      {connectedPlatforms.length}
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
 
               <div className="glass-pill rounded-2xl p-3.5 w-full flex items-center justify-between">
                 <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text)]">
                   <Flame className="w-4 h-4 text-[var(--warm)]" />
-                  <span>Login Streak</span>
+                  <span>Streak</span>
                 </div>
                 <span className="font-mono font-bold text-sm text-[var(--warm)] tabular-nums">
                   {loginStreak.currentStreak}d (Best {loginStreak.bestStreak}d)
@@ -275,6 +368,11 @@ export const CodePulseCardPage: React.FC<CodePulseCardPageProps> = ({
 
               {/* Connected Platform Logos */}
               <div className="flex items-center justify-center gap-2.5 flex-wrap pt-1">
+                {mode === 'development' && (
+                  <div className="glass-pill w-9 h-9 rounded-xl flex items-center justify-center" title="GitHub">
+                    <PlatformIcon platform="github" className="w-4 h-4" />
+                  </div>
+                )}
                 {displayPlatforms.map(p => (
                   <div
                     key={p.platform}

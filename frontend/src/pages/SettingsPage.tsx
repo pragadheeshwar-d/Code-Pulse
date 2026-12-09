@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Save,
   CheckCircle2,
@@ -11,12 +11,15 @@ import {
   LogOut,
   ChevronDown,
   ChevronRight,
-  AlertCircle
+  AlertCircle,
+  Upload,
+  Trash2
 } from 'lucide-react';
 import { UserProfile, UserSettings, SyncLog, PlatformCardData, PlatformType } from '../types';
 import { getAuthToken, removeAuthToken } from '../services/api';
 import { CreativeToggle } from '../components/CreativeToggle';
 import { useTheme } from '../utils/theme';
+import { getStoredAvatar, setStoredAvatar, clearStoredAvatar } from '../utils/avatarStorage';
 
 interface SettingsPageProps {
   user: UserProfile | null;
@@ -103,6 +106,42 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     }
   };
 
+  const userKey = user?.email || user?.id;
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [avatarPreview, setAvatarPreview] = useState<string | null>(() => getStoredAvatar(userKey));
+
+  useEffect(() => {
+    setAvatarPreview(getStoredAvatar(userKey));
+  }, [userKey]);
+
+  const handleAvatarUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setSaveError('Please select a valid image file.');
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setSaveError('Image must be under 2 MB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setAvatarPreview(reader.result);
+        setStoredAvatar(userKey, reader.result);
+        setSaveError(null);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleRemoveAvatar = () => {
+    setAvatarPreview(null);
+    clearStoredAvatar(userKey);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
   const hasSession = !!getAuthToken();
 
   return (
@@ -124,6 +163,52 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           <h3 className="font-semibold text-xs font-mono uppercase tracking-wider text-[var(--text)]">
             Profile
           </h3>
+        </div>
+
+        {/* Avatar Upload Control */}
+        <div className="flex flex-col sm:flex-row sm:items-center gap-4 pb-3 border-b border-[var(--border)]">
+          <div className="w-16 h-16 rounded-2xl overflow-hidden bg-gradient-to-br from-[var(--accent)] to-[var(--neon-violet)] text-white flex items-center justify-center font-bold text-xl font-mono shrink-0 shadow-md">
+            {avatarPreview ? (
+              <img src={avatarPreview} alt="Profile preview" className="w-full h-full object-cover" />
+            ) : (
+              (name || email || 'U').charAt(0).toUpperCase()
+            )}
+          </div>
+          <div className="space-y-2">
+            <div className="text-xs font-semibold text-[var(--text)]">Profile Photo</div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleAvatarUpload}
+                className="hidden"
+                data-testid="avatar-file-input"
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                data-testid="upload-avatar-btn"
+                className="liquid-btn glass-pill px-3 py-1.5 rounded-xl text-xs font-semibold text-[var(--text)] inline-flex items-center gap-1.5"
+              >
+                <Upload className="w-3.5 h-3.5 text-[var(--accent)]" />
+                <span>Upload Photo</span>
+              </button>
+              {avatarPreview && (
+                <button
+                  type="button"
+                  onClick={handleRemoveAvatar}
+                  className="liquid-btn glass-pill px-3 py-1.5 rounded-xl text-xs font-semibold text-[var(--danger)] inline-flex items-center gap-1.5"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Remove</span>
+                </button>
+              )}
+            </div>
+            <p className="text-[11px] text-[var(--muted)]">
+              PNG, JPG, or WebP up to 2 MB (saved locally in your browser).
+            </p>
+          </div>
         </div>
 
         <form onSubmit={handleSave} className="space-y-3">

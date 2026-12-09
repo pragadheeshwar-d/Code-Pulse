@@ -32,7 +32,7 @@ import {
 import { UserProfile, PlatformCardData } from '../types';
 import { getAuthToken } from '../services/api';
 import { Logo } from './Logo';
-import { useTheme } from '../utils/theme';
+import { getStoredAvatar, subscribeAvatarChange } from '../utils/avatarStorage';
 
 export type NavItem =
   | 'dashboard'
@@ -96,8 +96,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isCollapsed = false,
   onToggleCollapse
 }) => {
-  const { theme, toggleTheme } = useTheme();
-  const isDark = theme === 'dark';
+  const userKey = user?.email || user?.id;
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(() => getStoredAvatar(userKey));
+
+  useEffect(() => {
+    setAvatarUrl(getStoredAvatar(userKey));
+    return subscribeAvatarChange(() => setAvatarUrl(getStoredAvatar(userKey)));
+  }, [userKey]);
+
   const isLoggedIn = !!user || !!getAuthToken();
   const connectedPlatforms = platforms.filter(p => p.connected);
   const isPracticeActive = currentTab.startsWith('practice-');
@@ -474,55 +480,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
           </div>
 
-          {/* Bottom Section: Streak Card + User Profile */}
+          {/* Bottom Section: User Profile */}
           <div className="p-3 border-t border-[var(--border)] space-y-2 backdrop-blur-xl shrink-0">
-            {!collapsed && loginStreak > 0 && (
-              <button
-                type="button"
-                onClick={onCelebrateStreak}
-                className="liquid-btn glass-pill w-full p-2.5 rounded-xl flex items-center justify-between text-left hover:border-[var(--accent)]/40 transition-all"
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="w-6 h-6 rounded-lg bg-[var(--warm-muted)] text-[var(--warm)] flex items-center justify-center shrink-0">
-                    <Flame className="w-3.5 h-3.5" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-[11px] font-semibold text-[var(--text)] leading-tight tabular-nums">
-                      {loginStreak}-Day Streak
-                    </div>
-                    <div className="text-[10px] text-[var(--muted)] truncate">Tap to celebrate</div>
-                  </div>
-                </div>
-                <Sparkles className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-              </button>
-            )}
-
-            {/* Collapsed quick controls */}
-            {collapsed && (
-              <div className="flex flex-col items-center gap-1.5 pb-1">
-                <button
-                  type="button"
-                  onClick={toggleTheme}
-                  aria-label="Toggle theme"
-                  title="Toggle Dark / Light theme (D)"
-                  className="liquid-btn elastic-pill glass-pill w-9 h-9 rounded-xl flex items-center justify-center text-[var(--text)]"
-                >
-                  {isDark ? <Moon className="w-4 h-4 text-[var(--accent)]" /> : <Sun className="w-4 h-4 text-[var(--warm)]" />}
-                </button>
-                {onOpenShortcuts && (
-                  <button
-                    type="button"
-                    onClick={onOpenShortcuts}
-                    aria-label="Keyboard shortcuts"
-                    title="Keyboard shortcuts (?)"
-                    className="liquid-btn elastic-pill glass-pill w-9 h-9 rounded-xl flex items-center justify-center text-[var(--muted)] hover:text-[var(--text)]"
-                  >
-                    <HelpCircle className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-            )}
-
             {/* User Session Row */}
             <div
               className={`flex items-center ${
@@ -532,9 +491,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <div className={`flex items-center gap-2 min-w-0 ${collapsed ? '' : 'flex-1'}`}>
                 <div
                   title={user?.name || user?.email || 'Developer'}
-                  className="w-7 h-7 rounded-full bg-gradient-to-br from-[var(--accent)] to-[var(--neon-violet)] text-white flex items-center justify-center font-bold text-xs shrink-0 font-mono shadow-sm"
+                  className="w-7 h-7 rounded-full overflow-hidden bg-gradient-to-br from-[var(--accent)] to-[var(--neon-violet)] text-white flex items-center justify-center font-bold text-xs shrink-0 font-mono shadow-sm"
                 >
-                  {user?.name ? user.name.charAt(0).toUpperCase() : (user?.email ? user.email.charAt(0).toUpperCase() : 'U')}
+                  {avatarUrl ? (
+                    <img src={avatarUrl} alt="Profile avatar" className="w-full h-full object-cover" />
+                  ) : (
+                    user?.name ? user.name.charAt(0).toUpperCase() : (user?.email ? user.email.charAt(0).toUpperCase() : 'U')
+                  )}
                 </div>
                 {!collapsed && (
                   <div className="flex flex-col text-left min-w-0 flex-1">
@@ -612,47 +575,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </button>
             ) : <span />}
 
-            {/* Middle: Non-Redundant Quick Utility Actions */}
-            <div className="flex flex-col items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => handleNavClick('profile')}
-                aria-label="Profile & CodePulse Card"
-                title="Profile & CodePulse Card"
-                className={`liquid-btn elastic-pill w-8 h-8 rounded-xl border flex items-center justify-center ${
-                  currentTab === 'profile'
-                    ? 'bg-[var(--primary)] text-[var(--on-primary)] border-transparent'
-                    : 'bg-[var(--surface)] border-[var(--border)] text-[var(--text)] hover:border-[var(--accent)]/40'
-                }`}
-              >
-                <UserIcon className="w-3.5 h-3.5" />
-              </button>
-
-              {onOpenShortcuts && (
-                <button
-                  type="button"
-                  onClick={onOpenShortcuts}
-                  aria-label="Keyboard shortcuts"
-                  title="Keyboard shortcuts (?)"
-                  data-testid="utility-shortcuts-btn"
-                  className="liquid-btn elastic-pill w-8 h-8 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-[var(--muted)] hover:text-[var(--text)] hover:border-[var(--accent)]/40 flex items-center justify-center"
-                >
-                  <HelpCircle className="w-3.5 h-3.5" />
-                </button>
-              )}
-
-              {onCelebrateStreak && (
-                <button
-                  type="button"
-                  onClick={onCelebrateStreak}
-                  aria-label="Celebrate login streak"
-                  title={`Streak: ${loginStreak}d — Celebrate`}
-                  className="liquid-btn elastic-pill w-8 h-8 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-[var(--warm)] hover:border-[var(--warm)]/50 flex items-center justify-center"
-                >
-                  <Flame className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
+            {/* Clean Utility Strip: Collapse + Live Sync Dot */}
+            <div className="flex-1" />
 
             {/* Bottom: Status Pulse */}
             <div

@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { RefreshCw, Menu, Search, AlertCircle, Flame } from 'lucide-react';
 import { UserProfile } from '../types';
 import { Logo } from './Logo';
 import { NavItem } from './Sidebar';
 import { ThemeToggle } from './ThemeToggle';
+import { getStoredAvatar, subscribeAvatarChange } from '../utils/avatarStorage';
 
 interface HeaderProps {
   user?: UserProfile | null;
@@ -32,6 +33,13 @@ export const Header: React.FC<HeaderProps> = ({
   currentTab = 'dashboard',
   variant = 'all'
 }) => {
+  const userKey = user?.email || user?.id;
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(() => getStoredAvatar(userKey));
+
+  useEffect(() => {
+    setAvatarUrl(getStoredAvatar(userKey));
+    return subscribeAvatarChange(() => setAvatarUrl(getStoredAvatar(userKey)));
+  }, [userKey]);
   const getTabHeaderInfo = (tab: NavItem) => {
     switch (tab) {
       case 'platforms':
@@ -187,9 +195,13 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               onClick={onOpenProfile}
               aria-label="Profile and Settings"
-              className="w-8 h-8 rounded-full bg-gradient-to-br from-[#00F0FF] to-[#7C3AED] text-white flex items-center justify-center font-bold text-xs shadow-[0_0_14px_rgba(0,240,255,0.35)] font-mono"
+              className="w-8 h-8 rounded-full overflow-hidden bg-gradient-to-br from-[var(--accent)] to-[var(--neon-violet)] text-white flex items-center justify-center font-bold text-xs shadow-sm font-mono"
             >
-              {user?.name ? user.name.charAt(0).toUpperCase() : (user?.email ? user.email.charAt(0).toUpperCase() : 'U')}
+              {avatarUrl ? (
+                <img src={avatarUrl} alt="Profile avatar" className="w-full h-full object-cover" />
+              ) : (
+                user?.name ? user.name.charAt(0).toUpperCase() : (user?.email ? user.email.charAt(0).toUpperCase() : 'U')
+              )}
             </button>
           </div>
         </header>
@@ -207,11 +219,11 @@ export const Header: React.FC<HeaderProps> = ({
               {loginStreak > 0 && (
                 <span
                   data-testid="header-login-streak"
-                  className="glass-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold text-[var(--warm)]"
-                  title="Consecutive daily login streak"
+                  className="glass-pill inline-flex items-center justify-center w-7 h-7 rounded-full text-[var(--warm)]"
+                  title={`${loginStreak}d login streak`}
+                  aria-label={`${loginStreak} day login streak`}
                 >
-                  <Flame className="w-3 h-3 text-[var(--warm)]" />
-                  <span>{loginStreak}d login</span>
+                  <Flame className="w-3.5 h-3.5 text-[var(--warm)]" />
                 </span>
               )}
             </div>
@@ -249,9 +261,13 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               onClick={onOpenProfile}
               aria-label="Profile and Settings"
-              className="liquid-btn w-8 h-8 rounded-full bg-gradient-to-br from-[#00F0FF] to-[#7C3AED] text-white flex items-center justify-center font-bold text-xs shadow-[0_0_16px_rgba(0,240,255,0.35)] hover:scale-105 transition font-mono"
+              className="liquid-btn w-8 h-8 rounded-full overflow-hidden bg-gradient-to-br from-[var(--accent)] to-[var(--neon-violet)] text-white flex items-center justify-center font-bold text-xs shadow-sm hover:scale-105 transition font-mono"
             >
-              {user?.name ? user.name.charAt(0).toUpperCase() : (user?.email ? user.email.charAt(0).toUpperCase() : 'U')}
+              {avatarUrl ? (
+                <img src={avatarUrl} alt="Profile avatar" className="w-full h-full object-cover" />
+              ) : (
+                user?.name ? user.name.charAt(0).toUpperCase() : (user?.email ? user.email.charAt(0).toUpperCase() : 'U')
+              )}
             </button>
           </div>
         </div>

@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { getStoredAvatar, subscribeAvatarChange } from '../utils/avatarStorage';
 import {
   Copy,
   Check,
@@ -89,6 +90,13 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   const { success } = useToast();
   const handle = deriveUsernameHandle(user);
   const displayName = user?.name || 'CodePulse Developer';
+  const userKey = user?.email || user?.id;
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(() => getStoredAvatar(userKey));
+
+  useEffect(() => {
+    setAvatarUrl(getStoredAvatar(userKey));
+    return subscribeAvatarChange(() => setAvatarUrl(getStoredAvatar(userKey)));
+  }, [userKey]);
   const origin = typeof window !== 'undefined' ? window.location.origin : 'https://codepulse.dev';
   const profileUrl = `${origin}/@${handle}`;
 
@@ -132,8 +140,12 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
         <AntigravityCard floatIndex={1} glowTone="violet" className="p-6 space-y-5">
           {/* Avatar + Identity */}
           <div className="flex items-center gap-4">
-            <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-[var(--accent)] to-[var(--neon-violet)] text-white flex items-center justify-center font-black text-2xl font-mono shadow-lg shrink-0">
-              {displayName.charAt(0).toUpperCase()}
+            <div className="w-16 h-16 rounded-2xl overflow-hidden bg-gradient-to-br from-[var(--accent)] to-[var(--neon-violet)] text-white flex items-center justify-center font-black text-2xl font-mono shadow-lg shrink-0">
+              {avatarUrl ? (
+                <img src={avatarUrl} alt="Profile avatar" className="w-full h-full object-cover" />
+              ) : (
+                displayName.charAt(0).toUpperCase()
+              )}
             </div>
             <div className="min-w-0">
               <h2 className="text-lg font-bold text-[var(--text)] tracking-tight truncate">

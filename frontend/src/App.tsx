@@ -625,7 +625,6 @@ const MainAppContent: React.FC = () => {
   return (
     <div className="h-screen h-[100dvh] overflow-hidden bg-transparent text-[var(--text)] flex flex-col relative">
       <AntigravityBackdrop />
-      <AppreciationBanner celebration={celebration} onDismiss={() => setCelebration(null)} />
       <div className="h-full w-full flex flex-col lg:flex-row overflow-hidden relative z-10">
         {/* Sidebar: Desktop persistent iOS liquid-glass + Mobile drawer */}
         <Sidebar
