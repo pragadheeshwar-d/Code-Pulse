@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { getStoredAvatar, subscribeAvatarChange } from '../utils/avatarStorage';
+import React, { useEffect, useRef, useState } from 'react';
+import { getStoredAvatar, setStoredAvatar, subscribeAvatarChange } from '../utils/avatarStorage';
 import {
   Copy,
   Check,
@@ -12,7 +12,8 @@ import {
   Calendar,
   Flame,
   ArrowRight,
-  Layers
+  Layers,
+  Camera
 } from 'lucide-react';
 import {
   UserProfile,
@@ -52,6 +53,8 @@ interface ProfilePageProps {
   isSyncing: boolean;
   onOpenCardView: () => void;
   onConnectPlatform?: () => void;
+  isOwner?: boolean;
+  handleOverride?: string;
 }
 
 export function deriveUsernameHandle(user: UserProfile | null): string {
@@ -85,18 +88,43 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   onRefresh,
   isSyncing,
   onOpenCardView,
-  onConnectPlatform
+  onConnectPlatform,
+  isOwner = true,
+  handleOverride
 }) => {
-  const { success } = useToast();
-  const handle = deriveUsernameHandle(user);
-  const displayName = user?.name || 'CodePulse Developer';
-  const userKey = user?.email || user?.id;
+  const { success, error: toastError } = useToast();
+  const handle = handleOverride || deriveUsernameHandle(user);
+  const displayName = user?.name || (handleOverride ? handleOverride : 'CodePulse Developer');
+  const userKey = user?.email || user?.id || handle;
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(() => getStoredAvatar(userKey));
 
   useEffect(() => {
     setAvatarUrl(getStoredAvatar(userKey));
     return subscribeAvatarChange(() => setAvatarUrl(getStoredAvatar(userKey)));
   }, [userKey]);
+
+  const handleDirectAvatarUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      toastError('Invalid file', 'Please select a PNG, JPG, or WebP image.');
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      toastError('File too large', 'Please choose an image under 2 MB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setAvatarUrl(reader.result);
+        setStoredAvatar(userKey, reader.result);
+        success('Profile photo updated', 'Your avatar has been updated.');
+      }
+    };
+    reader.readAsDataURL(file);
+  };
   const origin = typeof window !== 'undefined' ? window.location.origin : 'https://codepulse.dev';
   const profileUrl = `${origin}/@${handle}`;
 
@@ -138,13 +166,49 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
       {/* LEFT PROFILE PANEL */}
       <aside className="lg:col-span-4 space-y-5 lg:sticky lg:top-24">
         <AntigravityCard floatIndex={1} glowTone="violet" className="p-6 space-y-5">
-          {/* Avatar + Identity */}
+          {/* Avatar + Identity (with direct avatar upload for owner) */}
           <div className="flex items-center gap-4">
-            <div className="w-16 h-16 rounded-2xl overflow-hidden bg-gradient-to-br from-[var(--accent)] to-[var(--neon-violet)] text-white flex items-center justify-center font-black text-2xl font-mono shadow-lg shrink-0">
-              {avatarUrl ? (
-                <img src={avatarUrl} alt="Profile avatar" className="w-full h-full object-cover" />
-              ) : (
-                displayName.charAt(0).toUpperCase()
+            <div className="relative shrink-0 group">
+              {isOwner && (
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleDirectAvatarUpload}
+                  className="hidden"
+                  data-testid="profile-avatar-file-input"
+                />
+              )}
+              <button
+                type="button"
+                disabled={!isOwner}
+                onClick={() => isOwner && fileInputRef.current?.click()}
+                data-testid="profile-avatar-upload-btn"
+                title={isOwner ? 'Click to upload profile photo' : displayName}
+                className={`w-16 h-16 rounded-2xl overflow-hidden bg-gradient-to-br from-[var(--accent)] to-[var(--neon-violet)] text-white flex items-center justify-center font-black text-2xl font-mono shadow-lg relative ${
+                  isOwner ? 'cursor-pointer hover:opacity-95 transition' : 'cursor-default'
+                }`}
+              >
+                {avatarUrl ? (
+                  <img src={avatarUrl} alt="Profile avatar" className="w-full h-full object-cover" />
+                ) : (
+                  displayName.charAt(0).toUpperCase()
+                )}
+                {isOwner && (
+                  <span className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                    <Camera className="w-5 h-5 text-white" />
+                  </span>
+                )}
+              </button>
+              {isOwner && (
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  aria-label="Change profile photo"
+                  className="absolute -bottom-1.5 -right-1.5 w-6 h-6 rounded-full bg-[var(--surface-solid)] border border-[var(--border)] shadow-sm flex items-center justify-center text-[var(--accent)] hover:scale-110 transition-transform"
+                >
+                  <Camera className="w-3 h-3" />
+                </button>
               )}
             </div>
             <div className="min-w-0">
@@ -152,9 +216,11 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                 {displayName}
               </h2>
               <p className="text-xs font-mono text-[var(--accent)] truncate">@{handle}</p>
-              <p className="text-xs text-[var(--muted)] mt-1 line-clamp-2">
-                {user?.headline || 'Competitive programmer tracking daily solves, contests & streaks.'}
-              </p>
+              {user?.headline && (
+                <p className="text-xs text-[var(--muted)] mt-1 line-clamp-2">
+                  {user.headline}
+                </p>
+              )}
             </div>
           </div>
 
@@ -203,29 +269,31 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
               {profileUrl}
             </code>
 
-            <div className="flex items-center justify-between gap-3 pt-1">
-              <div className="flex-1">
-                <CreativeToggle
-                  size="sm"
-                  checked={isPublic}
-                  onChange={(val) => {
-                    setIsPublic(val);
-                    try { window.localStorage.setItem('codepulse_public_profile', String(val)); } catch {}
-                  }}
-                  label="Public Profile"
-                />
+            {isOwner && (
+              <div className="flex items-center justify-between gap-3 pt-1">
+                <div className="flex-1">
+                  <CreativeToggle
+                    size="sm"
+                    checked={isPublic}
+                    onChange={(val) => {
+                      setIsPublic(val);
+                      try { window.localStorage.setItem('codepulse_public_profile', String(val)); } catch {}
+                    }}
+                    label="Public Profile"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={onRefresh}
+                  disabled={isSyncing}
+                  aria-label="Refresh profile stats"
+                  className="liquid-btn glass-pill p-2 rounded-xl text-[var(--accent)] disabled:opacity-50"
+                  title="Refresh stats"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={onRefresh}
-                disabled={isSyncing}
-                aria-label="Refresh profile stats"
-                className="liquid-btn glass-pill p-2 rounded-xl text-[var(--accent)] disabled:opacity-50"
-                title="Refresh stats"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-              </button>
-            </div>
+            )}
           </div>
 
           {/* Connected Platforms List */}

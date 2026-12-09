@@ -216,16 +216,6 @@ export const Header: React.FC<HeaderProps> = ({
                 {info.title}
               </h1>
               {renderSyncBadge()}
-              {loginStreak > 0 && (
-                <span
-                  data-testid="header-login-streak"
-                  className="glass-pill inline-flex items-center justify-center w-7 h-7 rounded-full text-[var(--warm)]"
-                  title={`${loginStreak}d login streak`}
-                  aria-label={`${loginStreak} day login streak`}
-                >
-                  <Flame className="w-3.5 h-3.5 text-[var(--warm)]" />
-                </span>
-              )}
             </div>
             <p className="text-xs text-[var(--muted)] mt-1">
               {info.subtitle}
@@ -234,6 +224,18 @@ export const Header: React.FC<HeaderProps> = ({
 
           {/* Right Action Controls */}
           <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            {/* Larger Top-Right Streak Fire Icon */}
+            {loginStreak > 0 && (
+              <span
+                data-testid="header-login-streak"
+                className="glass-pill inline-flex items-center justify-center w-9 h-9 rounded-full text-[var(--warm)] shadow-sm"
+                title={`${loginStreak}d login streak`}
+                aria-label={`${loginStreak} day login streak`}
+              >
+                <Flame className="w-5 h-5 text-[var(--warm)] stroke-[2.25]" />
+              </span>
+            )}
+
             {/* Dark / Light Theme Switcher */}
             <ThemeToggle />
 

@@ -12,6 +12,13 @@ import { AntigravityBackdrop } from './components/AntigravityBackdrop';
 import { ThemeProvider, useTheme } from './utils/theme';
 import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import { PulseLoader } from './components/PulseLoader';
+import { Logo } from './components/Logo';
+import { ThemeToggle } from './components/ThemeToggle';
+import { deriveUsernameHandle } from './pages/ProfilePage';
+import {
+  savePublicProfileSnapshot,
+  loadPublicProfileSnapshot
+} from './utils/publicProfileCache';
 import { AppreciationBanner, AppreciationPayload } from './components/AppreciationBanner';
 import {
   LoginStreakState,
@@ -102,6 +109,25 @@ const NAV_TO_PATH: Record<NavItem, string> = {
   'practice-problems': '/practice-hub/problems'
 };
 
+const parsePublicProfileRoute = (): { isPublicRoute: boolean; handle: string | null; isCard: boolean } => {
+  if (typeof window === 'undefined') return { isPublicRoute: false, handle: null, isCard: false };
+  const path = window.location.pathname.replace(/^\/+|\/+$/g, '');
+  const lower = path.toLowerCase();
+  if (lower.startsWith('@')) {
+    const parts = path.slice(1).split('/');
+    const handle = parts[0] || null;
+    const isCard = parts[1]?.toLowerCase() === 'card';
+    return { isPublicRoute: !!handle, handle, isCard };
+  }
+  if (lower.startsWith('profile/')) {
+    const parts = path.slice('profile/'.length).split('/');
+    const handle = parts[0] || null;
+    const isCard = parts[1]?.toLowerCase() === 'card';
+    return { isPublicRoute: !!handle, handle, isCard };
+  }
+  return { isPublicRoute: false, handle: null, isCard: false };
+};
+
 const getTabFromPathname = (): NavItem => {
   if (typeof window === 'undefined') return 'dashboard';
   const path = window.location.pathname.replace(/^\/+|\/+$/g, '').toLowerCase();
@@ -110,6 +136,7 @@ const getTabFromPathname = (): NavItem => {
   if (path === 'practice-hub/interview') return 'practice-interview';
   if (path === 'practice-hub/sets') return 'practice-sets';
   if (path === 'practice-hub/problems') return 'practice-problems';
+  if ((path.startsWith('@') || path.startsWith('profile/')) && path.endsWith('/card')) return 'card';
   if (path.startsWith('@') || path === 'profile' || path.startsWith('profile/')) return 'profile';
   if (VALID_NAV_ITEMS.includes(path as NavItem)) {
     return path as NavItem;
@@ -121,17 +148,34 @@ const MainAppContent: React.FC = () => {
   const { success: toastSuccess, error: toastError, info: toastInfo } = useToast();
   const [currentTab, setCurrentTab] = useState<NavItem>(getTabFromPathname);
   const [authStatus, setAuthStatus] = useState<'checking' | 'unauthenticated' | 'authenticated'>('checking');
+  const [user, setUser] = useState<UserProfile | null>(null);
 
   const handleTabChange = useCallback((tab: NavItem) => {
     setCurrentTab(tab);
     setIsMobileMenuOpen(false);
     if (typeof window !== 'undefined') {
-      const newPath = NAV_TO_PATH[tab] || `/${tab}`;
+      let newPath = NAV_TO_PATH[tab] || `/${tab}`;
+      if (tab === 'profile' && user) {
+        newPath = `/@${deriveUsernameHandle(user)}`;
+      } else if (tab === 'card' && user) {
+        newPath = `/@${deriveUsernameHandle(user)}/card`;
+      }
       if (window.location.pathname !== newPath) {
         window.history.pushState({ tab }, '', newPath);
       }
     }
-  }, []);
+  }, [user]);
+
+  // Sync /@username URL when viewing Profile or Card while logged in
+  useEffect(() => {
+    if (authStatus !== 'authenticated' || !user || typeof window === 'undefined') return;
+    const handle = deriveUsernameHandle(user);
+    if (currentTab === 'profile' && window.location.pathname === '/profile') {
+      window.history.replaceState({ tab: 'profile' }, '', `/@${handle}`);
+    } else if (currentTab === 'card' && window.location.pathname === '/card') {
+      window.history.replaceState({ tab: 'card' }, '', `/@${handle}/card`);
+    }
+  }, [authStatus, user, currentTab]);
 
   useEffect(() => {
     const handlePopState = () => {
@@ -143,7 +187,6 @@ const MainAppContent: React.FC = () => {
   }, []);
 
   // Application State
-  const [user, setUser] = useState<UserProfile | null>(null);
   const [settings, setSettings] = useState<UserSettings | null>(null);
   const [overview, setOverview] = useState<DashboardOverview | null>(null);
   const [platforms, setPlatforms] = useState<PlatformCardData[]>([]);
@@ -601,11 +644,205 @@ const MainAppContent: React.FC = () => {
     }
   };
 
+  // Save public profile snapshot in localStorage for unauthenticated /@username viewing
+  useEffect(() => {
+    if (authStatus !== 'authenticated' || !user) return;
+    const handle = deriveUsernameHandle(user);
+    const totalSolved =
+      overview?.total_problems ?? platforms.reduce((sum, p) => sum + (p.stats?.total_solved || 0), 0);
+    const activeDays =
+      overview?.active_days ?? Math.max(0, ...platforms.map(p => p.stats?.active_days || 0));
+    let isPublic = true;
+    try {
+      isPublic = window.localStorage.getItem('codepulse_public_profile') !== 'false';
+    } catch {}
+
+    savePublicProfileSnapshot({
+      handle,
+      name: user.name || 'CodePulse Developer',
+      headline: user.headline,
+      isPublic,
+      totalSolved,
+      activeDays,
+      loginStreak: loginStreak.currentStreak,
+      bestStreak: loginStreak.bestStreak,
+      platforms,
+      activityData,
+      difficultyData,
+      topicsData,
+      chartData,
+      contests,
+      updatedAt: new Date().toISOString()
+    });
+  }, [
+    authStatus,
+    user,
+    overview,
+    platforms,
+    loginStreak.currentStreak,
+    loginStreak.bestStreak,
+    activityData,
+    difficultyData,
+    topicsData,
+    chartData,
+    contests
+  ]);
+
   if (authStatus === 'checking') {
     return <PulseLoader />;
   }
 
   if (authStatus === 'unauthenticated') {
+    const publicRoute = parsePublicProfileRoute();
+    if (publicRoute.isPublicRoute && publicRoute.handle) {
+      const snapshot = loadPublicProfileSnapshot(publicRoute.handle);
+      const isViewable = snapshot && snapshot.isPublic !== false;
+      const visitorUser: UserProfile | null = isViewable
+        ? {
+            id: snapshot.handle,
+            name: snapshot.name,
+            email: '',
+            headline: snapshot.headline || undefined,
+            created_at: snapshot.updatedAt,
+            updated_at: snapshot.updatedAt
+          }
+        : null;
+
+      return (
+        <div className="min-h-screen bg-transparent text-[var(--text)] relative" data-testid="public-profile-visitor">
+          <AntigravityBackdrop />
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 space-y-6 relative z-10">
+            {/* Visitor Top Bar */}
+            <header className="glass-panel rounded-2xl px-4 sm:px-5 py-3 flex items-center justify-between gap-3 sticky top-3 z-30">
+              <Logo size="sm" showVersion={false} showSubtitle={false} />
+              <div className="flex items-center gap-2.5">
+                <ThemeToggle compact />
+                <button
+                  type="button"
+                  onClick={() => setIsAuthModalOpen(true)}
+                  data-testid="visitor-signin-cta"
+                  className="liquid-btn border-chase px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[var(--accent)] to-[var(--neon-violet)] text-white text-xs font-semibold shadow-sm"
+                >
+                  Sign in / Create Account
+                </button>
+              </div>
+            </header>
+
+            {isViewable ? (
+              <Suspense fallback={<PageSkeleton />}>
+                {publicRoute.isCard || currentTab === 'card' ? (
+                  <CodePulseCardPage
+                    user={visitorUser}
+                    platforms={snapshot.platforms}
+                    overview={{
+                      has_data: snapshot.totalSolved > 0,
+                      total_problems: snapshot.totalSolved,
+                      active_days: snapshot.activeDays,
+                      current_streak: snapshot.loginStreak,
+                      longest_streak: snapshot.bestStreak,
+                      total_submissions: 0,
+                      last_synced_at: snapshot.updatedAt
+                    }}
+                    loginStreak={{
+                      currentStreak: snapshot.loginStreak,
+                      bestStreak: snapshot.bestStreak,
+                      lastCheckInDate: null,
+                      history: [],
+                      totalCheckIns: snapshot.loginStreak,
+                      simulatedOffsetDays: 0
+                    }}
+                    onBackToProfile={() => {
+                      setCurrentTab('profile');
+                      window.history.pushState({}, '', `/@${publicRoute.handle}`);
+                    }}
+                  />
+                ) : (
+                  <ProfilePage
+                    user={visitorUser}
+                    platforms={snapshot.platforms}
+                    overview={{
+                      has_data: snapshot.totalSolved > 0,
+                      total_problems: snapshot.totalSolved,
+                      active_days: snapshot.activeDays,
+                      current_streak: snapshot.loginStreak,
+                      longest_streak: snapshot.bestStreak,
+                      total_submissions: 0,
+                      last_synced_at: snapshot.updatedAt
+                    }}
+                    activityData={snapshot.activityData}
+                    selectedPlatform="all"
+                    onSelectPlatform={() => undefined}
+                    difficultyData={snapshot.difficultyData}
+                    topicsData={snapshot.topicsData}
+                    chartData={snapshot.chartData}
+                    period="30d"
+                    onPeriodChange={() => undefined}
+                    contests={snapshot.contests}
+                    loginStreak={{
+                      currentStreak: snapshot.loginStreak,
+                      bestStreak: snapshot.bestStreak,
+                      lastCheckInDate: null,
+                      history: [],
+                      totalCheckIns: snapshot.loginStreak,
+                      simulatedOffsetDays: 0
+                    }}
+                    onRefresh={() => undefined}
+                    isSyncing={false}
+                    isOwner={false}
+                    handleOverride={publicRoute.handle}
+                    onOpenCardView={() => {
+                      setCurrentTab('card');
+                      window.history.pushState({}, '', `/@${publicRoute.handle}/card`);
+                    }}
+                  />
+                )}
+              </Suspense>
+            ) : (
+              <div className="glass-panel rounded-3xl p-8 sm:p-12 text-center max-w-lg mx-auto space-y-4">
+                <h2 className="text-xl font-bold text-[var(--text)]">
+                  Profile @{publicRoute.handle} not found or private
+                </h2>
+                <p className="text-xs text-[var(--muted)] leading-relaxed">
+                  This CodePulse profile hasn&apos;t been published on this device yet or is set to private.
+                </p>
+                <div className="flex items-center justify-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsAuthModalOpen(true)}
+                    className="liquid-btn border-chase px-4 py-2 rounded-xl bg-gradient-to-r from-[var(--accent)] to-[var(--neon-violet)] text-white text-xs font-semibold"
+                  >
+                    Sign in / Create Account
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      window.history.pushState({}, '', '/');
+                      setCurrentTab('dashboard');
+                    }}
+                    className="liquid-btn glass-pill px-4 py-2 rounded-xl text-xs font-semibold text-[var(--text)]"
+                  >
+                    Go Home
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <AuthModal
+            isOpen={isAuthModalOpen}
+            allowClose={true}
+            onClose={() => setIsAuthModalOpen(false)}
+            onSuccess={(newUser) => {
+              setUser(newUser);
+              setAuthStatus('authenticated');
+              setIsAuthModalOpen(false);
+              toastSuccess('Welcome to CodePulse', `Signed in as ${newUser.name || newUser.email}`);
+            }}
+          />
+        </div>
+      );
+    }
+
     return (
       <div className="relative min-h-screen bg-transparent">
         <AuthModal

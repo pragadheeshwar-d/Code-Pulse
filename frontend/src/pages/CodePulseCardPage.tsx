@@ -11,8 +11,6 @@ import {
   Code2,
   Sparkles,
   Linkedin,
-  Pause,
-  Play,
   GitBranch
 } from 'lucide-react';
 import { UserProfile, PlatformCardData, DashboardOverview } from '../types';
@@ -42,7 +40,6 @@ export const CodePulseCardPage: React.FC<CodePulseCardPageProps> = ({
 }) => {
   const { success, info } = useToast();
   const [mode, setMode] = useState<CardMode>('code');
-  const [autoRotate, setAutoRotate] = useState(true);
   const [isHovered, setIsHovered] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedCaption, setCopiedCaption] = useState(false);
@@ -55,9 +52,9 @@ export const CodePulseCardPage: React.FC<CodePulseCardPageProps> = ({
     return subscribeAvatarChange(() => setAvatarUrl(getStoredAvatar(userKey)));
   }, [userKey]);
 
-  // Auto-rotate smoothly between Code and Development modes
+  // Auto-rotate smoothly between Code and Development modes by default (pauses while hovering)
   useEffect(() => {
-    if (!autoRotate || isHovered) return;
+    if (isHovered) return;
     const prefersReducedMotion =
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -67,7 +64,7 @@ export const CodePulseCardPage: React.FC<CodePulseCardPageProps> = ({
       setMode(prev => (prev === 'code' ? 'development' : 'code'));
     }, 4500);
     return () => window.clearInterval(timer);
-  }, [autoRotate, isHovered]);
+  }, [isHovered]);
 
   const handle = deriveUsernameHandle(user);
   const displayName = user?.name || 'CodePulse Developer';
@@ -225,50 +222,32 @@ export const CodePulseCardPage: React.FC<CodePulseCardPageProps> = ({
           <span>Back to Profile</span>
         </button>
 
-        <div className="flex items-center gap-2 self-start sm:self-auto">
-          <div className="flex items-center gap-1 p-1 rounded-2xl bg-[var(--glass-pill-bg)] border border-[var(--border)]">
-            <button
-              type="button"
-              onClick={() => {
-                setMode('code');
-                setAutoRotate(false);
-              }}
-              data-testid="card-mode-code"
-              className={`liquid-btn elastic-pill px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all inline-flex items-center gap-1.5 ${
-                mode === 'code'
-                  ? 'bg-[var(--primary)] text-[var(--on-primary)] shadow-sm'
-                  : 'text-[var(--muted)] hover:text-[var(--text)]'
-              }`}
-            >
-              <Code2 className="w-3.5 h-3.5" />
-              <span>Code</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMode('development');
-                setAutoRotate(false);
-              }}
-              data-testid="card-mode-development"
-              className={`liquid-btn elastic-pill px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all inline-flex items-center gap-1.5 ${
-                mode === 'development'
-                  ? 'bg-[var(--primary)] text-[var(--on-primary)] shadow-sm'
-                  : 'text-[var(--muted)] hover:text-[var(--text)]'
-              }`}
-            >
-              <GitBranch className="w-3.5 h-3.5" />
-              <span>Development</span>
-            </button>
-          </div>
-
+        <div className="flex items-center gap-1 p-1 rounded-2xl bg-[var(--glass-pill-bg)] border border-[var(--border)] self-start sm:self-auto">
           <button
             type="button"
-            onClick={() => setAutoRotate(prev => !prev)}
-            title={autoRotate ? 'Pause auto-rotate' : 'Resume auto-rotate'}
-            aria-label={autoRotate ? 'Pause auto-rotate' : 'Resume auto-rotate'}
-            className="liquid-btn glass-pill p-2 rounded-xl text-[var(--muted)] hover:text-[var(--text)]"
+            onClick={() => setMode('code')}
+            data-testid="card-mode-code"
+            className={`liquid-btn elastic-pill px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all inline-flex items-center gap-1.5 ${
+              mode === 'code'
+                ? 'bg-[var(--primary)] text-[var(--on-primary)] shadow-sm'
+                : 'text-[var(--muted)] hover:text-[var(--text)]'
+            }`}
           >
-            {autoRotate ? <Pause className="w-3.5 h-3.5 text-[var(--accent)]" /> : <Play className="w-3.5 h-3.5" />}
+            <Code2 className="w-3.5 h-3.5" />
+            <span>Code</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode('development')}
+            data-testid="card-mode-development"
+            className={`liquid-btn elastic-pill px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all inline-flex items-center gap-1.5 ${
+              mode === 'development'
+                ? 'bg-[var(--primary)] text-[var(--on-primary)] shadow-sm'
+                : 'text-[var(--muted)] hover:text-[var(--text)]'
+            }`}
+          >
+            <GitBranch className="w-3.5 h-3.5" />
+            <span>Development</span>
           </button>
         </div>
       </div>
@@ -289,11 +268,10 @@ export const CodePulseCardPage: React.FC<CodePulseCardPageProps> = ({
           >
             <div key={mode} className="flex flex-col items-center text-center space-y-5 animate-liquid-reveal">
               {/* Mode Badge */}
-              <div className="w-full flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-[var(--muted)]">
+              <div className="w-full flex items-center justify-center text-[10px] font-mono uppercase tracking-wider text-[var(--muted)]">
                 <span className="glass-pill px-2.5 py-0.5 rounded-full text-[var(--accent)] font-semibold">
-                  {mode === 'code' ? 'Code Mode' : 'Development Mode'}
+                  {mode === 'code' ? 'Code' : 'Development'}
                 </span>
-                <span>{autoRotate && !isHovered ? 'Auto-rotating' : 'Paused'}</span>
               </div>
 
               {/* Avatar & Identity */}
