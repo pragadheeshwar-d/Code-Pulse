@@ -6,12 +6,14 @@ interface RecentActivityTableProps {
   problems: RecentProblem[];
   onViewAllClick?: () => void;
   limit?: number;
+  compact?: boolean;
 }
 
 export const RecentActivityTable: React.FC<RecentActivityTableProps> = ({
   problems,
   onViewAllClick,
-  limit = 5
+  limit = 5,
+  compact = false
 }) => {
   const displayedProblems = problems.slice(0, limit);
   const hasData = displayedProblems.length > 0;
@@ -79,18 +81,18 @@ export const RecentActivityTable: React.FC<RecentActivityTableProps> = ({
       {/* Table or Empty State */}
       {hasData ? (
         <>
-          {/* Mobile List View (< sm) */}
-          <div className="divide-y divide-[var(--border)] sm:hidden">
+          {/* Mobile / Compact List View */}
+          <div className={`divide-y divide-[var(--border)] ${compact ? '' : 'sm:hidden'}`}>
             {displayedProblems.map((prob, idx) => (
               <div key={idx} className="py-2.5 space-y-1">
                 <div className="flex items-start justify-between gap-2">
-                  <div className="text-xs font-semibold text-[var(--text)] truncate max-w-[220px]">
+                  <div className="text-xs font-semibold text-[var(--text)] min-w-0 flex-1 truncate">
                     {prob.url ? (
                       <a
                         href={prob.url}
                         target="_blank"
                         rel="noreferrer"
-                        className="hover:text-[var(--accent)] inline-flex items-center gap-1 transition-colors"
+                        className="hover:text-[var(--accent)] inline-flex items-center gap-1 max-w-full transition-colors"
                       >
                         <span className="truncate">{prob.title}</span>
                         <ExternalLink className="w-2.5 h-2.5 text-[var(--muted)] shrink-0" />
@@ -116,7 +118,8 @@ export const RecentActivityTable: React.FC<RecentActivityTableProps> = ({
             ))}
           </div>
 
-          {/* Desktop Table (>= sm) */}
+          {/* Desktop Table (>= sm when not compact) */}
+          {!compact && (
           <div className="overflow-x-auto touch-scroll hidden sm:block">
             <table className="w-full text-left text-xs">
               <thead>
@@ -163,6 +166,7 @@ export const RecentActivityTable: React.FC<RecentActivityTableProps> = ({
               </tbody>
             </table>
           </div>
+          )}
         </>
       ) : (
         <div className="flex flex-col items-center justify-center text-center py-8 px-4 border border-dashed border-[var(--border)] rounded-lg bg-[var(--bg)]/50">
