@@ -230,17 +230,24 @@ export const api = {
     for (let i = 0; i < maxPolls; i++) {
       await new Promise((r) => setTimeout(r, 1500));
       const jobRes = await request<{
-        id: string;
-        status: 'queued' | 'running' | 'completed' | 'partially_completed' | 'failed';
-        platforms: Record<string, string>;
+        job?: {
+          id: string;
+          status: 'queued' | 'running' | 'completed' | 'partially_completed' | 'failed';
+          platforms: Record<string, string>;
+          platformErrors?: Record<string, string | null>;
+        };
+        id?: string;
+        status?: 'queued' | 'running' | 'completed' | 'partially_completed' | 'failed';
+        platforms?: Record<string, string>;
         platformErrors?: Record<string, string | null>;
       }>(`/sync/${encodeURIComponent(startRes.jobId)}`);
-      if (jobRes.status === 'completed' || jobRes.status === 'partially_completed' || jobRes.status === 'failed') {
+      const job = jobRes.job || jobRes;
+      if (job.status === 'completed' || job.status === 'partially_completed' || job.status === 'failed') {
         const out: Record<string, { success: boolean; error?: string }> = {};
-        for (const [plat, st] of Object.entries(jobRes.platforms || {})) {
+        for (const [plat, st] of Object.entries(job.platforms || {})) {
           out[plat] = {
             success: st === 'completed',
-            error: jobRes.platformErrors?.[plat] || undefined
+            error: job.platformErrors?.[plat] || undefined
           };
         }
         return out as Record<PlatformType, { success: boolean; error?: string }>;
