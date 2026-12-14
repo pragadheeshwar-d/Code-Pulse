@@ -157,6 +157,49 @@ export function createReplicationHandlers(): Map<string, ReplicationHandler> {
     );
   });
 
+  handlers.set('sync_job', (db, event) => {
+    const p = payloadObj(event);
+    const jobId = String(p.jobId || event.entityId || '');
+    const userId = String(p.userId || '');
+    if (!jobId || !userId) return;
+    const now = event.committedAt || new Date().toISOString();
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS sync_jobs (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'queued',
+        requested_at TEXT NOT NULL,
+        started_at TEXT,
+        completed_at TEXT,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        error_message TEXT
+      );
+      CREATE TABLE IF NOT EXISTS sync_job_platforms (
+        id TEXT PRIMARY KEY,
+        job_id TEXT NOT NULL,
+        platform TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'queued',
+        started_at TEXT,
+        completed_at TEXT,
+        error_message TEXT,
+        UNIQUE(job_id, platform)
+      );
+    `);
+    db.prepare(`
+      INSERT INTO sync_jobs (id, user_id, status, requested_at, attempts)
+      VALUES (?, ?, 'queued', ?, 0)
+      ON CONFLICT(id) DO NOTHING
+    `).run(jobId, userId, now);
+    const stmt = db.prepare(`
+      INSERT INTO sync_job_platforms (id, job_id, platform, status)
+      VALUES (?, ?, ?, 'queued')
+      ON CONFLICT(job_id, platform) DO NOTHING
+    `);
+    for (const platform of ['leetcode', 'geeksforgeeks', 'atcoder']) {
+      stmt.run(`${jobId}_${platform}`, jobId, platform);
+    }
+  });
+
   handlers.set('user_social_links', (db, event) => {
     const p = payloadObj(event);
     const userId = String(p.userId || '');
@@ -218,6 +261,49 @@ export function createReplicationHandlers(): Map<string, ReplicationHandler> {
       now,
       now
     );
+  });
+
+  handlers.set('sync_job', (db, event) => {
+    const p = payloadObj(event);
+    const jobId = String(p.jobId || event.entityId || '');
+    const userId = String(p.userId || '');
+    if (!jobId || !userId) return;
+    const now = event.committedAt || new Date().toISOString();
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS sync_jobs (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'queued',
+        requested_at TEXT NOT NULL,
+        started_at TEXT,
+        completed_at TEXT,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        error_message TEXT
+      );
+      CREATE TABLE IF NOT EXISTS sync_job_platforms (
+        id TEXT PRIMARY KEY,
+        job_id TEXT NOT NULL,
+        platform TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'queued',
+        started_at TEXT,
+        completed_at TEXT,
+        error_message TEXT,
+        UNIQUE(job_id, platform)
+      );
+    `);
+    db.prepare(`
+      INSERT INTO sync_jobs (id, user_id, status, requested_at, attempts)
+      VALUES (?, ?, 'queued', ?, 0)
+      ON CONFLICT(id) DO NOTHING
+    `).run(jobId, userId, now);
+    const stmt = db.prepare(`
+      INSERT INTO sync_job_platforms (id, job_id, platform, status)
+      VALUES (?, ?, ?, 'queued')
+      ON CONFLICT(job_id, platform) DO NOTHING
+    `);
+    for (const platform of ['leetcode', 'geeksforgeeks', 'atcoder']) {
+      stmt.run(`${jobId}_${platform}`, jobId, platform);
+    }
   });
 
   // 3. Platform accounts & verification
@@ -298,6 +384,49 @@ export function createReplicationHandlers(): Map<string, ReplicationHandler> {
       now,
       now
     );
+  });
+
+  handlers.set('sync_job', (db, event) => {
+    const p = payloadObj(event);
+    const jobId = String(p.jobId || event.entityId || '');
+    const userId = String(p.userId || '');
+    if (!jobId || !userId) return;
+    const now = event.committedAt || new Date().toISOString();
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS sync_jobs (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'queued',
+        requested_at TEXT NOT NULL,
+        started_at TEXT,
+        completed_at TEXT,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        error_message TEXT
+      );
+      CREATE TABLE IF NOT EXISTS sync_job_platforms (
+        id TEXT PRIMARY KEY,
+        job_id TEXT NOT NULL,
+        platform TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'queued',
+        started_at TEXT,
+        completed_at TEXT,
+        error_message TEXT,
+        UNIQUE(job_id, platform)
+      );
+    `);
+    db.prepare(`
+      INSERT INTO sync_jobs (id, user_id, status, requested_at, attempts)
+      VALUES (?, ?, 'queued', ?, 0)
+      ON CONFLICT(id) DO NOTHING
+    `).run(jobId, userId, now);
+    const stmt = db.prepare(`
+      INSERT INTO sync_job_platforms (id, job_id, platform, status)
+      VALUES (?, ?, ?, 'queued')
+      ON CONFLICT(job_id, platform) DO NOTHING
+    `);
+    for (const platform of ['leetcode', 'geeksforgeeks', 'atcoder']) {
+      stmt.run(`${jobId}_${platform}`, jobId, platform);
+    }
   });
 
   handlers.set('platform-sync-state', (db, event) => {

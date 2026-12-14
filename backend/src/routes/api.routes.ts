@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { PlatformService } from '../services/platform.service.js';
 import { SyncService } from '../services/sync.service.js';
+import { syncJobService } from '../services/syncJob.service.js';
 import { AnalyticsService } from '../services/analytics.service.js';
 import { GoalService } from '../services/goal.service.js';
 import { VerificationService } from '../verification/verification.service.js';
@@ -641,8 +642,30 @@ router.delete('/platforms/:platform', requireAuth, async (req: Request, res: Res
  */
 router.post('/sync', requireAuth, async (req: Request, res: Response) => {
   try {
-    const results = await syncService.syncAll(getUserId(req));
-    res.json({ success: true, data: results });
+    const job = await syncJobService.enqueueSyncJob(getUserId(req));
+    res.status(202).json({
+      success: true,
+      message: 'Sync started',
+      jobId: job.jobId,
+      status: job.status
+    });
+  } catch (err: any) {
+    const status = err?.message === 'STANDBY_READ_ONLY' || err?.message === 'WRITE_AUTHORITY_UNAVAILABLE' ? 503 : 500;
+    res.status(status).json({ success: false, error: err.message });
+  }
+});
+
+/**
+ * GET /api/sync/:jobId
+ */
+router.get('/sync/:jobId', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const job = await syncJobService.getSyncJobStatus(String(req.params.jobId), getUserId(req));
+    if (!job) {
+      res.status(404).json({ success: false, error: 'Sync job not found' });
+      return;
+    }
+    res.json({ success: true, job });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
   }

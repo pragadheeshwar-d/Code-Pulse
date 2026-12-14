@@ -221,7 +221,33 @@ export const api = {
       body: JSON.stringify({ platform })
     }),
 
-  syncAll: () => request<Record<PlatformType, { success: boolean; error?: string }>>('/sync', { method: 'POST' }),
+  syncAll: async (): Promise<Record<PlatformType, { success: boolean; error?: string }>> => {
+    const startRes = await request<{ jobId?: string; status?: string } & Record<string, any>>('/sync', { method: 'POST' });
+    if (!startRes?.jobId) {
+      return startRes as unknown as Record<PlatformType, { success: boolean; error?: string }>;
+    }
+    const maxPolls = 60;
+    for (let i = 0; i < maxPolls; i++) {
+      await new Promise((r) => setTimeout(r, 1500));
+      const jobRes = await request<{
+        id: string;
+        status: 'queued' | 'running' | 'completed' | 'partially_completed' | 'failed';
+        platforms: Record<string, string>;
+        platformErrors?: Record<string, string | null>;
+      }>(`/sync/${encodeURIComponent(startRes.jobId)}`);
+      if (jobRes.status === 'completed' || jobRes.status === 'partially_completed' || jobRes.status === 'failed') {
+        const out: Record<string, { success: boolean; error?: string }> = {};
+        for (const [plat, st] of Object.entries(jobRes.platforms || {})) {
+          out[plat] = {
+            success: st === 'completed',
+            error: jobRes.platformErrors?.[plat] || undefined
+          };
+        }
+        return out as Record<PlatformType, { success: boolean; error?: string }>;
+      }
+    }
+    throw new Error('Sync job timed out while polling for completion.');
+  },
   syncPlatform: (platform: PlatformType) => request<{ success: boolean; data?: any }>(`/sync/${platform}`, { method: 'POST' }),
 
   // Stats & Visualizations

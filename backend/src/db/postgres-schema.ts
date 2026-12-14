@@ -232,5 +232,31 @@ export const POSTGRES_MIGRATIONS: PostgresMigration[] = [
         failed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
     `
+  },
+  {
+    version: '003_sync_jobs',
+    sql: `
+      CREATE TABLE IF NOT EXISTS sync_jobs (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'queued',
+        requested_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        started_at TIMESTAMPTZ,
+        completed_at TIMESTAMPTZ,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        error_message TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_sync_jobs_user_status ON sync_jobs(user_id, status);
+      CREATE TABLE IF NOT EXISTS sync_job_platforms (
+        id TEXT PRIMARY KEY,
+        job_id TEXT NOT NULL REFERENCES sync_jobs(id) ON DELETE CASCADE,
+        platform TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'queued',
+        started_at TIMESTAMPTZ,
+        completed_at TIMESTAMPTZ,
+        error_message TEXT,
+        UNIQUE(job_id, platform)
+      );
+    `
   }
 ];

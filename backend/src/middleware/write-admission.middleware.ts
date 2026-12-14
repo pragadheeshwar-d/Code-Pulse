@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { getDb } from '../db/database.js';
 import { requireWriteAuthorityIfConfigured } from '../db/ownership.js';
 import { validateExternalOwnershipAuthority } from '../db/ownership-authority.js';
+import { isPrimaryWriteEnabled } from '../db/postgres-fencing.js';
 
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -20,7 +21,17 @@ export async function writeAdmissionMiddleware(req: Request, res: Response, next
     if (process.env.OWNERSHIP_AUTHORITY_URL) {
       await validateExternalOwnershipAuthority();
     }
-    requireWriteAuthorityIfConfigured(getDb());
+    const isSqliteTestFixture =
+      (process.env.VITEST === 'true' || process.env.NODE_ENV === 'test') &&
+      Boolean(process.env.DATABASE_PATH) &&
+      process.env.DB_DIALECT !== 'postgres';
+    if (!isSqliteTestFixture && (process.env.DATABASE_URL || process.env.DB_DIALECT === 'postgres')) {
+      if (!isPrimaryWriteEnabled()) {
+        throw new Error('WRITE_AUTHORITY_UNAVAILABLE');
+      }
+    } else {
+      requireWriteAuthorityIfConfigured(getDb());
+    }
     next();
   } catch (error: any) {
     const msg = error?.message;
