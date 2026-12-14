@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { getDb } from '../db/database.js';
+import { withAuthoritativeTransaction } from '../db/postgres-fencing.js';
 import {
   computeLeaderboardScores,
   getPeriodKeys,
@@ -144,8 +145,24 @@ export class LeaderboardService {
    * Computes and persists leaderboard_scores for a single user from verified
    * platform accounts and snapshots.
    */
-  recalculateUserScore(userId: string): void {
+  async recalculateUserScore(userId: string): Promise<void> {
     const db = getDb();
+    await withAuthoritativeTransaction(
+      {
+        operationType: 'update',
+        entityType: 'leaderboard-score',
+        entityId: userId,
+        payload: { userId, action: 'recalculate-score' },
+        schemaVersion: 1
+      },
+      async (client) => {
+        await client.query(`UPDATE leaderboard_scores SET updated_at = NOW() WHERE user_id = $1`, [userId]);
+      },
+      () => this.recalculateUserScoreInTransaction(db, userId)
+    );
+  }
+
+  private recalculateUserScoreInTransaction(db: ReturnType<typeof getDb>, userId: string): void {
     const now = new Date();
     const nowIso = now.toISOString();
     const periodKeys = getPeriodKeys(now);
@@ -310,32 +327,17 @@ export class LeaderboardService {
    * Recomputes all active users' scores and updates daily/monthly/all_time
    * ranking snapshots. Intended for background jobs & explicit refreshes.
    */
-  recalculateAll(): { usersProcessed: number; calculatedAt: string } {
+  async recalculateAll(): Promise<{ usersProcessed: number; calculatedAt: string }> {
     const db = getDb();
     const users = db.prepare(`
       SELECT id FROM users WHERE COALESCE(status, 'active') = 'active'
     `).all() as Array<{ id: string }>;
 
-    for (const u of users) {
-      this.recalculateUserScore(u.id);
-    }
-
     const now = new Date();
     const nowIso = now.toISOString();
     const keys = getPeriodKeys(now);
 
-    const ranked = db.prepare(`
-      SELECT ls.user_id, ls.overall_score, ls.verified_problems_count
-      FROM leaderboard_scores ls
-      JOIN users u ON u.id = ls.user_id
-      LEFT JOIN leaderboard_preferences lp ON lp.user_id = ls.user_id
-      WHERE COALESCE(u.status, 'active') = 'active'
-        AND COALESCE(u.is_public, 1) = 1
-        AND COALESCE(lp.visibility, 'public') = 'public'
-        AND COALESCE(lp.show_in_global, 1) = 1
-        AND ls.verified_problems_count > 0
-      ORDER BY ls.overall_score DESC, ls.verified_problems_count DESC, ls.contest_score DESC, ls.current_streak DESC, u.created_at ASC
-    `).all() as Array<{ user_id: string; overall_score: number; verified_problems_count: number }>;
+    let ranked: Array<{ user_id: string; overall_score: number; verified_problems_count: number }> = [];
 
     const recordSnapshotBatch = (periodType: 'daily' | 'monthly' | 'all_time', periodKey: string) => {
       const priorRows = db.prepare(`
@@ -379,9 +381,33 @@ export class LeaderboardService {
       });
     };
 
-    recordSnapshotBatch('daily', keys.daily);
-    recordSnapshotBatch('monthly', keys.monthly);
-    recordSnapshotBatch('all_time', keys.all_time);
+    await withAuthoritativeTransaction(
+      {
+        operationType: 'custom',
+        entityType: 'leaderboard-recalculation',
+        entityId: `${keys.daily}:${keys.monthly}:${keys.all_time}`,
+        payload: { action: 'recalculate-all', usersProcessed: users.length, periodKeys: keys },
+        schemaVersion: 1
+      },
+      async (_client) => {},
+      () => {
+      for (const u of users) this.recalculateUserScoreInTransaction(db, u.id);
+      ranked = db.prepare(`
+        SELECT ls.user_id, ls.overall_score, ls.verified_problems_count
+        FROM leaderboard_scores ls
+        JOIN users u ON u.id = ls.user_id
+        LEFT JOIN leaderboard_preferences lp ON lp.user_id = ls.user_id
+        WHERE COALESCE(u.status, 'active') = 'active'
+          AND COALESCE(u.is_public, 1) = 1
+          AND COALESCE(lp.visibility, 'public') = 'public'
+          AND COALESCE(lp.show_in_global, 1) = 1
+          AND ls.verified_problems_count > 0
+        ORDER BY ls.overall_score DESC, ls.verified_problems_count DESC, ls.contest_score DESC, ls.current_streak DESC, u.created_at ASC
+      `).all() as Array<{ user_id: string; overall_score: number; verified_problems_count: number }>;
+      recordSnapshotBatch('daily', keys.daily);
+      recordSnapshotBatch('monthly', keys.monthly);
+      recordSnapshotBatch('all_time', keys.all_time);
+    });
 
     this.invalidateCache();
     return { usersProcessed: users.length, calculatedAt: nowIso };
@@ -978,7 +1004,7 @@ export class LeaderboardService {
     };
   }
 
-  followDeveloper(followerUserId: string, handle: string): { followed: boolean; username: string } {
+  async followDeveloper(followerUserId: string, handle: string): Promise<{ followed: boolean; username: string }> {
     const target = this.findUserByHandle(handle);
     if (!target) {
       throw new Error('Developer not found.');
@@ -991,11 +1017,29 @@ export class LeaderboardService {
     }
 
     const db = getDb();
-    db.prepare(`
-      INSERT INTO leaderboard_follows (id, follower_user_id, followed_user_id, created_at)
-      VALUES (?, ?, ?, ?)
-      ON CONFLICT(follower_user_id, followed_user_id) DO NOTHING
-    `).run(crypto.randomUUID(), followerUserId, target.id, new Date().toISOString());
+    const followId = crypto.randomUUID();
+    const now = new Date().toISOString();
+    await withAuthoritativeTransaction(
+      {
+        operationType: 'insert',
+        entityType: 'leaderboard-follow',
+        entityId: `${followerUserId}:${target.id}`,
+        payload: { followerUserId, followedUserId: target.id, action: 'follow' },
+        schemaVersion: 1
+      },
+      async (client) => {
+        await client.query(
+          `INSERT INTO leaderboard_follows (id, follower_id, following_id, created_at)
+           VALUES ($1, $2, $3, $4) ON CONFLICT (follower_id, following_id) DO NOTHING`,
+          [followId, followerUserId, target.id, now]
+        );
+      },
+      () => db.prepare(`
+        INSERT INTO leaderboard_follows (id, follower_user_id, followed_user_id, created_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(follower_user_id, followed_user_id) DO NOTHING
+      `).run(followId, followerUserId, target.id, now)
+    );
 
     this.invalidateCache();
     return {
@@ -1004,19 +1048,34 @@ export class LeaderboardService {
     };
   }
 
-  unfollowDeveloper(followerUserId: string, handle: string): { followed: boolean } {
+  async unfollowDeveloper(followerUserId: string, handle: string): Promise<{ followed: boolean }> {
     const target = this.findUserByHandle(handle);
     if (!target) return { followed: false };
 
     const db = getDb();
-    db.prepare('DELETE FROM leaderboard_follows WHERE follower_user_id = ? AND followed_user_id = ?')
-      .run(followerUserId, target.id);
+    await withAuthoritativeTransaction(
+      {
+        operationType: 'delete',
+        entityType: 'leaderboard-follow',
+        entityId: `${followerUserId}:${target.id}`,
+        payload: { followerUserId, followedUserId: target.id, action: 'unfollow' },
+        schemaVersion: 1
+      },
+      async (client) => {
+        await client.query('DELETE FROM leaderboard_follows WHERE follower_id = $1 AND following_id = $2', [
+          followerUserId,
+          target.id
+        ]);
+      },
+      () => db.prepare('DELETE FROM leaderboard_follows WHERE follower_user_id = ? AND followed_user_id = ?')
+        .run(followerUserId, target.id)
+    );
 
     this.invalidateCache();
     return { followed: false };
   }
 
-  updatePreferences(
+  async updatePreferences(
     userId: string,
     updates: {
       country?: string | null;
@@ -1030,6 +1089,22 @@ export class LeaderboardService {
     const db = getDb();
     const now = new Date().toISOString();
 
+    await withAuthoritativeTransaction(
+      {
+        operationType: 'update',
+        entityType: 'leaderboard-preferences',
+        entityId: userId,
+        payload: { userId, fields: Object.keys(updates) },
+        schemaVersion: 1
+      },
+      async (client) => {
+        await client.query(
+          `INSERT INTO leaderboard_preferences (id, user_id, is_opted_in, updated_at)
+           VALUES ($1, $2, 1, $3) ON CONFLICT (user_id) DO UPDATE SET updated_at = EXCLUDED.updated_at`,
+          [`lbpref_${userId}`, userId, now]
+        );
+      },
+      () => {
     if (updates.country !== undefined || updates.college !== undefined || updates.username !== undefined || updates.visibility !== undefined) {
       const current = db.prepare('SELECT country, college, username, is_public FROM users WHERE id = ?').get(userId) as any;
       const nextCountry = updates.country !== undefined ? (updates.country?.trim() || null) : current?.country ?? null;
@@ -1057,6 +1132,7 @@ export class LeaderboardService {
         show_in_college = excluded.show_in_college,
         updated_at = excluded.updated_at
     `).run(userId, visibility, showInGlobal, showInCollege, now);
+    });
 
     this.invalidateCache();
     return this.getMyRanking(userId);

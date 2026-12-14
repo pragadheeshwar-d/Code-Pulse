@@ -97,6 +97,71 @@ export const Header: React.FC<HeaderProps> = ({
           title: '#CodePulseCard',
           subtitle: 'Export and share your liquid-glass developer profile card'
         };
+      case 'assignments':
+        return {
+          title: 'Assignments',
+          subtitle: 'Institutional coding challenges assigned by your Professors'
+        };
+      case 'campus-dashboard':
+        return {
+          title: 'Campus Workspace',
+          subtitle: 'Your enrolled institution, batch membership, and academic progress'
+        };
+      case 'campus-leaderboard':
+        return {
+          title: 'Campus Leaderboard',
+          subtitle: 'Verified institutional rankings scoped to your college'
+        };
+      case 'admin-health':
+        return {
+          title: 'System Health & Catalog',
+          subtitle: 'Platform problem catalog synchronization, logs, and system metrics'
+        };
+      case 'prof-overview':
+        return {
+          title: 'Professor Overview',
+          subtitle: 'Institutional student coding velocity, cohorts, and assignment progress'
+        };
+      case 'prof-students':
+        return {
+          title: 'Student Management',
+          subtitle: 'Search, filter, and inspect student coding profiles & streaks'
+        };
+      case 'prof-batches':
+        return {
+          title: 'Batch Management',
+          subtitle: 'Organize students into cohorts and compare batch performance'
+        };
+      case 'prof-assignments':
+        return {
+          title: 'Problem Assignment',
+          subtitle: 'Assign verified platform problems and track completion'
+        };
+      case 'prof-analytics':
+        return {
+          title: 'Performance Analytics',
+          subtitle: 'Institution, batch, and student coding metrics'
+        };
+      case 'prof-leaderboard':
+        return {
+          title: 'Institution Leaderboard',
+          subtitle: 'Verified rankings across departments, batches, and assignments'
+        };
+      case 'prof-reports':
+        return {
+          title: 'Reports',
+          subtitle: 'Generate and export CSV or PDF institutional reports'
+        };
+      case 'prof-settings':
+        return {
+          title: 'Professor Settings',
+          subtitle: 'Manage your faculty profile and institutional affiliation'
+        };
+      case 'admin-institutions':
+        return {
+          title: 'Institutions & Roles',
+          subtitle: 'Super Admin control plane for institutions, professors, and audit logs'
+        };
       case 'dashboard':
       default:
         return {

@@ -41,6 +41,19 @@ const GitHubPage = lazy(() => import('./pages/GitHubPage').then(m => ({ default:
 const ProfilePage = lazy(() => import('./pages/ProfilePage').then(m => ({ default: m.ProfilePage })));
 const LeaderboardPage = lazy(() => import('./pages/LeaderboardPage').then(m => ({ default: m.LeaderboardPage })));
 const CodePulseCardPage = lazy(() => import('./pages/CodePulseCardPage').then(m => ({ default: m.CodePulseCardPage })));
+const StudentAssignmentsPage = lazy(() => import('./pages/StudentAssignmentsPage').then(m => ({ default: m.StudentAssignmentsPage })));
+const CampusDashboardPage = lazy(() => import('./pages/CampusDashboardPage').then(m => ({ default: m.CampusDashboardPage })));
+const CampusLeaderboardPage = lazy(() => import('./pages/CampusLeaderboardPage').then(m => ({ default: m.CampusLeaderboardPage })));
+const ProfessorOverviewPage = lazy(() => import('./pages/professor/ProfessorOverviewPage').then(m => ({ default: m.ProfessorOverviewPage })));
+const ProfessorStudentsPage = lazy(() => import('./pages/professor/ProfessorStudentsPage').then(m => ({ default: m.ProfessorStudentsPage })));
+const ProfessorBatchesPage = lazy(() => import('./pages/professor/ProfessorBatchesPage').then(m => ({ default: m.ProfessorBatchesPage })));
+const ProfessorAssignmentsPage = lazy(() => import('./pages/professor/ProfessorAssignmentsPage').then(m => ({ default: m.ProfessorAssignmentsPage })));
+const ProfessorAnalyticsPage = lazy(() => import('./pages/professor/ProfessorAnalyticsPage').then(m => ({ default: m.ProfessorAnalyticsPage })));
+const ProfessorLeaderboardPage = lazy(() => import('./pages/professor/ProfessorLeaderboardPage').then(m => ({ default: m.ProfessorLeaderboardPage })));
+const ProfessorReportsPage = lazy(() => import('./pages/professor/ProfessorReportsPage').then(m => ({ default: m.ProfessorReportsPage })));
+const ProfessorSettingsPage = lazy(() => import('./pages/professor/ProfessorSettingsPage').then(m => ({ default: m.ProfessorSettingsPage })));
+const AdminInstitutionsPage = lazy(() => import('./pages/admin/AdminInstitutionsPage').then(m => ({ default: m.AdminInstitutionsPage })));
+const AdminSystemHealthPage = lazy(() => import('./pages/admin/AdminSystemHealthPage').then(m => ({ default: m.AdminSystemHealthPage })));
 
 const PageSkeleton: React.FC = () => (
   <div className="space-y-4 animate-pulse">
@@ -76,6 +89,9 @@ const VALID_NAV_ITEMS: NavItem[] = [
   'dashboard',
   'platforms',
   'problems',
+  'assignments',
+  'campus-dashboard',
+  'campus-leaderboard',
   'analytics',
   'goals',
   'contests',
@@ -84,13 +100,26 @@ const VALID_NAV_ITEMS: NavItem[] = [
   'profile',
   'leaderboard',
   'card',
-  'settings'
+  'settings',
+  'prof-overview',
+  'prof-students',
+  'prof-batches',
+  'prof-assignments',
+  'prof-analytics',
+  'prof-leaderboard',
+  'prof-reports',
+  'prof-settings',
+  'admin-institutions',
+  'admin-health'
 ];
 
 const NAV_TO_PATH: Record<NavItem, string> = {
   dashboard: '/',
   platforms: '/platforms',
   problems: '/problems',
+  assignments: '/assignments',
+  'campus-dashboard': '/campus',
+  'campus-leaderboard': '/campus/leaderboard',
   analytics: '/analytics',
   goals: '/goals',
   contests: '/contests',
@@ -99,7 +128,17 @@ const NAV_TO_PATH: Record<NavItem, string> = {
   profile: '/profile',
   leaderboard: '/leaderboard',
   card: '/card',
-  settings: '/settings'
+  settings: '/settings',
+  'prof-overview': '/professor',
+  'prof-students': '/professor/students',
+  'prof-batches': '/professor/batches',
+  'prof-assignments': '/professor/assignments',
+  'prof-analytics': '/professor/analytics',
+  'prof-leaderboard': '/professor/leaderboard',
+  'prof-reports': '/professor/reports',
+  'prof-settings': '/professor/settings',
+  'admin-institutions': '/admin/institutions',
+  'admin-health': '/admin/health'
 };
 
 const parsePublicProfileRoute = (pathname?: string): { isPublicRoute: boolean; handle: string | null; isCard: boolean } => {
@@ -294,6 +333,46 @@ const MainAppContent: React.FC = () => {
       cancelled = true;
     };
   }, [authStatus, isViewingOtherPublicProfile, publicRoute.handle, publicChartPeriod, publicActivityPlatform]);
+
+  // Role-based landing & route guard
+  useEffect(() => {
+    if (authStatus !== 'authenticated' || !user) return;
+    const role = user.role || 'student';
+    if (role === 'professor') {
+      if (!currentTab.startsWith('prof-')) {
+        setCurrentTab('prof-overview');
+      }
+    } else if (role === 'super_admin') {
+      if (!currentTab.startsWith('admin-') && !currentTab.startsWith('prof-') && currentTab !== 'settings') {
+        setCurrentTab('admin-institutions');
+      }
+    } else {
+      const isCampusRoute = currentTab === 'assignments' || currentTab === 'campus-dashboard' || currentTab === 'campus-leaderboard';
+      if (currentTab.startsWith('prof-') || currentTab.startsWith('admin-') || (isCampusRoute && !user.institution?.id)) {
+        setCurrentTab('dashboard');
+      }
+    }
+  }, [authStatus, user, currentTab]);
+
+  // Handle ?invite=<token> once authenticated
+  useEffect(() => {
+    if (authStatus !== 'authenticated' || !user) return;
+    const params = new URLSearchParams(window.location.search);
+    const inviteToken = params.get('invite');
+    if (!inviteToken) return;
+    api.enrollment
+      .acceptInvite(inviteToken)
+      .then((res) => {
+        toastSuccess('Joined Institution', `Welcome to ${res.institution?.name || 'your campus'}!`);
+        params.delete('invite');
+        const nextUrl = window.location.pathname + (params.toString() ? `?${params.toString()}` : '');
+        window.history.replaceState({}, '', nextUrl);
+        window.location.reload();
+      })
+      .catch((err: any) => {
+        toastError('Invitation Notice', err?.message || 'Unable to accept campus invitation');
+      });
+  }, [authStatus, user]);
 
   // Syncing & UI loading state
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
@@ -949,7 +1028,13 @@ const MainAppContent: React.FC = () => {
         />
 
         {/* Main Content Column: Independently scrollable right side */}
-        <div className="min-w-0 w-full flex flex-col flex-1 h-full overflow-y-auto overflow-x-hidden">
+        <div
+          className={`min-w-0 w-full flex flex-col flex-1 h-full overflow-y-auto overflow-x-hidden ${
+            currentTab.startsWith('prof-') || currentTab.startsWith('admin-')
+              ? 'bg-[#F4F7FB] text-slate-900'
+              : ''
+          }`}
+        >
           {/* Top Header: Sticky compact on mobile */}
           <Header
             user={user}
@@ -1200,6 +1285,58 @@ const MainAppContent: React.FC = () => {
                   }}
                   onConnectPlatform={() => openConnectModal('leetcode')}
                 />
+              )}
+
+              {currentTab === 'assignments' && Boolean(user?.institution?.id) && (
+                <StudentAssignmentsPage />
+              )}
+
+              {currentTab === 'campus-dashboard' && Boolean(user?.institution?.id) && (
+                <CampusDashboardPage onNavigate={handleTabChange} />
+              )}
+
+              {currentTab === 'campus-leaderboard' && Boolean(user?.institution?.id) && (
+                <CampusLeaderboardPage />
+              )}
+
+              {currentTab === 'prof-overview' && (user?.role === 'professor' || user?.role === 'super_admin') && (
+                <ProfessorOverviewPage onNavigate={handleTabChange} />
+              )}
+
+              {currentTab === 'prof-students' && (user?.role === 'professor' || user?.role === 'super_admin') && (
+                <ProfessorStudentsPage />
+              )}
+
+              {currentTab === 'prof-batches' && (user?.role === 'professor' || user?.role === 'super_admin') && (
+                <ProfessorBatchesPage />
+              )}
+
+              {currentTab === 'prof-assignments' && (user?.role === 'professor' || user?.role === 'super_admin') && (
+                <ProfessorAssignmentsPage />
+              )}
+
+              {currentTab === 'prof-analytics' && (user?.role === 'professor' || user?.role === 'super_admin') && (
+                <ProfessorAnalyticsPage />
+              )}
+
+              {currentTab === 'prof-leaderboard' && (user?.role === 'professor' || user?.role === 'super_admin') && (
+                <ProfessorLeaderboardPage />
+              )}
+
+              {currentTab === 'prof-reports' && (user?.role === 'professor' || user?.role === 'super_admin') && (
+                <ProfessorReportsPage />
+              )}
+
+              {currentTab === 'prof-settings' && (user?.role === 'professor' || user?.role === 'super_admin') && (
+                <ProfessorSettingsPage />
+              )}
+
+              {currentTab === 'admin-institutions' && user?.role === 'super_admin' && (
+                <AdminInstitutionsPage />
+              )}
+
+              {currentTab === 'admin-health' && user?.role === 'super_admin' && (
+                <AdminSystemHealthPage />
               )}
 
               {currentTab === 'settings' && (

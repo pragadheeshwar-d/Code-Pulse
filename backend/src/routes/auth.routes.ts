@@ -5,6 +5,7 @@ import { z } from 'zod';
 import crypto from 'crypto';
 import { getDb } from '../db/database.js';
 import { AuthenticatedRequest, JWT_SECRET, requireAuth, resolveAuth } from '../middleware/auth.middleware.js';
+import { withAuthoritativeTransaction } from '../db/postgres-fencing.js';
 
 const router = Router();
 const jsonParser = express.json({ limit: '1mb' });
@@ -40,22 +41,48 @@ router.post('/register', jsonParser, async (req: AuthenticatedRequest, res: Resp
     const userId = `usr_${crypto.randomBytes(8).toString('hex')}`;
     const now = new Date().toISOString();
 
-    db.prepare(`
-      INSERT INTO users (id, name, email, password_hash, headline, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(userId, validated.name, validated.email, passwordHash, validated.headline || '', now, now);
+    await withAuthoritativeTransaction(
+      {
+        operationType: 'insert',
+        entityType: 'user-registration',
+        entityId: userId,
+        payload: { userId, email: validated.email, name: validated.name },
+        schemaVersion: 1
+      },
+      async (client) => {
+        await client.query(
+          `INSERT INTO users (id, name, email, password_hash, headline, created_at, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [userId, validated.name, validated.email, passwordHash, validated.headline || '', now, now]
+        );
+        await client.query(
+          `INSERT INTO "user" (id, name, email, "emailVerified", "createdAt", "updatedAt")
+           VALUES ($1, $2, $3, TRUE, $4, $5) ON CONFLICT DO NOTHING`,
+          [userId, validated.name, validated.email, now, now]
+        );
+        await client.query(
+          `INSERT INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at)
+           VALUES ($1, $2, '12h', 'dark', 1, $3) ON CONFLICT (user_id) DO NOTHING`,
+          [`set_${userId}`, userId, now]
+        );
+      },
+      () => {
+        db.prepare(`
+          INSERT INTO users (id, name, email, password_hash, headline, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+        `).run(userId, validated.name, validated.email, passwordHash, validated.headline || '', now, now);
 
-    try {
-      db.prepare(`
-        INSERT OR IGNORE INTO "user" (id, name, email, "emailVerified", createdAt, updatedAt)
-        VALUES (?, ?, ?, 1, ?, ?)
-      `).run(userId, validated.name, validated.email, now, now);
-    } catch {}
+        db.prepare(`
+          INSERT OR IGNORE INTO "user" (id, name, email, "emailVerified", createdAt, updatedAt)
+          VALUES (?, ?, ?, 1, ?, ?)
+        `).run(userId, validated.name, validated.email, now, now);
 
-    db.prepare(`
-      INSERT OR IGNORE INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at)
-      VALUES (?, ?, '12h', 'dark', 1, ?)
-    `).run(`set_${userId}`, userId, now);
+        db.prepare(`
+          INSERT OR IGNORE INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at)
+          VALUES (?, ?, '12h', 'dark', 1, ?)
+        `).run(`set_${userId}`, userId, now);
+      }
+    );
 
     const token = jwt.sign(
       { userId, email: validated.email, name: validated.name },
@@ -181,10 +208,26 @@ router.get('/me', requireAuth, async (req: AuthenticatedRequest, res: Response) 
     let settings = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId) as any;
     if (!settings) {
       const now = new Date().toISOString();
-      db.prepare(`
-        INSERT INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at)
-        VALUES (?, ?, '12h', 'dark', 1, ?)
-      `).run(`set_${userId}`, userId, now);
+      await withAuthoritativeTransaction(
+        {
+          operationType: 'insert',
+          entityType: 'user-settings-defaults',
+          entityId: userId,
+          payload: { userId, defaults: true },
+          schemaVersion: 1
+        },
+        async (client) => {
+          await client.query(
+            `INSERT INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at)
+             VALUES ($1, $2, '12h', 'dark', 1, $3) ON CONFLICT (user_id) DO NOTHING`,
+            [`set_${userId}`, userId, now]
+          );
+        },
+        () => db.prepare(`
+          INSERT INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at)
+          VALUES (?, ?, '12h', 'dark', 1, ?)
+        `).run(`set_${userId}`, userId, now)
+      );
       settings = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId);
     }
 

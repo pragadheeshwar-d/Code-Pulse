@@ -1,7 +1,10 @@
 import { getDb } from './database.js';
+import { initializeReplicationSchema } from './replication.js';
 
 export function initializeDatabase() {
   const db = getDb();
+
+  initializeReplicationSchema(db);
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (

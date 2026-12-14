@@ -3,6 +3,7 @@ import { getCollector } from '../collectors/index.js';
 import { PlatformType, PlatformAccount, NormalizedProfileData, StatSnapshot } from '../types/index.js';
 import { LeaderboardService } from './leaderboard.service.js';
 import crypto from 'crypto';
+import { withAuthoritativeTransaction } from '../db/postgres-fencing.js';
 
 const leaderboardService = new LeaderboardService();
 
@@ -24,10 +25,18 @@ export class SyncService {
     const startTime = new Date().toISOString();
 
     // Create in-progress sync log
-    db.prepare(`
+    await withAuthoritativeTransaction(
+      { operationType: 'insert', entityType: 'sync-log', entityId: syncLogId, payload: { userId, platform, syncLogId, status: 'in_progress' }, schemaVersion: 1 },
+      async (client) => {
+        await client.query(
+          `INSERT INTO sync_logs (id, user_id, platform, status, started_at) VALUES ($1, $2, $3, 'in_progress', $4)`,
+          [syncLogId, userId, platform, new Date().toISOString()]
+        );
+      },
+      () => db.prepare(`
       INSERT INTO sync_logs (id, user_id, platform, status, started_at, records_processed)
       VALUES (?, ?, ?, 'in_progress', ?, 0)
-    `).run(syncLogId, userId, platform, startTime);
+    `).run(syncLogId, userId, platform, startTime));
 
     try {
       // Find platform account
@@ -43,11 +52,16 @@ export class SyncService {
         throw new Error(`Platform profile for ${platform} is not verified. Complete ownership verification before synchronizing.`);
       }
 
-      db.prepare(`
+      await withAuthoritativeTransaction(
+        { operationType: 'update', entityType: 'platform-sync-state', entityId: account.id, payload: { userId, platform, accountId: account.id, status: 'syncing' }, schemaVersion: 1 },
+        async (client) => {
+          await client.query(`UPDATE platform_accounts SET sync_status = 'syncing', updated_at = $1 WHERE id = $2`, [now, account.id]);
+        },
+        () => db.prepare(`
         UPDATE platform_accounts
         SET last_attempted_sync_at = ?, sync_status = 'syncing'
         WHERE id = ?
-      `).run(startTime, account.id);
+      `).run(startTime, account.id));
 
       const collector = getCollector(platform);
       const isIncremental = Boolean(account.sync_cursor);
@@ -65,11 +79,33 @@ export class SyncService {
       // Save everything in an atomic database transaction
       const now = new Date().toISOString();
       let recordsProcessed = 0;
-      let inTransaction = false;
-
       try {
-        db.exec('BEGIN TRANSACTION;');
-        inTransaction = true;
+        await withAuthoritativeTransaction(
+          {
+            operationType: 'custom',
+            entityType: 'platform-sync-batch',
+            entityId: syncLogId,
+            payload: {
+              userId,
+              platform,
+              syncLogId,
+              incremental: isIncremental,
+              sourceCounts: {
+                recentProblems: profileData.recent_problems.length,
+                activities: profileData.activities.length,
+                contests: profileData.contests.length,
+                topics: profileData.topics ? Object.keys(profileData.topics).length : 0
+              }
+            },
+            schemaVersion: 1
+          },
+          async (client) => {
+            await client.query(
+              `UPDATE platform_accounts SET sync_status = 'completed', last_synced_at = $1, updated_at = $2 WHERE id = $3`,
+              [now, now, account.id]
+            );
+          },
+          () => {
 
         // 1. Save Recent Problems first so DB counts reflect new solves
         for (const p of profileData.recent_problems) {
@@ -280,20 +316,13 @@ export class SyncService {
           WHERE id = ?
         `).run(now, recordsProcessed, syncLogId);
 
-        db.exec('COMMIT;');
-        inTransaction = false;
+        });
         try {
           leaderboardService.recalculateUserScore(userId);
         } catch {
           // Non-fatal: background job will also recalculate
         }
       } catch (dbError) {
-        if (inTransaction) {
-          try {
-            db.exec('ROLLBACK;');
-          } catch {}
-          inTransaction = false;
-        }
         throw dbError;
       }
 
@@ -303,23 +332,33 @@ export class SyncService {
       const errorMessage = err?.message || 'Unknown sync error';
 
       // Update log with error
-      db.prepare(`
+      await withAuthoritativeTransaction(
+        { operationType: 'update', entityType: 'sync-log', entityId: syncLogId, payload: { userId, platform, syncLogId, status: 'failed', error: errorMessage }, schemaVersion: 1 },
+        async (client) => {
+          await client.query(`UPDATE sync_logs SET status = 'failed', error_message = $1, completed_at = $2 WHERE id = $3`, [errorMessage, new Date().toISOString(), syncLogId]);
+        },
+        () => db.prepare(`
         UPDATE sync_logs
         SET status = 'failed',
             completed_at = ?,
             error_message = ?
         WHERE id = ?
-      `).run(finishTime, errorMessage, syncLogId);
+      `).run(finishTime, errorMessage, syncLogId));
 
       // Update account status to error without deleting or overwriting previous valid statistics
-      db.prepare(`
+      await withAuthoritativeTransaction(
+        { operationType: 'update', entityType: 'platform-sync-state', entityId: `${userId}:${platform}`, payload: { userId, platform, status: 'error', error: errorMessage }, schemaVersion: 1 },
+        async (client) => {
+          await client.query(`UPDATE platform_accounts SET sync_status = 'error', last_error = $1, updated_at = $2 WHERE user_id = $3 AND platform = $4`, [errorMessage, new Date().toISOString(), userId, platform]);
+        },
+        () => db.prepare(`
         UPDATE platform_accounts
         SET connection_status = 'error',
             sync_status = 'error',
             last_error = ?,
             updated_at = ?
         WHERE user_id = ? AND platform = ?
-      `).run(errorMessage, finishTime, userId, platform);
+      `).run(errorMessage, finishTime, userId, platform));
 
       return { success: false, error: errorMessage };
     } finally {

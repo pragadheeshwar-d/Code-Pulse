@@ -7,6 +7,8 @@ import apiRoutes from './routes/api';
 import domainRoutes from './routes/domain';
 import { SyncService } from './services/sync';
 import { WorkerLeaderboardService } from './services/leaderboard';
+import { CatalogSyncService, CatalogPlatform } from './services/catalogSync';
+import { PracticeService } from './services/practice';
 
 const app = new Hono<AppEnv>();
 
@@ -87,6 +89,32 @@ export default {
         await new WorkerLeaderboardService(db).recalculateAll();
       } catch (e) {
         console.error('[AutoSync] Leaderboard recalculateAll failed:', e);
+      }
+
+      // Scheduled problem catalog sync with per-platform failure isolation
+      try {
+        await new PracticeService(db).ensureCatalogSeeded();
+        const catalogSync = new CatalogSyncService(db);
+        const platforms: CatalogPlatform[] = ['leetcode', 'codeforces', 'codechef', 'geeksforgeeks'];
+        for (const plat of platforms) {
+          const startedAt = new Date().toISOString();
+          try {
+            const rawResult = await catalogSync.syncPlatform(plat);
+            const res = Array.isArray(rawResult) ? rawResult[0] : rawResult;
+            await db.prepare(
+              `INSERT INTO catalog_sync_logs (id, platform, sync_mode, status, problems_upserted, pages_processed, failed_pages, started_at, completed_at)
+               VALUES (?, ?, 'scheduled', ?, ?, ?, 0, ?, ?)`
+            ).bind(`cslog_${crypto.randomUUID()}`, plat, res?.status || 'completed', res?.upserted || 0, res?.pagesProcessed || 0, startedAt, new Date().toISOString()).run().catch(() => {});
+          } catch (platErr: any) {
+            console.error(`[AutoSync] Catalog sync failed for ${plat}:`, platErr);
+            await db.prepare(
+              `INSERT INTO catalog_sync_logs (id, platform, sync_mode, status, problems_upserted, pages_processed, failed_pages, started_at, completed_at, error_message)
+               VALUES (?, ?, 'scheduled', 'failed', 0, 0, 1, ?, ?, ?)`
+            ).bind(`cslog_${crypto.randomUUID()}`, plat, startedAt, new Date().toISOString(), String(platErr?.message || platErr)).run().catch(() => {});
+          }
+        }
+      } catch (e) {
+        console.error('[AutoSync] Catalog sync initialization failed:', e);
       }
     } catch (e) {
       console.error('[AutoSync] Failed to fetch users:', e);

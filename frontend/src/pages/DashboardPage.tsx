@@ -7,7 +7,6 @@ import {
   Target,
   ArrowRight,
   Plus,
-  Sparkles,
   CheckCircle2,
   TrendingUp
 } from 'lucide-react';
@@ -34,7 +33,7 @@ interface DashboardPageProps {
   period: string;
   onPeriodChange: (period: string) => void;
   recentProblems: RecentProblem[];
-  insights: string[];
+  insights?: string[];
   goals?: Goal[];
   loginStreak?: LoginStreakState;
   onCelebrateStreak?: () => void;
@@ -56,7 +55,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   period,
   onPeriodChange,
   recentProblems,
-  insights,
   goals = [],
   loginStreak,
   onCelebrateStreak,
@@ -237,28 +235,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         </div>
       </div>
 
-      {/* 5. Performance Insights Snapshot */}
-      {insights.length > 0 && (
-        <div className="glass-panel p-4 sm:p-5 rounded-2xl">
-          <div className="flex items-center gap-2 mb-3">
-            <Sparkles className="w-4 h-4 text-[var(--accent)]" />
-            <h4 className="text-xs font-mono font-semibold uppercase tracking-wider text-[var(--text)]">
-              Performance Snapshot
-            </h4>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            {insights.map((ins, i) => (
-              <div
-                key={i}
-                className="p-3 rounded-xl bg-white/[0.04] border border-white/10 text-xs text-[var(--text)]/90 flex items-start gap-2.5 hover:border-[#00F0FF]/30 transition-colors"
-              >
-                <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shadow-[0_0_8px_#00F0FF] mt-1.5 shrink-0" />
-                <span className="leading-relaxed">{ins}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
     </div>
   );
 };

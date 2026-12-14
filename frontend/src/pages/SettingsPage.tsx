@@ -46,6 +46,7 @@ import {
 import { api } from '../services/api';
 import { CreativeToggle } from '../components/CreativeToggle';
 import { PhotoCropModal } from '../components/PhotoCropModal';
+import { JoinCampusCard } from '../components/JoinCampusCard';
 import { useTheme } from '../utils/theme';
 import { getStoredAvatar, setStoredAvatar, clearStoredAvatar } from '../utils/avatarStorage';
 
@@ -171,7 +172,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onLogout,
   onOpenPublicProfile
 }) => {
+  const isSuperAdmin = user?.role === 'super_admin';
+
   const [activeSection, setActiveSection] = useState<SettingsSectionId>(() => {
+    if (user?.role === 'super_admin') return 'account';
     try {
       const p = new URLSearchParams(window.location.search).get('section') as SettingsSectionId | null;
       const valid: SettingsSectionId[] = [
@@ -189,6 +193,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       return 'personal';
     }
   });
+
+  useEffect(() => {
+    if (isSuperAdmin && activeSection !== 'account' && activeSection !== 'security') {
+      setActiveSection('account');
+    }
+  }, [isSuperAdmin, activeSection]);
 
   const [loadingAll, setLoadingAll] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -977,7 +987,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     }
   };
 
-  const NAV_SECTIONS: Array<{ id: SettingsSectionId; label: string; icon: React.FC<{ className?: string }> }> = [
+  const ALL_NAV_SECTIONS: Array<{ id: SettingsSectionId; label: string; icon: React.FC<{ className?: string }> }> = [
     { id: 'personal', label: 'Personal Information', icon: User },
     { id: 'professional', label: 'Professional Information', icon: Briefcase },
     { id: 'education', label: 'Education', icon: GraduationCap },
@@ -987,6 +997,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     { id: 'security', label: 'Security', icon: Shield },
     { id: 'data', label: 'Data & Privacy', icon: Database }
   ];
+
+  const NAV_SECTIONS = isSuperAdmin
+    ? ALL_NAV_SECTIONS.filter(s => s.id === 'account' || s.id === 'security')
+    : ALL_NAV_SECTIONS;
 
   const renderFeedback = (msg: { type: 'ok' | 'err'; text: string } | null) => {
     if (!msg) return <span />;
@@ -1717,9 +1731,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 </div>
               )}
 
-              {/* 5. ACCOUNT & EMAIL */}
+              {/* 5. ACCOUNT & EMAIL + JOIN CAMPUS */}
               {activeSection === 'account' && (
-                <div className="glass-panel p-5 rounded-2xl space-y-5">
+                <div className="space-y-5">
+                  {!isSuperAdmin && <JoinCampusCard onMembershipChanged={() => window.location.reload()} />}
+                  <div className="glass-panel p-5 rounded-2xl space-y-5">
                   <div className="flex items-center gap-2 pb-3 border-b border-[var(--border)]">
                     <Mail className="w-4 h-4 text-[var(--accent)]" />
                     <h2 className="font-bold text-sm text-[var(--text)]">Account &amp; Email</h2>
@@ -1800,6 +1816,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                       </div>
                     </form>
                   )}
+                  </div>
                 </div>
               )}
 

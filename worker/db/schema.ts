@@ -1,5 +1,39 @@
 export async function initializeDatabase(db: D1Database): Promise<void> {
   const statements: string[] = [
+    // Replication and ownership metadata. Runtime mutations use worker/db/replication.ts.
+    `CREATE TABLE IF NOT EXISTS replication_outbox (
+      sequence_number INTEGER PRIMARY KEY AUTOINCREMENT,
+      transaction_id TEXT NOT NULL UNIQUE,
+      source_node_id TEXT NOT NULL,
+      target_node_id TEXT NOT NULL,
+      leadership_epoch INTEGER NOT NULL,
+      fencing_token_hash TEXT NOT NULL,
+      operation_type TEXT NOT NULL,
+      entity_type TEXT NOT NULL,
+      entity_id TEXT NOT NULL,
+      payload TEXT NOT NULL,
+      payload_checksum TEXT NOT NULL,
+      schema_version INTEGER NOT NULL,
+      created_at TEXT NOT NULL,
+      replication_status TEXT NOT NULL DEFAULT 'pending'
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_d1_replication_pending ON replication_outbox(replication_status, sequence_number)`,
+    `CREATE TABLE IF NOT EXISTS replication_state (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      applied_sequence INTEGER NOT NULL DEFAULT 0,
+      schema_version INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT NOT NULL
+    )`,
+    `INSERT OR IGNORE INTO replication_state (id, updated_at) VALUES (1, datetime('now'))`,
+    `CREATE TABLE IF NOT EXISTS ownership_state (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      holder_node_id TEXT,
+      leadership_epoch INTEGER NOT NULL DEFAULT 0,
+      fencing_token_hash TEXT,
+      lease_expires_at INTEGER,
+      updated_at TEXT NOT NULL
+    )`,
+    `INSERT OR IGNORE INTO ownership_state (id, updated_at) VALUES (1, datetime('now'))`,
     // 1. Users
     `CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
@@ -614,6 +648,285 @@ export async function initializeDatabase(db: D1Database): Promise<void> {
     `CREATE INDEX IF NOT EXISTS idx_email_change_token ON email_change_requests(token_hash)`
   ];
   for (const stmt of leaderboardStatements) {
+    try {
+      await db.prepare(stmt).run();
+    } catch {}
+  }
+
+  // 15. Professor Role & Institutional Management Tables
+  const institutionalAlterStatements = [
+    "ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'student'",
+    'ALTER TABLE users ADD COLUMN register_number TEXT',
+    'ALTER TABLE users ADD COLUMN department TEXT',
+    'ALTER TABLE users ADD COLUMN academic_year TEXT',
+    'ALTER TABLE users ADD COLUMN section TEXT',
+    'ALTER TABLE users ADD COLUMN last_active_at TEXT'
+  ];
+  for (const stmt of institutionalAlterStatements) {
+    try {
+      await db.prepare(stmt).run();
+    } catch {}
+  }
+
+  const institutionalStatements: string[] = [
+    `CREATE INDEX IF NOT EXISTS idx_users_role ON users(role)`,
+    `CREATE INDEX IF NOT EXISTS idx_users_register_number ON users(register_number)`,
+    `CREATE TABLE IF NOT EXISTS institutions (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      code TEXT UNIQUE NOT NULL,
+      domain TEXT,
+      city TEXT,
+      state TEXT,
+      country TEXT,
+      status TEXT NOT NULL DEFAULT 'active',
+      created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_institutions_status ON institutions(status)`,
+    `CREATE INDEX IF NOT EXISTS idx_institutions_code ON institutions(code)`,
+    `CREATE TABLE IF NOT EXISTS institution_members (
+      id TEXT PRIMARY KEY,
+      institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      role TEXT NOT NULL DEFAULT 'student',
+      status TEXT NOT NULL DEFAULT 'active',
+      joined_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(institution_id, user_id)
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_inst_members_inst_role_status ON institution_members(institution_id, role, status)`,
+    `CREATE INDEX IF NOT EXISTS idx_inst_members_user ON institution_members(user_id)`,
+    `CREATE TABLE IF NOT EXISTS professor_profiles (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+      institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+      employee_id TEXT,
+      department TEXT,
+      designation TEXT,
+      phone TEXT,
+      bio TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_professor_profiles_inst ON professor_profiles(institution_id)`,
+    `CREATE TABLE IF NOT EXISTS batches (
+      id TEXT PRIMARY KEY,
+      institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      department TEXT NOT NULL,
+      academic_year TEXT NOT NULL,
+      section TEXT,
+      description TEXT,
+      status TEXT NOT NULL DEFAULT 'active',
+      created_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(institution_id, name)
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_batches_inst_status ON batches(institution_id, status)`,
+    `CREATE INDEX IF NOT EXISTS idx_batches_dept_year ON batches(institution_id, department, academic_year)`,
+    `CREATE TABLE IF NOT EXISTS batch_students (
+      id TEXT PRIMARY KEY,
+      batch_id TEXT NOT NULL REFERENCES batches(id) ON DELETE CASCADE,
+      institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+      student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      added_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+      added_at TEXT NOT NULL,
+      UNIQUE(batch_id, student_id)
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_batch_students_batch ON batch_students(batch_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_batch_students_student ON batch_students(student_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_batch_students_inst ON batch_students(institution_id)`,
+    `CREATE TABLE IF NOT EXISTS assignments (
+      id TEXT PRIMARY KEY,
+      institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+      created_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      description TEXT,
+      instructions TEXT,
+      platform TEXT NOT NULL,
+      difficulty TEXT,
+      is_mandatory INTEGER NOT NULL DEFAULT 1,
+      status TEXT NOT NULL DEFAULT 'draft',
+      start_date TEXT NOT NULL,
+      due_date TEXT NOT NULL,
+      published_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_assignments_inst_status ON assignments(institution_id, status, due_date)`,
+    `CREATE INDEX IF NOT EXISTS idx_assignments_creator ON assignments(created_by)`,
+    `CREATE TABLE IF NOT EXISTS assignment_problems (
+      id TEXT PRIMARY KEY,
+      assignment_id TEXT NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+      platform TEXT NOT NULL,
+      external_problem_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      url TEXT,
+      difficulty TEXT NOT NULL,
+      topic TEXT,
+      practice_problem_id TEXT REFERENCES practice_problems(id) ON DELETE SET NULL,
+      catalog_problem_id TEXT REFERENCES problems(id) ON DELETE SET NULL,
+      order_index INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      UNIQUE(assignment_id, platform, external_problem_id)
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_assignment_problems_assignment ON assignment_problems(assignment_id, order_index)`,
+    `CREATE TABLE IF NOT EXISTS assignment_targets (
+      id TEXT PRIMARY KEY,
+      assignment_id TEXT NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+      target_type TEXT NOT NULL,
+      batch_id TEXT REFERENCES batches(id) ON DELETE CASCADE,
+      student_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_assignment_targets_assignment ON assignment_targets(assignment_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_assignment_targets_batch ON assignment_targets(batch_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_assignment_targets_student ON assignment_targets(student_id)`,
+    `CREATE TABLE IF NOT EXISTS assignment_progress (
+      id TEXT PRIMARY KEY,
+      assignment_id TEXT NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+      student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      status TEXT NOT NULL DEFAULT 'not_started',
+      solved_problems_count INTEGER NOT NULL DEFAULT 0,
+      total_problems_count INTEGER NOT NULL DEFAULT 0,
+      solved_problem_ids TEXT,
+      started_at TEXT,
+      completed_at TEXT,
+      last_verified_at TEXT,
+      updated_at TEXT NOT NULL,
+      UNIQUE(assignment_id, student_id)
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_assignment_progress_assignment ON assignment_progress(assignment_id, status)`,
+    `CREATE INDEX IF NOT EXISTS idx_assignment_progress_student ON assignment_progress(student_id, status)`,
+    `CREATE TABLE IF NOT EXISTS audit_logs (
+      id TEXT PRIMARY KEY,
+      actor_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      actor_role TEXT NOT NULL,
+      institution_id TEXT REFERENCES institutions(id) ON DELETE SET NULL,
+      action TEXT NOT NULL,
+      target_type TEXT,
+      target_id TEXT,
+      details TEXT,
+      created_at TEXT NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_audit_logs_inst_created ON audit_logs(institution_id, created_at DESC)`,
+    `CREATE INDEX IF NOT EXISTS idx_audit_logs_actor ON audit_logs(actor_id, created_at DESC)`
+  ];
+  for (const stmt of institutionalStatements) {
+    try {
+      await db.prepare(stmt).run();
+    } catch {}
+  }
+
+  // 16. Institutional Enrollment, Invites, CSV Imports, Transfers & Rate Limits
+  const enrollmentAlterStatements = [
+    'ALTER TABLE institutions ADD COLUMN slug TEXT',
+    'ALTER TABLE institutions ADD COLUMN join_code_hash TEXT',
+    'ALTER TABLE institutions ADD COLUMN join_code_hint TEXT',
+    'ALTER TABLE institutions ADD COLUMN join_code_expires_at TEXT',
+    'ALTER TABLE institutions ADD COLUMN verified_email_domains TEXT',
+    "ALTER TABLE institutions ADD COLUMN enrollment_mode TEXT NOT NULL DEFAULT 'approval_required'",
+    'ALTER TABLE institutions ADD COLUMN enrollment_enabled INTEGER NOT NULL DEFAULT 1',
+    'ALTER TABLE institution_members ADD COLUMN register_number TEXT',
+    'ALTER TABLE institution_members ADD COLUMN department TEXT',
+    'ALTER TABLE institution_members ADD COLUMN academic_year TEXT',
+    'ALTER TABLE institution_members ADD COLUMN section TEXT',
+    'ALTER TABLE institution_members ADD COLUMN left_at TEXT'
+  ];
+  for (const stmt of enrollmentAlterStatements) {
+    try {
+      await db.prepare(stmt).run();
+    } catch {}
+  }
+
+  const enrollmentStatements: string[] = [
+    `CREATE INDEX IF NOT EXISTS idx_institutions_join_code_hash ON institutions(join_code_hash)`,
+    `CREATE INDEX IF NOT EXISTS idx_institutions_slug ON institutions(slug)`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_inst_members_unique_regno ON institution_members(institution_id, LOWER(register_number)) WHERE register_number IS NOT NULL AND register_number != '' AND status = 'active'`,
+    `CREATE TABLE IF NOT EXISTS institution_invites (
+      id TEXT PRIMARY KEY,
+      institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+      email TEXT NOT NULL,
+      invite_token_hash TEXT NOT NULL UNIQUE,
+      register_number TEXT,
+      department TEXT,
+      academic_year TEXT,
+      section TEXT,
+      batch_id TEXT REFERENCES batches(id) ON DELETE SET NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      expires_at TEXT NOT NULL,
+      created_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      accepted_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+      accepted_at TEXT,
+      created_at TEXT NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_inst_invites_inst_status ON institution_invites(institution_id, status)`,
+    `CREATE INDEX IF NOT EXISTS idx_inst_invites_email ON institution_invites(LOWER(email), status)`,
+    `CREATE INDEX IF NOT EXISTS idx_inst_invites_token ON institution_invites(invite_token_hash)`,
+    `CREATE TABLE IF NOT EXISTS institution_join_requests (
+      id TEXT PRIMARY KEY,
+      institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      join_method TEXT NOT NULL DEFAULT 'join_code',
+      register_number TEXT,
+      department TEXT,
+      academic_year TEXT,
+      section TEXT,
+      status TEXT NOT NULL DEFAULT 'pending',
+      rejection_reason TEXT,
+      reviewed_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+      reviewed_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_join_requests_inst_status ON institution_join_requests(institution_id, status, created_at DESC)`,
+    `CREATE INDEX IF NOT EXISTS idx_join_requests_user_status ON institution_join_requests(user_id, status)`,
+    `CREATE TABLE IF NOT EXISTS student_import_jobs (
+      id TEXT PRIMARY KEY,
+      institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+      uploaded_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      filename TEXT,
+      total_rows INTEGER NOT NULL DEFAULT 0,
+      success_count INTEGER NOT NULL DEFAULT 0,
+      already_enrolled_count INTEGER NOT NULL DEFAULT 0,
+      unregistered_count INTEGER NOT NULL DEFAULT 0,
+      failure_count INTEGER NOT NULL DEFAULT 0,
+      errors_json TEXT,
+      status TEXT NOT NULL DEFAULT 'completed',
+      created_at TEXT NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_import_jobs_inst ON student_import_jobs(institution_id, created_at DESC)`,
+    `CREATE TABLE IF NOT EXISTS student_transfer_history (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      from_institution_id TEXT REFERENCES institutions(id) ON DELETE SET NULL,
+      to_institution_id TEXT REFERENCES institutions(id) ON DELETE SET NULL,
+      from_department TEXT,
+      to_department TEXT,
+      from_year TEXT,
+      to_year TEXT,
+      from_section TEXT,
+      to_section TEXT,
+      from_batch_id TEXT,
+      to_batch_id TEXT,
+      initiated_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      approved_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+      reason TEXT,
+      created_at TEXT NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_transfer_history_user ON student_transfer_history(user_id, created_at DESC)`,
+    `CREATE INDEX IF NOT EXISTS idx_transfer_history_inst ON student_transfer_history(to_institution_id, created_at DESC)`,
+    `CREATE TABLE IF NOT EXISTS join_code_rate_limits (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      window_start TEXT NOT NULL,
+      locked_until TEXT
+    )`
+  ];
+  for (const stmt of enrollmentStatements) {
     try {
       await db.prepare(stmt).run();
     } catch {}

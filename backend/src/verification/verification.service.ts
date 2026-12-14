@@ -11,6 +11,7 @@ import {
   VerificationConfirmResponse
 } from './verification.types.js';
 import crypto from 'crypto';
+import { withAuthoritativeTransaction } from '../db/postgres-fencing.js';
 
 export class VerificationService {
   private syncService = new SyncService();
@@ -112,12 +113,6 @@ export class VerificationService {
       }
     }
 
-    // Invalidate any existing unconsumed challenges for this user and platform
-    db.prepare(`
-      DELETE FROM verification_challenges
-      WHERE user_id = ? AND platform = ? AND consumed_at IS NULL
-    `).run(userId, platform);
-
     // 6. Generate secure challenge token
     const { token, hash } = VerificationService.generateToken();
     const adapter = getVerificationAdapter(platform);
@@ -132,6 +127,14 @@ export class VerificationService {
     const challengeId = crypto.randomUUID();
 
     // 7. Store challenge securely
+    await withAuthoritativeTransaction(
+      { operationType: 'custom', entityType: 'verification-challenge', entityId: challengeId, payload: { userId, platform, username: trimmedUsername, action: 'create' }, schemaVersion: 1 },
+      async (_client) => {},
+      () => {
+    db.prepare(`
+      DELETE FROM verification_challenges
+      WHERE user_id = ? AND platform = ? AND consumed_at IS NULL
+    `).run(userId, platform);
     db.prepare(`
       INSERT INTO verification_challenges (
         id, user_id, platform, username, token_hash, token_preview,
@@ -151,6 +154,7 @@ export class VerificationService {
       expiresAt,
       now.toISOString()
     );
+    });
 
     return {
       challenge_id: challengeId,
@@ -198,9 +202,12 @@ export class VerificationService {
 
     // Increment attempts
     const newAttempts = challenge.attempts + 1;
-    db.prepare(`
+    await withAuthoritativeTransaction(
+      { operationType: 'update', entityType: 'verification-challenge', entityId: challenge.id, payload: { userId, platform, action: 'attempt', attempt: newAttempts }, schemaVersion: 1 },
+      async (_client) => {},
+      () => db.prepare(`
       UPDATE verification_challenges SET attempts = ? WHERE id = ?
-    `).run(newAttempts, challenge.id);
+    `).run(newAttempts, challenge.id));
 
     const expectedToken = challenge.token_preview;
 
@@ -229,11 +236,24 @@ export class VerificationService {
 
     // 5. Successful verification: Atomic database transaction
     const now = new Date().toISOString();
-    let accountId: string;
+    let accountId = '';
 
-    try {
-      db.exec('BEGIN IMMEDIATE TRANSACTION;');
-
+    await withAuthoritativeTransaction(
+      { operationType: 'update', entityType: 'verified-platform-account', entityId: challenge.id, payload: { userId, platform, username: challenge.username, action: 'confirm' }, schemaVersion: 1 },
+      async (client) => {
+        await client.query(
+          `INSERT INTO platform_accounts (id, user_id, platform, username, connected, verification_status, verified_at, created_at, updated_at)
+           VALUES ($1, $2, $3, $4, 1, 'verified', $5, $6, $7)
+           ON CONFLICT (user_id, platform) DO UPDATE SET
+             username = EXCLUDED.username,
+             connected = 1,
+             verification_status = 'verified',
+             verified_at = EXCLUDED.verified_at,
+             updated_at = EXCLUDED.updated_at`,
+          [challenge.id, userId, platform, challenge.username, now, now, now]
+        );
+      },
+      () => {
       // Double-check no other user verified this platform account while challenge was active
       const conflict = db.prepare(`
         SELECT user_id FROM platform_accounts
@@ -241,7 +261,6 @@ export class VerificationService {
       `).get(platform, challenge.username, userId) as { user_id: string } | undefined;
 
       if (conflict) {
-        db.exec('ROLLBACK;');
         throw new Error(`The profile '@${challenge.username}' was verified by another user during your challenge window.`);
       }
 
@@ -280,11 +299,7 @@ export class VerificationService {
         `).run(accountId, userId, platform, challenge.username, challenge.profile_url, now, now, now);
       }
 
-      db.exec('COMMIT;');
-    } catch (txErr) {
-      try { db.exec('ROLLBACK;'); } catch {}
-      throw txErr;
-    }
+    });
 
     // 6. Perform initial synchronization for newly verified account
     let syncResult: any = null;
@@ -388,10 +403,13 @@ export class VerificationService {
    */
   async cancelChallenge(userId: string, platform: VerificationPlatform): Promise<boolean> {
     const db = getDb();
-    const info = db.prepare(`
+    const info = await withAuthoritativeTransaction(
+      { operationType: 'delete', entityType: 'verification-challenge', entityId: `${userId}:${platform}`, payload: { userId, platform, action: 'cancel' }, schemaVersion: 1 },
+      async (_client) => ({ changes: 0 }),
+      () => db.prepare(`
       DELETE FROM verification_challenges
       WHERE user_id = ? AND platform = ? AND consumed_at IS NULL
-    `).run(userId, platform);
+    `).run(userId, platform));
     return info.changes > 0;
   }
 }

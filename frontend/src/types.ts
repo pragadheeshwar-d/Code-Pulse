@@ -1,4 +1,12 @@
 export type PlatformType = 'leetcode' | 'codechef' | 'geeksforgeeks' | 'codeforces' | 'atcoder';
+export type UserRole = 'super_admin' | 'professor' | 'student';
+
+export interface InstitutionInfo {
+  id: string;
+  name: string;
+  code: string;
+  role?: string;
+}
 
 export interface UserProfile {
   id: string;
@@ -7,6 +15,12 @@ export interface UserProfile {
   email?: string;
   headline?: string;
   image?: string | null;
+  role?: UserRole;
+  register_number?: string | null;
+  department?: string | null;
+  academic_year?: string | null;
+  section?: string | null;
+  institution?: InstitutionInfo | null;
   created_at: string;
   updated_at: string;
 }

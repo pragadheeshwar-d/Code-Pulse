@@ -1,0 +1,20 @@
+{
+  "name": "instabox-memory-node",
+  "version": "1.0.0",
+  "description": "Three-machine Raft/quorum distributed shared memory node for InstaBox",
+  "type": "module",
+  "main": "dist/server.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "dev": "tsx watch src/server.ts",
+    "test": "vitest run --fileParallelism=false"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^22.13.1",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.5"
+  }
+}

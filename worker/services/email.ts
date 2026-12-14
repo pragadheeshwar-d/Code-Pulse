@@ -165,6 +165,37 @@ export async function sendWorkerVerificationEmail(opts: {
   });
 }
 
+export async function sendWorkerInstitutionInviteEmail(opts: {
+  apiKey?: string;
+  from?: string;
+  fromName?: string;
+  email: string;
+  institutionName: string;
+  invitedByName: string;
+  url: string;
+}): Promise<SendEmailResult> {
+  const subject = `You're invited to join ${opts.institutionName} on CodePulse`;
+  const html = renderEmailLayout(
+    subject,
+    `Hello,`,
+    `${opts.invitedByName} invited you to join ${opts.institutionName} on CodePulse. Create your account or sign in with this email to link your campus workspace and coding assignments.`,
+    'Accept Campus Invitation',
+    opts.url,
+    'This invitation link expires in 7 days. Your personal coding stats remain yours even if you leave the institution later.'
+  );
+  const text = `You're invited to join ${opts.institutionName} on CodePulse by ${opts.invitedByName}.\n\nAccept here:\n${opts.url}\n\nExpires in 7 days.`;
+
+  return sendViaBrevo({
+    apiKey: opts.apiKey,
+    from: opts.from,
+    fromName: opts.fromName,
+    to: opts.email,
+    subject,
+    html,
+    text
+  });
+}
+
 export async function sendWorkerPasswordResetEmail(opts: {
   apiKey?: string;
   from?: string;

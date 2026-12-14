@@ -1,4 +1,5 @@
 import { getDb } from './database.js';
+import { withAuthoritativeTransaction } from './postgres-fencing.js';
 
 export interface MaintenanceReport {
   prunedSyncLogs: number;
@@ -14,7 +15,7 @@ export interface MaintenanceReport {
  * - Prunes expired user sessions
  * - Runs SQLite PRAGMA optimize
  */
-export function runDatabaseMaintenance(): MaintenanceReport {
+export async function runDatabaseMaintenance(): Promise<MaintenanceReport> {
   const db = getDb();
   const timestamp = new Date().toISOString();
 
@@ -24,32 +25,80 @@ export function runDatabaseMaintenance(): MaintenanceReport {
 
   try {
     // 1. Prune sync logs older than 30 days
-    const logResult = db.prepare(`
-      DELETE FROM sync_logs 
-      WHERE started_at < datetime('now', '-30 days')
-    `).run();
-    prunedSyncLogs = Number(logResult.changes);
+    const logResult = await withAuthoritativeTransaction(
+      {
+        operationType: 'delete',
+        entityType: 'maintenance-sync-logs',
+        entityId: 'sync-logs-older-than-30-days',
+        payload: { job: 'database-maintenance', target: 'sync_logs', retentionDays: 30 },
+        schemaVersion: 1
+      },
+      async (client) => {
+        const res = await client.query(`DELETE FROM sync_logs WHERE started_at < NOW() - INTERVAL '30 days'`);
+        return { changes: res.rowCount ?? 0 };
+      },
+      () => db.prepare(`
+        DELETE FROM sync_logs
+        WHERE started_at < datetime('now', '-30 days')
+      `).run()
+    );
+    prunedSyncLogs = Number((logResult as any).changes ?? 0);
 
     // 2. Prune old snapshots (>90 days), preserving at least the most recent snapshot per platform account
-    const snapshotResult = db.prepare(`
-      DELETE FROM stat_snapshots 
-      WHERE recorded_at < datetime('now', '-90 days')
-        AND id NOT IN (
-          SELECT id FROM (
-            SELECT id, ROW_NUMBER() OVER (PARTITION BY platform_account_id ORDER BY recorded_at DESC) as rn
-            FROM stat_snapshots
-          ) WHERE rn = 1
-        )
-    `).run();
-    prunedSnapshots = Number(snapshotResult.changes);
+    const snapshotResult = await withAuthoritativeTransaction(
+      {
+        operationType: 'delete',
+        entityType: 'maintenance-stat-snapshots',
+        entityId: 'stat-snapshots-older-than-90-days',
+        payload: { job: 'database-maintenance', target: 'stat_snapshots', retentionDays: 90, preserveLatestPerAccount: true },
+        schemaVersion: 1
+      },
+      async (client) => {
+        const res = await client.query(`
+          DELETE FROM stat_snapshots
+          WHERE recorded_at < NOW() - INTERVAL '90 days'
+            AND id NOT IN (
+              SELECT id FROM (
+                SELECT id, ROW_NUMBER() OVER (PARTITION BY user_id, platform ORDER BY recorded_at DESC) as rn
+                FROM stat_snapshots
+              ) t WHERE rn = 1
+            )
+        `);
+        return { changes: res.rowCount ?? 0 };
+      },
+      () => db.prepare(`
+        DELETE FROM stat_snapshots 
+        WHERE recorded_at < datetime('now', '-90 days')
+          AND id NOT IN (
+            SELECT id FROM (
+              SELECT id, ROW_NUMBER() OVER (PARTITION BY platform_account_id ORDER BY recorded_at DESC) as rn
+              FROM stat_snapshots
+            ) WHERE rn = 1
+          )
+      `).run()
+    );
+    prunedSnapshots = Number((snapshotResult as any).changes ?? 0);
 
     // 3. Prune expired auth sessions
     try {
-      const sessionResult = db.prepare(`
-        DELETE FROM "session" 
-        WHERE expiresAt < datetime('now')
-      `).run();
-      prunedSessions = Number(sessionResult.changes);
+      const sessionResult = await withAuthoritativeTransaction(
+        {
+          operationType: 'delete',
+          entityType: 'maintenance-expired-sessions',
+          entityId: 'expired-sessions',
+          payload: { job: 'database-maintenance', target: 'session', expiredOnly: true },
+          schemaVersion: 1
+        },
+        async (client) => {
+          const res = await client.query(`DELETE FROM "session" WHERE "expiresAt" < NOW()`);
+          return { changes: res.rowCount ?? 0 };
+        },
+        () => db.prepare(`
+          DELETE FROM "session" 
+          WHERE expiresAt < datetime('now')
+        `).run()
+      );
+      prunedSessions = Number((sessionResult as any).changes ?? 0);
     } catch {
       // Table may not have expired sessions
     }

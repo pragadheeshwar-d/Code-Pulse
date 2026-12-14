@@ -2,6 +2,15 @@ import { D1Database } from '@cloudflare/workers-types';
 
 export type CatalogPlatform = 'leetcode' | 'codechef' | 'geeksforgeeks' | 'codeforces' | 'atcoder';
 
+interface CatalogSyncResult {
+  platform: string;
+  status: string;
+  upserted?: number;
+  pagesProcessed?: number;
+  nextCursor?: string | number | null;
+  error?: string;
+}
+
 export interface CatalogProblemInput {
   canonical_key: string;
   platform: CatalogPlatform;
@@ -193,9 +202,9 @@ export class CatalogSyncService {
             this.db
               .prepare(
                 `INSERT OR IGNORE INTO problem_patterns (id, problem_id, pattern_slug, created_at)
-                 VALUES (?, ?, ?, ?)`
+                 SELECT ?, id, ?, ? FROM practice_problems WHERE canonical_key = ? LIMIT 1`
               )
-              .bind(`pm_${id}_${patSlug}`, id, patSlug, now)
+              .bind(`pm_${id}_${patSlug}`, patSlug, now, p.canonical_key)
           );
         }
       }
@@ -207,9 +216,9 @@ export class CatalogSyncService {
             this.db
               .prepare(
                 `INSERT OR IGNORE INTO problem_companies (id, problem_id, company_slug, company_name, classification, confidence, source_attribution, created_at)
-                 VALUES (?, ?, ?, ?, 'frequently_reported', 'medium', ?, ?)`
+                 SELECT ?, id, ?, ?, 'frequently_reported', 'medium', ?, ? FROM practice_problems WHERE canonical_key = ? LIMIT 1`
               )
-              .bind(`pc_${id}_${mapped.slug}`, id, mapped.slug, mapped.name, p.source_attribution || 'Platform Tag', now)
+              .bind(`pc_${id}_${mapped.slug}`, mapped.slug, mapped.name, p.source_attribution || 'Platform Tag', now, p.canonical_key)
           );
         }
       }
@@ -537,12 +546,13 @@ export class CatalogSyncService {
     return { platform, status: 'partial', upserted, nextCursor: cursor };
   }
 
-  async syncPlatform(platform: CatalogPlatform | 'all') {
+  async syncPlatform(platform: CatalogPlatform | 'all'): Promise<CatalogSyncResult | CatalogSyncResult[]> {
     if (platform === 'all') {
       const results = [];
       for (const p of ['codeforces', 'atcoder', 'leetcode', 'geeksforgeeks', 'codechef'] as CatalogPlatform[]) {
         try {
-          results.push(await this.syncPlatform(p));
+          const result = await this.syncPlatform(p);
+          results.push(...(Array.isArray(result) ? result : [result]));
         } catch (err: any) {
           results.push({ platform: p, status: 'failed', error: err.message });
         }

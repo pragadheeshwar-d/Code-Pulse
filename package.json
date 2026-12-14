@@ -13,6 +13,11 @@
     "build:backend": "npm run --prefix backend build",
     "build": "npm --prefix frontend install && npm --prefix frontend run build",
     "build:cloudflare": "npm run build",
+    "typecheck:worker": "npx --prefix frontend tsc -p worker/tsconfig.json --noEmit",
+    "test:worker": "node scripts/worker-test-runner.mjs",
+    "test:d1:local": "node scripts/test-d1-local.mjs",
+    "audit:backend-writes": "node scripts/audit-backend-writes.mjs",
+    "backup:sqlite": "node scripts/backup-sqlite.mjs",
     "test": "cd backend && npm test",
     "migrate": "node database/migrations/migrate.js",
     "verify": "node scripts/verify-production.js"

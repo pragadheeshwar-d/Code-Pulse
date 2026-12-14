@@ -710,13 +710,31 @@ app.get('/me', requireAuth, async (c) => {
       return c.json({ success: false, error: 'User not found' }, 404);
     }
 
+    const domainUser = await db.prepare(
+      'SELECT role, headline, register_number, department, academic_year, section FROM users WHERE id = ?'
+    ).bind(userId).first<any>();
+
+    const institution = await db.prepare(
+      `SELECT i.id, i.name, i.code, im.role as membership_role, im.status as membership_status
+       FROM institution_members im
+       JOIN institutions i ON i.id = im.institution_id
+       WHERE im.user_id = ? AND im.status = 'active'
+       LIMIT 1`
+    ).bind(userId).first<any>();
+
     const safeUser = {
       id: user.id,
       name: user.name,
       email: user.email,
       emailVerified: Boolean(user.emailVerified),
       image: user.image || null,
-      headline: user.headline || '',
+      headline: domainUser?.headline || user.headline || '',
+      role: (domainUser?.role || 'student') as 'super_admin' | 'professor' | 'student',
+      register_number: domainUser?.register_number || null,
+      department: domainUser?.department || null,
+      academic_year: domainUser?.academic_year || null,
+      section: domainUser?.section || null,
+      institution: institution ? { id: institution.id, name: institution.name, code: institution.code, role: institution.membership_role } : null,
       created_at: user.created_at,
       updated_at: user.updated_at
     };

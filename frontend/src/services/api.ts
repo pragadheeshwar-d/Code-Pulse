@@ -53,8 +53,19 @@ export function removeAuthToken(): void {
 }
 
 import { authClient } from '../lib/auth-client';
+import { primaryDiscovery, isIdempotentMethod } from './primaryDiscovery';
 
-async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+const USE_PRIMARY_DISCOVERY =
+  import.meta.env.VITE_ENABLE_PRIMARY_DISCOVERY === 'true' ||
+  Boolean(import.meta.env.VITE_API_CANDIDATES);
+
+async function resolveApiBase(): Promise<string> {
+  if (!USE_PRIMARY_DISCOVERY) return API_BASE;
+  const primaryOrigin = await primaryDiscovery.discoverPrimary();
+  return `${primaryOrigin}/api`;
+}
+
+async function request<T>(endpoint: string, options: RequestInit = {}, allowRetry = true): Promise<T> {
   const token = getAuthToken();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -62,11 +73,30 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
     ...((options.headers as Record<string, string>) || {})
   };
 
-  const res = await fetch(`${API_BASE}${endpoint}`, {
-    ...options,
-    credentials: 'include',
-    headers
-  });
+  const base = await resolveApiBase();
+  let res: Response;
+  try {
+    res = await fetch(`${base}${endpoint}`, {
+      ...options,
+      credentials: 'include',
+      headers
+    });
+  } catch (err) {
+    if (USE_PRIMARY_DISCOVERY) {
+      primaryDiscovery.invalidate();
+      if (allowRetry && isIdempotentMethod(options.method)) {
+        return request<T>(endpoint, options, false);
+      }
+    }
+    throw err;
+  }
+
+  if (res.status === 503 && USE_PRIMARY_DISCOVERY) {
+    primaryDiscovery.invalidate();
+    if (allowRetry && isIdempotentMethod(options.method)) {
+      return request<T>(endpoint, options, false);
+    }
+  }
 
   if (res.status === 204) {
     return {} as T;
@@ -404,5 +434,207 @@ export const api = {
     request<{ deleted: boolean }>('/settings/delete-account', {
       method: 'POST',
       body: JSON.stringify(data)
-    })
+    }),
+
+  // Student Assignments
+  getStudentAssignments: () => request<any[]>('/assignments'),
+  verifyStudentAssignment: (id: string) =>
+    request<any>(`/assignments/${encodeURIComponent(id)}/verify`, { method: 'POST' }),
+
+  // Professor Module
+  professor: {
+    getOverview: (institutionId?: string) =>
+      request<any>(`/professor/overview${institutionId ? `?institution_id=${encodeURIComponent(institutionId)}` : ''}`),
+    listStudents: (params: Record<string, any> = {}) => {
+      const qs = new URLSearchParams();
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
+      });
+      return request<any>(`/professor/students?${qs.toString()}`);
+    },
+    getStudentDetail: (studentId: string) =>
+      request<any>(`/professor/students/${encodeURIComponent(studentId)}`),
+    listBatches: (params: Record<string, any> = {}) => {
+      const qs = new URLSearchParams();
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
+      });
+      return request<any[]>(`/professor/batches?${qs.toString()}`);
+    },
+    createBatch: (data: { name: string; department: string; academic_year: string; section?: string; description?: string }) =>
+      request<any>('/professor/batches', { method: 'POST', body: JSON.stringify(data) }),
+    updateBatch: (batchId: string, data: Record<string, any>) =>
+      request<any>(`/professor/batches/${encodeURIComponent(batchId)}`, { method: 'PATCH', body: JSON.stringify(data) }),
+    deleteBatch: (batchId: string, hard = false) =>
+      request<any>(`/professor/batches/${encodeURIComponent(batchId)}${hard ? '?hard=true' : ''}`, { method: 'DELETE' }),
+    getBatchDetail: (batchId: string) =>
+      request<any>(`/professor/batches/${encodeURIComponent(batchId)}`),
+    addStudentsToBatch: (batchId: string, studentIds: string[]) =>
+      request<any>(`/professor/batches/${encodeURIComponent(batchId)}/students`, {
+        method: 'POST',
+        body: JSON.stringify({ student_ids: studentIds })
+      }),
+    removeStudentFromBatch: (batchId: string, studentId: string) =>
+      request<any>(`/professor/batches/${encodeURIComponent(batchId)}/students/${encodeURIComponent(studentId)}`, {
+        method: 'DELETE'
+      }),
+    searchProblems: (params: { platform?: string; difficulty?: string; topic?: string; search?: string; limit?: number }) => {
+      const qs = new URLSearchParams();
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
+      });
+      return request<any[]>(`/professor/problems/search?${qs.toString()}`);
+    },
+    syncCatalog: (platform: 'all' | 'leetcode' | 'codechef' | 'codeforces' | 'geeksforgeeks' = 'all') =>
+      request<any>('/practice/catalog/sync', { method: 'POST', body: JSON.stringify({ platform }) }),
+    listAssignments: (params: { status?: string; search?: string } = {}) => {
+      const qs = new URLSearchParams();
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
+      });
+      return request<any[]>(`/professor/assignments?${qs.toString()}`);
+    },
+    createAssignment: (data: any) =>
+      request<any>('/professor/assignments', { method: 'POST', body: JSON.stringify(data) }),
+    getAssignmentDetail: (id: string) =>
+      request<any>(`/professor/assignments/${encodeURIComponent(id)}`),
+    updateAssignment: (id: string, data: any) =>
+      request<any>(`/professor/assignments/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(data) }),
+    publishAssignment: (id: string) =>
+      request<any>(`/professor/assignments/${encodeURIComponent(id)}/publish`, { method: 'POST' }),
+    extendAssignment: (id: string, dueDate: string) =>
+      request<any>(`/professor/assignments/${encodeURIComponent(id)}/extend`, {
+        method: 'POST',
+        body: JSON.stringify({ due_date: dueDate })
+      }),
+    cancelAssignment: (id: string) =>
+      request<any>(`/professor/assignments/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
+    syncAssignmentProgress: (id: string) =>
+      request<any>(`/professor/assignments/${encodeURIComponent(id)}/sync-progress`, { method: 'POST' }),
+    getAnalytics: (params: { period?: string; start_date?: string; end_date?: string; batch_id?: string; student_id?: string } = {}) => {
+      const qs = new URLSearchParams();
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
+      });
+      return request<any>(`/professor/analytics?${qs.toString()}`);
+    },
+    getLeaderboard: (params: { scope?: string; department?: string; batch_id?: string; assignment_id?: string; limit?: number } = {}) => {
+      const qs = new URLSearchParams();
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
+      });
+      return request<any>(`/professor/leaderboard?${qs.toString()}`);
+    },
+    getReport: (params: { type: string; student_id?: string; batch_id?: string; assignment_id?: string; format?: 'json' | 'csv' }) => {
+      const qs = new URLSearchParams();
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
+      });
+      return request<any>(`/professor/reports?${qs.toString()}`);
+    },
+    getSettings: () => request<any>('/professor/settings'),
+    updateSettings: (data: Record<string, any>) =>
+      request<any>('/professor/settings', { method: 'PATCH', body: JSON.stringify(data) }),
+    lookupUserByEmail: (email: string) =>
+      request<any>(`/professor/users/lookup?email=${encodeURIComponent(email)}`),
+    addExistingStudent: (data: { email: string; register_number: string; department: string; academic_year: string; section?: string; batch_id?: string }) =>
+      request<any>('/professor/students/add-existing', { method: 'POST', body: JSON.stringify(data) }),
+    inviteStudent: (data: { email: string; register_number?: string; department?: string; academic_year?: string; section?: string; batch_id?: string }) =>
+      request<any>('/professor/students/invite', { method: 'POST', body: JSON.stringify(data) }),
+    listInvites: () => request<any[]>('/professor/invites'),
+    transferStudent: (studentId: string, data: { department?: string; academic_year?: string; section?: string; to_batch_id?: string; reason?: string }) =>
+      request<any>(`/professor/students/${encodeURIComponent(studentId)}/transfer`, { method: 'POST', body: JSON.stringify(data) }),
+    listJoinRequests: (status = 'pending') =>
+      request<any[]>(`/professor/join-requests?status=${encodeURIComponent(status)}`),
+    reviewJoinRequest: (requestId: string, decision: 'approved' | 'rejected', reason?: string) =>
+      request<any>(`/professor/join-requests/${encodeURIComponent(requestId)}/review`, {
+        method: 'POST',
+        body: JSON.stringify({ decision, reason })
+      }),
+    previewCsv: (rows: any[]) =>
+      request<any>('/professor/csv/preview', { method: 'POST', body: JSON.stringify({ rows }) }),
+    confirmCsv: (filename: string, rows: any[]) =>
+      request<any>('/professor/csv/confirm', { method: 'POST', body: JSON.stringify({ filename, rows }) }),
+    listImportJobs: () => request<any[]>('/professor/csv/jobs')
+  },
+
+  // Self-Service Enrollment
+  enrollment: {
+    getStatus: () => request<any>('/enrollment/status'),
+    validateCode: (joinCode: string) =>
+      request<any>('/enrollment/validate-code', { method: 'POST', body: JSON.stringify({ join_code: joinCode }) }),
+    requestEnrollment: (data: { join_method: 'join_code' | 'verified_email'; join_code?: string; institution_id?: string; register_number: string; department: string; academic_year: string; section?: string }) =>
+      request<any>('/enrollment/request', { method: 'POST', body: JSON.stringify(data) }),
+    cancelRequest: (requestId: string) =>
+      request<any>(`/enrollment/requests/${encodeURIComponent(requestId)}/cancel`, { method: 'POST' }),
+    leaveInstitution: () => request<any>('/enrollment/leave', { method: 'POST' }),
+    acceptInvite: (token: string) =>
+      request<any>('/enrollment/accept-invite', { method: 'POST', body: JSON.stringify({ token }) })
+  },
+
+  // Campus Workspace (Enrolled Students Only)
+  campus: {
+    getOverview: () => request<any>('/campus/overview'),
+    getLeaderboard: (params: { scope?: string; department?: string; batch_id?: string } = {}) => {
+      const qs = new URLSearchParams();
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
+      });
+      return request<any>(`/campus/leaderboard?${qs.toString()}`);
+    }
+  },
+
+  // Super Admin Module
+  admin: {
+    listInstitutions: () => request<any[]>('/admin/institutions'),
+    createInstitution: (data: { name: string; code: string; domain?: string; city?: string; state?: string; country?: string }) =>
+      request<any>('/admin/institutions', { method: 'POST', body: JSON.stringify(data) }),
+    getInstitutionDetail: (id: string) => request<any>(`/admin/institutions/${encodeURIComponent(id)}`),
+    updateInstitution: (id: string, data: Record<string, any>) =>
+      request<any>(`/admin/institutions/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(data) }),
+    generateJoinCode: (id: string, expiresInDays?: number) =>
+      request<any>(`/admin/institutions/${encodeURIComponent(id)}/join-code`, {
+        method: 'POST',
+        body: JSON.stringify({ expires_in_days: expiresInDays })
+      }),
+    assignProfessor: (institutionId: string, data: { user_id?: string; email?: string; employee_id?: string; department?: string; designation?: string }) =>
+      request<any>(`/admin/institutions/${encodeURIComponent(institutionId)}/professors`, {
+        method: 'POST',
+        body: JSON.stringify(data)
+      }),
+    revokeProfessor: (institutionId: string, userId: string) =>
+      request<any>(`/admin/institutions/${encodeURIComponent(institutionId)}/professors/${encodeURIComponent(userId)}`, {
+        method: 'DELETE'
+      }),
+    assignStudent: (institutionId: string, data: { user_id?: string; email?: string; register_number?: string; department?: string; academic_year?: string; section?: string }) =>
+      request<any>(`/admin/institutions/${encodeURIComponent(institutionId)}/students`, {
+        method: 'POST',
+        body: JSON.stringify(data)
+      }),
+    searchUsers: (q: string) => request<any[]>(`/admin/users/search?q=${encodeURIComponent(q)}`),
+    listUsers: (params: { role?: string; search?: string; page?: number; limit?: number } = {}) => {
+      const qs = new URLSearchParams();
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
+      });
+      return request<any>(`/admin/users?${qs.toString()}`);
+    },
+    getAuditLogs: (institutionId?: string) =>
+      request<any[]>(`/admin/audit-logs${institutionId ? `?institution_id=${encodeURIComponent(institutionId)}` : ''}`),
+    listJoinRequests: (institutionId?: string, status = 'pending') => {
+      const qs = new URLSearchParams({ status });
+      if (institutionId) qs.set('institution_id', institutionId);
+      return request<any[]>(`/admin/join-requests?${qs.toString()}`);
+    },
+    reviewJoinRequest: (institutionId: string, requestId: string, decision: 'approved' | 'rejected', reason?: string) =>
+      request<any>(`/admin/institutions/${encodeURIComponent(institutionId)}/join-requests/${encodeURIComponent(requestId)}/review`, {
+        method: 'POST',
+        body: JSON.stringify({ decision, reason })
+      }),
+    transferStudent: (studentId: string, data: { from_institution_id: string; to_institution_id?: string; department?: string; academic_year?: string; section?: string; to_batch_id?: string; reason?: string }) =>
+      request<any>(`/admin/students/${encodeURIComponent(studentId)}/transfer`, { method: 'POST', body: JSON.stringify(data) }),
+    getSystemHealth: () => request<any>('/admin/system-health'),
+    triggerCatalogSync: (platform: string = 'all') =>
+      request<any>('/admin/catalog/sync', { method: 'POST', body: JSON.stringify({ platform }) })
+  }
 };

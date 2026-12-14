@@ -7,6 +7,9 @@ import { createApp } from './app.js';
 import { initializeDatabase } from './db/schema.js';
 import { startAutoSyncJob, stopAutoSyncJob } from './jobs/sync.job.js';
 import { closeDb } from './db/database.js';
+import { syncManager } from './replication/sync-manager.js';
+import { postgresAdapter } from './db/adapter/postgres.adapter.js';
+import { startOwnershipRenewalWorker } from './db/postgres-fencing.js';
 
 const PORT = Number(process.env.PORT || 5000);
 const HOST = process.env.HOST || '0.0.0.0';
@@ -28,7 +31,27 @@ try {
     } else {
       console.log('[AutoSync] Disabled via ENABLE_AUTO_SYNC=false (standby mode).');
     }
+    if (process.env.REPLICATION_PEER_URL && process.env.REPLICATION_PEER_SECRET) {
+      syncManager.start();
+    }
   });
+
+  let renewalWorker: { stop: () => void } | null = null;
+  const nodeRole = (process.env.NODE_ROLE || 'primary').toLowerCase();
+  if (nodeRole === 'primary' && process.env.DATABASE_URL && process.env.REPLICATION_FENCING_TOKEN) {
+    const nodeId = process.env.NODE_ID || process.env.REPLICATION_NODE_ID || 'codepulse';
+    const epoch = Number(process.env.REPLICATION_LEADERSHIP_EPOCH || 0);
+    renewalWorker = startOwnershipRenewalWorker({
+      pool: postgresAdapter.getPool(),
+      nodeId,
+      epoch,
+      fencingToken: process.env.REPLICATION_FENCING_TOKEN,
+      ttlMs: 60_000,
+      intervalMs: 20_000,
+      jitterMs: 2_000
+    });
+    console.log(`[OwnershipRenewal] Primary lease renewal worker started (node=${nodeId}, epoch=${epoch}).`);
+  }
 
   // Reverse-proxy & request timeout hardening
   server.requestTimeout = 120000;
@@ -42,6 +65,8 @@ try {
     isShuttingDown = true;
     console.log(`\n[Server] Received ${signal}. Shutting down gracefully...`);
     stopAutoSyncJob();
+    syncManager.stop();
+    renewalWorker?.stop();
     const forceTimer = setTimeout(() => {
       console.error('[Server] Forced exit after graceful shutdown timeout.');
       closeDb();

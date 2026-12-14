@@ -4,6 +4,7 @@ import { AnalyticsService } from '../services/analytics.service.js';
 import { PlatformService } from '../services/platform.service.js';
 import { getDb } from '../db/database.js';
 import { fetchGitHubUserProfile, fetchGitHubContributions } from '../utils/github.js';
+import { withAuthoritativeTransaction } from '../db/postgres-fencing.js';
 
 const router = Router();
 const analyticsService = new AnalyticsService();
@@ -273,16 +274,31 @@ router.post('/github/connect', requireAuth, async (req: AuthenticatedRequest, re
     const accountId = `pa_github_${userId}`;
     const profileUrl = ghData.html_url || `https://github.com/${cleanUsername}`;
 
-    db.prepare(`
-      INSERT INTO platform_accounts (id, user_id, platform, username, profile_url, connection_status, last_synced_at, created_at, updated_at)
-      VALUES (?, ?, 'github', ?, ?, 'connected', ?, ?, ?)
-      ON CONFLICT(user_id, platform) DO UPDATE SET
-        username = excluded.username,
-        profile_url = excluded.profile_url,
-        connection_status = 'connected',
-        last_synced_at = excluded.last_synced_at,
-        updated_at = excluded.updated_at
-    `).run(accountId, userId, cleanUsername, profileUrl, now, now, now);
+    await withAuthoritativeTransaction(
+      { operationType: 'custom', entityType: 'github-platform-account', entityId: accountId, payload: { userId, platform: 'github', username: cleanUsername, connected: true }, schemaVersion: 1 },
+      async (client) => {
+        await client.query(
+          `INSERT INTO platform_accounts (id, user_id, platform, username, connected, last_synced_at, created_at, updated_at)
+           VALUES ($1, $2, 'github', $3, 1, $4, $5, $6)
+           ON CONFLICT(user_id, platform) DO UPDATE SET
+             username = EXCLUDED.username,
+             connected = 1,
+             last_synced_at = EXCLUDED.last_synced_at,
+             updated_at = EXCLUDED.updated_at`,
+          [accountId, userId, cleanUsername, now, now, now]
+        );
+      },
+      () => db.prepare(`
+        INSERT INTO platform_accounts (id, user_id, platform, username, profile_url, connection_status, last_synced_at, created_at, updated_at)
+        VALUES (?, ?, 'github', ?, ?, 'connected', ?, ?, ?)
+        ON CONFLICT(user_id, platform) DO UPDATE SET
+          username = excluded.username,
+          profile_url = excluded.profile_url,
+          connection_status = 'connected',
+          last_synced_at = excluded.last_synced_at,
+          updated_at = excluded.updated_at
+      `).run(accountId, userId, cleanUsername, profileUrl, now, now, now)
+    );
 
     res.json({
       success: true,
@@ -313,7 +329,13 @@ router.delete('/github', requireAuth, async (req: AuthenticatedRequest, res: Res
   try {
     const userId = getUserId(req);
     const db = getDb();
-    db.prepare("DELETE FROM platform_accounts WHERE user_id = ? AND platform = 'github'").run(userId);
+    await withAuthoritativeTransaction(
+      { operationType: 'delete', entityType: 'github-platform-account', entityId: userId, payload: { userId, platform: 'github' }, schemaVersion: 1 },
+      async (client) => {
+        await client.query("DELETE FROM platform_accounts WHERE user_id = $1 AND platform = 'github'", [userId]);
+      },
+      () => db.prepare("DELETE FROM platform_accounts WHERE user_id = ? AND platform = 'github'").run(userId)
+    );
     res.json({ success: true, data: { disconnected: true } });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });

@@ -10,9 +10,21 @@ import apiRouter from './routes/api.routes.js';
 import authRouter from './routes/auth.routes.js';
 import domainRouter from './routes/domain.routes.js';
 import { errorHandler, notFoundHandler } from './middleware/error.middleware.js';
+import { writeAdmissionMiddleware } from './middleware/write-admission.middleware.js';
+import { initializeOwnershipSchema, isPromotionEligible, readOwnership } from './db/ownership.js';
+import { getReplicationStatus } from './db/replication.js';
+import { hasIncompleteRecoveryMarker } from './db/snapshot.js';
+import { getDb } from './db/database.js';
+import { createReplicationTransport } from './replication/transport.js';
+import { createReplicationHandlers } from './replication/handlers.js';
+import { standbyLifecycle } from './replication/standby-lifecycle.js';
+import { syncManager } from './replication/sync-manager.js';
+import { sqliteAdapter } from './db/adapter/index.js';
 
 export function createApp() {
   const app = express();
+  sqliteAdapter.connect();
+  initializeOwnershipSchema();
   const isProduction = process.env.NODE_ENV === 'production';
 
   // Enable trust proxy for reverse proxies & Cloudflare CDN
@@ -104,6 +116,9 @@ export function createApp() {
   app.use('/api/profiles/verification', verificationLimiter);
   app.use('/api/platforms/verification', verificationLimiter);
 
+  // Protect custom auth and Better Auth mutations as well as application APIs.
+  app.use('/api', writeAdmissionMiddleware);
+
   // 4. Custom Auth helper endpoints (mounted before catch-all Better Auth handler)
   app.use('/api/auth', authRouter);
 
@@ -134,6 +149,183 @@ export function createApp() {
 
   app.get('/health', healthResponse);
   app.get('/api/health', healthResponse);
+
+  app.get('/health/live', (_req, res) => res.json({ status: 'ok', role: process.env.NODE_ROLE || 'primary' }));
+  app.get('/health/ready', async (_req, res) => {
+    const role = (process.env.NODE_ROLE || 'primary').toLowerCase();
+    const isSqliteTestFixture =
+      (process.env.VITEST === 'true' || process.env.NODE_ENV === 'test') &&
+      Boolean(process.env.DATABASE_PATH) &&
+      process.env.DB_DIALECT !== 'postgres';
+    if (!process.env.DATABASE_URL || isSqliteTestFixture) {
+      const dbHealth = sqliteAdapter.healthCheck();
+      return res.status(dbHealth.ok ? 200 : 503).json({ ready: dbHealth.ok, role, source: 'sqlite-local' });
+    }
+    try {
+      const { postgresAdapter } = await import('./db/adapter/postgres.adapter.js');
+      const { isPrimaryWriteEnabled } = await import('./db/postgres-fencing.js');
+      const pool = postgresAdapter.getPool();
+      const { rows } = await pool.query(
+        'SELECT holder_node_id, leadership_epoch, lease_expires_at FROM ownership_state WHERE id = 1'
+      );
+      const row = rows[0];
+      const leaseValid = Boolean(row?.lease_expires_at && new Date(row.lease_expires_at).getTime() > Date.now());
+      if (role === 'primary') {
+        const nodeId = process.env.NODE_ID || process.env.REPLICATION_NODE_ID || 'codepulse';
+        const ready = Boolean(row && row.holder_node_id === nodeId && leaseValid && isPrimaryWriteEnabled());
+        return res.status(ready ? 200 : 503).json({ ready, role, source: 'postgresql', leaseValid, epoch: row?.leadership_epoch ?? 0 });
+      }
+      return res.status(200).json({ ready: true, role, source: 'postgresql', leaseValid, epoch: row?.leadership_epoch ?? 0 });
+    } catch {
+      return res.status(503).json({ ready: false, role, source: 'postgresql', error: 'DATABASE_UNAVAILABLE' });
+    }
+  });
+  app.get('/health/database', async (_req, res) => {
+    const isSqliteTestFixture =
+      (process.env.VITEST === 'true' || process.env.NODE_ENV === 'test') &&
+      Boolean(process.env.DATABASE_PATH) &&
+      process.env.DB_DIALECT !== 'postgres';
+    if (!process.env.DATABASE_URL || isSqliteTestFixture) {
+      const health = sqliteAdapter.healthCheck();
+      return res.status(health.ok ? 200 : 503).json(health);
+    }
+    try {
+      const { postgresAdapter } = await import('./db/adapter/postgres.adapter.js');
+      await postgresAdapter.getPool().query('SELECT 1');
+      return res.status(200).json({ ok: true, mode: 'postgresql' });
+    } catch {
+      return res.status(503).json({ ok: false, mode: 'postgresql', error: 'DATABASE_UNAVAILABLE' });
+    }
+  });
+  app.get('/health/ownership', async (_req, res) => {
+    const role = (process.env.NODE_ROLE || 'primary').toLowerCase();
+    const required = process.env.WRITE_AUTHORITY_REQUIRED === 'true' || process.env.NODE_ENV === 'production';
+    const dbPath = process.env.DATABASE_PATH || '';
+    const promotion = isPromotionEligible(dbPath);
+    if (process.env.DATABASE_URL) {
+      try {
+        const { postgresAdapter } = await import('./db/adapter/postgres.adapter.js');
+        const { isPrimaryWriteEnabled } = await import('./db/postgres-fencing.js');
+        const { rows } = await postgresAdapter.getPool().query(
+          'SELECT holder_node_id, leadership_epoch, lease_expires_at FROM ownership_state WHERE id = 1'
+        );
+        const row = rows[0];
+        const leaseValid = Boolean(row?.lease_expires_at && new Date(row.lease_expires_at).getTime() > Date.now());
+        const status = !row ? 'unavailable' : leaseValid ? 'present' : 'expired';
+        return res.status(role === 'primary' && !leaseValid ? 503 : 200).json({
+          source: 'postgresql',
+          status,
+          role,
+          holderNodeId: row?.holder_node_id || null,
+          leadershipEpoch: Number(row?.leadership_epoch ?? 0),
+          expiresAt: row?.lease_expires_at || null,
+          leaseValid,
+          fencingActive: isPrimaryWriteEnabled(),
+          promotionEligible: promotion.eligible,
+          promotionBlockedReason: promotion.eligible ? null : promotion.reason
+        });
+      } catch {
+        return res.status(503).json({
+          source: 'postgresql',
+          status: 'unavailable',
+          role,
+          holderNodeId: null,
+          leadershipEpoch: 0,
+          expiresAt: null,
+          leaseValid: false,
+          fencingActive: false,
+          promotionEligible: false,
+          promotionBlockedReason: 'DATABASE_UNAVAILABLE'
+        });
+      }
+    }
+    const lease = readOwnership();
+    res.json({
+      source: 'sqlite-local',
+      status: required ? (lease ? 'present' : 'unavailable') : 'not_required',
+      role,
+      holderNodeId: lease?.holderNodeId || null,
+      leadershipEpoch: lease?.leadershipEpoch ?? 0,
+      expiresAt: lease?.expiresAt || null,
+      promotionEligible: promotion.eligible,
+      promotionBlockedReason: promotion.eligible ? null : promotion.reason
+    });
+  });
+  app.get('/health/replication', async (_req, res) => {
+    const dbStatus = getReplicationStatus(getDb());
+    const syncHealth = syncManager.getSyncHealth();
+    let postgresLeadershipEpoch: number | null = null;
+    if (process.env.DATABASE_URL) {
+      try {
+        const { postgresAdapter } = await import('./db/adapter/postgres.adapter.js');
+        const { rows } = await postgresAdapter.getPool().query('SELECT leadership_epoch FROM ownership_state WHERE id = 1');
+        postgresLeadershipEpoch = rows[0] ? Number(rows[0].leadership_epoch) : null;
+      } catch {
+        postgresLeadershipEpoch = null;
+      }
+    }
+    res.json({
+      ...dbStatus,
+      ...syncHealth,
+      postgresLeadershipEpoch
+    });
+  });
+  app.get('/health/memory', (_req, res) => {
+    const dbHealth = sqliteAdapter.healthCheck();
+    const syncHealth = syncManager.getSyncHealth();
+    const repStatus = getReplicationStatus(getDb());
+    const lease = readOwnership();
+    res.status(dbHealth.ok ? 200 : 503).json({
+      status: dbHealth.ok ? 'ok' : 'degraded',
+      role: syncHealth.role,
+      peerConnected: syncHealth.peerConnected,
+      lastSuccessfulSyncAt: syncHealth.lastSuccessfulSyncAt,
+      localSequence: syncHealth.localSequence,
+      peerSequence: syncHealth.peerSequence,
+      replicationLag: syncHealth.replicationLag,
+      pendingEventCount: syncHealth.pendingEventCount,
+      lastCheckpointAt: syncHealth.lastCheckpointAt,
+      stateChecksum: repStatus.stateChecksum,
+      leadershipEpoch: lease?.leadershipEpoch ?? repStatus.leadershipEpoch ?? 0
+    });
+  });
+  app.get('/health/recovery', (_req, res) => {
+    const dbPath = process.env.DATABASE_PATH || '';
+    const incomplete = hasIncompleteRecoveryMarker(dbPath);
+    const syncHealth = syncManager.getSyncHealth();
+    const promotion = isPromotionEligible(dbPath, incomplete);
+    res.status(incomplete ? 503 : 200).json({
+      status: incomplete ? 'incomplete_recovery' : syncHealth.recoveryStatus,
+      incompleteRecoveryMarker: incomplete,
+      snapshotStatus: syncHealth.snapshotStatus,
+      recoveryStatus: syncHealth.recoveryStatus,
+      promotionEligible: promotion.eligible,
+      promotionBlockedReason: promotion.eligible ? null : promotion.reason,
+      lastError: syncHealth.lastError
+    });
+  });
+  app.get('/health/standby', (_req, res) => {
+    const syncHealth = syncManager.getSyncHealth();
+    const standbyHealth = standbyLifecycle.getStandbyHealth();
+    res.json({
+      ...standbyHealth,
+      peerConnected: syncHealth.peerConnected,
+      lastSuccessfulSyncAt: syncHealth.lastSuccessfulSyncAt,
+      pendingEventCount: syncHealth.pendingEventCount,
+      localSequence: syncHealth.localSequence,
+      peerSequence: syncHealth.peerSequence,
+      replicationLag: syncHealth.replicationLag
+    });
+  });
+  // Intentionally unconfigured unless both peer secret and node identity are
+  // supplied. This is an internal peer endpoint, not a public API.
+  app.use('/internal/replication', createReplicationTransport(createReplicationHandlers()));
+  app.get('/health/ready', (_req, res) => {
+    const db = sqliteAdapter.healthCheck();
+    const standby = process.env.NODE_ROLE === 'standby';
+    const ready = db.ok && (!standby || process.env.ENABLE_AUTO_SYNC === 'false');
+    res.status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'not_ready', database: db, role: process.env.NODE_ROLE || 'primary', standby });
+  });
 
   // 8. Domain & Application API Routers
   app.use('/api', domainRouter);

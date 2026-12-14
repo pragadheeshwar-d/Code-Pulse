@@ -1,6 +1,7 @@
 import { getDb } from '../db/database.js';
 import { Goal, PlatformType } from '../types/index.js';
 import crypto from 'crypto';
+import { withAuthoritativeTransaction } from '../db/postgres-fencing.js';
 
 export class GoalService {
   getGoals(userId: string): Goal[] {
@@ -100,35 +101,52 @@ export class GoalService {
     });
   }
 
-  createGoal(userId: string, data: {
+  async createGoal(userId: string, data: {
     title: string;
     goal_type: string;
     target: number;
     platform?: string | null;
     start_date: string;
     end_date: string;
-  }): Goal {
+  }): Promise<Goal> {
     const db = getDb();
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
 
-    db.prepare(`
-      INSERT INTO goals (
-        id, user_id, title, goal_type, target, platform,
-        start_date, end_date, status, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
-    `).run(
-      id, userId, data.title, data.goal_type, data.target,
-      data.platform || null, data.start_date, data.end_date, now, now
+    await withAuthoritativeTransaction(
+      { operationType: 'insert', entityType: 'goal', entityId: id, payload: { userId, goal: data }, schemaVersion: 1 },
+      async (client) => {
+        await client.query(
+          `INSERT INTO goals (id, user_id, title, goal_type, target, platform, start_date, end_date, status, created_at, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'active', $9, $10)`,
+          [id, userId, data.title, data.goal_type, data.target, data.platform || null, data.start_date, data.end_date, now, now]
+        );
+      },
+      () => db.prepare(`
+        INSERT INTO goals (
+          id, user_id, title, goal_type, target, platform,
+          start_date, end_date, status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
+      `).run(
+        id, userId, data.title, data.goal_type, data.target,
+        data.platform || null, data.start_date, data.end_date, now, now
+      )
     );
 
     const goals = this.getGoals(userId);
     return goals.find(g => g.id === id)!;
   }
 
-  deleteGoal(userId: string, goalId: string): boolean {
+  async deleteGoal(userId: string, goalId: string): Promise<boolean> {
     const db = getDb();
-    const info = db.prepare(`DELETE FROM goals WHERE id = ? AND user_id = ?`).run(goalId, userId);
+    const info = await withAuthoritativeTransaction(
+      { operationType: 'delete', entityType: 'goal', entityId: goalId, payload: { userId }, schemaVersion: 1 },
+      async (client) => {
+        const res = await client.query('DELETE FROM goals WHERE id = $1 AND user_id = $2', [goalId, userId]);
+        return { changes: res.rowCount ?? 0 };
+      },
+      () => db.prepare(`DELETE FROM goals WHERE id = ? AND user_id = ?`).run(goalId, userId)
+    );
     return info.changes > 0;
   }
 }

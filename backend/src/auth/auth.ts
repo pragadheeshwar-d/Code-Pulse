@@ -6,7 +6,19 @@ dotenv.config({ path: path.resolve(process.cwd(), '../.env') });
 import { betterAuth } from 'better-auth';
 import { bearer } from 'better-auth/plugins';
 import { getDb } from '../db/database.js';
+import { postgresAdapter } from '../db/adapter/postgres.adapter.js';
 import { sendVerificationEmail, sendPasswordResetEmail } from '../email/brevo.js';
+
+function resolveAuthDatabase() {
+  const isSqliteTestFixture =
+    (process.env.VITEST === 'true' || process.env.NODE_ENV === 'test') &&
+    Boolean(process.env.DATABASE_PATH) &&
+    process.env.DB_DIALECT !== 'postgres';
+  if (!isSqliteTestFixture && (process.env.DATABASE_URL || process.env.DB_DIALECT === 'postgres')) {
+    return postgresAdapter.getPool();
+  }
+  return getDb();
+}
 
 const isProduction = process.env.NODE_ENV === 'production';
 const backendUrl = process.env.BETTER_AUTH_URL || process.env.BACKEND_URL || 'http://localhost:5000';
@@ -49,7 +61,7 @@ export const auth = betterAuth({
   appName: 'CodePulse',
   baseURL: backendUrl,
   secret: authSecret,
-  database: getDb(),
+  database: resolveAuthDatabase(),
   plugins: [
     bearer()
   ],

@@ -56,7 +56,7 @@ describe('Unit Tests: Core Algorithms and Logic', () => {
     expect(result.currentStreak).toBe(0); // broken streak
   });
 
-  it('Goal Progress Calculation: computes progress percentage dynamically from stored data', () => {
+  it('Goal Progress Calculation: computes progress percentage dynamically from stored data', async () => {
     const db = getDb();
     const goalService = new GoalService();
     const userId = 'user_default';
@@ -76,7 +76,7 @@ describe('Unit Tests: Core Algorithms and Logic', () => {
     `).run(userId, today);
 
     // Create a goal for 30 problems solved
-    const goal = goalService.createGoal(userId, {
+    const goal = await goalService.createGoal(userId, {
       title: 'Solve 30 problems this week',
       goal_type: 'problems_solved',
       target: 30,
@@ -203,7 +203,7 @@ describe('Unit Tests: Core Algorithms and Logic', () => {
     expect(dp?.percentage).toBeGreaterThan(0);
   });
 
-  it('Database Maintenance: prunes old sync logs and preserves recent logs', () => {
+  it('Database Maintenance: prunes old sync logs and preserves recent logs', async () => {
     const db = getDb();
     const userId = 'user_default';
 
@@ -221,7 +221,7 @@ describe('Unit Tests: Core Algorithms and Logic', () => {
       VALUES ('log_fresh', ?, 'leetcode', 'success', ?)
     `).run(userId, freshDate);
 
-    const report = runDatabaseMaintenance();
+    const report = await runDatabaseMaintenance();
     expect(report.prunedSyncLogs).toBeGreaterThanOrEqual(1);
 
     const remainingLogs = db.prepare('SELECT id FROM sync_logs WHERE user_id = ?').all(userId) as any[];

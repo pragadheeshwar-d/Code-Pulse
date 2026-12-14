@@ -3,6 +3,7 @@ import { getCollector } from '../collectors/index.js';
 import { SyncService } from './sync.service.js';
 import { PlatformType, PlatformAccount, StatSnapshot } from '../types/index.js';
 import crypto from 'crypto';
+import { withAuthoritativeTransaction } from '../db/postgres-fencing.js';
 
 export function extractUsername(platform: PlatformType, input: string): string {
   if (!input) return '';
@@ -134,22 +135,41 @@ export class PlatformService {
 
     if (existing) {
       accountId = existing.id;
-      db.prepare(`
-        UPDATE platform_accounts
-        SET username = ?,
-            profile_url = ?,
-            connection_status = 'connected',
-            last_error = NULL,
-            updated_at = ?
-        WHERE id = ?
-      `).run(trimmedUsername, profileUrl, now, accountId);
+      await withAuthoritativeTransaction(
+        { operationType: 'update', entityType: 'platform_account', entityId: accountId, payload: { userId, platform, username: trimmedUsername, connected: true }, schemaVersion: 1 },
+        async (client) => {
+          await client.query(
+            `UPDATE platform_accounts SET username = $1, connected = 1, last_error = NULL, updated_at = $2 WHERE id = $3`,
+            [trimmedUsername, now, accountId]
+          );
+        },
+        () => db.prepare(`
+          UPDATE platform_accounts
+          SET username = ?,
+              profile_url = ?,
+              connection_status = 'connected',
+              last_error = NULL,
+              updated_at = ?
+          WHERE id = ?
+        `).run(trimmedUsername, profileUrl, now, accountId)
+      );
     } else {
       accountId = crypto.randomUUID();
-      db.prepare(`
-        INSERT INTO platform_accounts (
-          id, user_id, platform, username, profile_url, connection_status, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, 'connected', ?, ?)
-      `).run(accountId, userId, platform, trimmedUsername, profileUrl, now, now);
+      await withAuthoritativeTransaction(
+        { operationType: 'insert', entityType: 'platform_account', entityId: accountId, payload: { userId, platform, username: trimmedUsername, connected: true }, schemaVersion: 1 },
+        async (client) => {
+          await client.query(
+            `INSERT INTO platform_accounts (id, user_id, platform, username, connected, created_at, updated_at)
+             VALUES ($1, $2, $3, $4, 1, $5, $6)`,
+            [accountId, userId, platform, trimmedUsername, now, now]
+          );
+        },
+        () => db.prepare(`
+          INSERT INTO platform_accounts (
+            id, user_id, platform, username, profile_url, connection_status, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, 'connected', ?, ?)
+        `).run(accountId, userId, platform, trimmedUsername, profileUrl, now, now)
+      );
     }
 
     // Trigger initial sync immediately
@@ -162,41 +182,36 @@ export class PlatformService {
   async disconnectPlatform(userId: string, platform: PlatformType): Promise<boolean> {
     const db = getDb();
 
-    // Invalidate any pending verification challenges
-    db.prepare(`
-      DELETE FROM verification_challenges WHERE user_id = ? AND platform = ?
-    `).run(userId, platform);
-
     const account = db.prepare(`
       SELECT id FROM platform_accounts WHERE user_id = ? AND platform = ?
     `).get(userId, platform) as { id: string } | undefined;
 
-    if (!account) return false;
+    if (!account) {
+      const result = await withAuthoritativeTransaction(
+        { operationType: 'delete', entityType: 'verification-challenge', entityId: `${userId}:${platform}`, payload: { userId, platform }, schemaVersion: 1 },
+        async (_client) => ({ changes: 0 }),
+        () => db.prepare(`DELETE FROM verification_challenges WHERE user_id = ? AND platform = ?`).run(userId, platform)
+      );
+      return Number((result as any).changes ?? 0) > 0;
+    }
 
-    // Delete all records associated with this user and platform
-    db.prepare(`
-      DELETE FROM contest_results
-      WHERE user_id = ? AND contest_id IN (SELECT id FROM contests WHERE platform = ?)
-    `).run(userId, platform);
-
-    db.prepare(`
-      DELETE FROM activity_records WHERE user_id = ? AND platform = ?
-    `).run(userId, platform);
-
-    db.prepare(`
-      DELETE FROM user_problems
-      WHERE user_id = ? AND problem_id IN (SELECT id FROM problems WHERE platform = ?)
-    `).run(userId, platform);
-
-    db.prepare(`
-      DELETE FROM stat_snapshots WHERE user_id = ? AND platform = ?
-    `).run(userId, platform);
-
-    db.prepare(`
-      DELETE FROM sync_logs WHERE user_id = ? AND platform = ?
-    `).run(userId, platform);
-
-    db.prepare(`DELETE FROM platform_accounts WHERE id = ?`).run(account.id);
+    await withAuthoritativeTransaction(
+      { operationType: 'delete', entityType: 'platform-account-and-data', entityId: account.id, payload: { userId, platform }, schemaVersion: 1 },
+      async (client) => {
+        await client.query(`DELETE FROM stat_snapshots WHERE user_id = $1 AND platform = $2`, [userId, platform]);
+        await client.query(`DELETE FROM sync_logs WHERE user_id = $1 AND platform = $2`, [userId, platform]);
+        await client.query(`DELETE FROM platform_accounts WHERE id = $1`, [account.id]);
+      },
+      () => {
+        db.prepare(`DELETE FROM verification_challenges WHERE user_id = ? AND platform = ?`).run(userId, platform);
+        db.prepare(`DELETE FROM contest_results WHERE user_id = ? AND contest_id IN (SELECT id FROM contests WHERE platform = ?)`).run(userId, platform);
+        db.prepare(`DELETE FROM activity_records WHERE user_id = ? AND platform = ?`).run(userId, platform);
+        db.prepare(`DELETE FROM user_problems WHERE user_id = ? AND problem_id IN (SELECT id FROM problems WHERE platform = ?)`).run(userId, platform);
+        db.prepare(`DELETE FROM stat_snapshots WHERE user_id = ? AND platform = ?`).run(userId, platform);
+        db.prepare(`DELETE FROM sync_logs WHERE user_id = ? AND platform = ?`).run(userId, platform);
+        db.prepare(`DELETE FROM platform_accounts WHERE id = ?`).run(account.id);
+      }
+    );
     return true;
   }
 

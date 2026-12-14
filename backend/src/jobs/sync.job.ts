@@ -114,7 +114,7 @@ export function startAutoSyncJob() {
   });
 
   // Daily database maintenance schedule runs at 03:00 UTC
-  maintenanceTask = cron.schedule('0 3 * * *', () => {
+  maintenanceTask = cron.schedule('0 3 * * *', async () => {
     if (isMaintenanceRunning) {
       console.warn('[AutoSync] Skipping maintenance because a previous run is still active.');
       return;
@@ -122,7 +122,7 @@ export function startAutoSyncJob() {
     isMaintenanceRunning = true;
     try {
       console.log(`[AutoSync] Running scheduled database maintenance routine at ${new Date().toISOString()}`);
-      runDatabaseMaintenance();
+      await runDatabaseMaintenance();
     } finally {
       isMaintenanceRunning = false;
     }

@@ -9,6 +9,7 @@ import leaderboardRoutes from './leaderboard.routes.js';
 import settingsRoutes from './settings.routes.js';
 import { getDb } from '../db/database.js';
 import { PlatformType } from '../types/index.js';
+import { withAuthoritativeTransaction } from '../db/postgres-fencing.js';
 
 import { AuthenticatedRequest, resolveAuth, requireAuth, DEFAULT_USER_ID } from '../middleware/auth.middleware.js';
 
@@ -26,7 +27,7 @@ const getUserId = (req: Request): string => (req as AuthenticatedRequest).userId
 /**
  * GET /api/profile
  */
-router.get('/profile', (req: Request, res: Response) => {
+router.get('/profile', async (req: Request, res: Response) => {
   const userId = getUserId(req);
   const db = getDb();
   let user = db.prepare('SELECT id, name, email, "emailVerified", image, createdAt as created_at, updatedAt as updated_at FROM "user" WHERE id = ?').get(userId) as any;
@@ -39,10 +40,23 @@ router.get('/profile', (req: Request, res: Response) => {
   let settings = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId);
   if (!settings) {
     const now = new Date().toISOString();
-    db.prepare(`
-      INSERT INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at)
-      VALUES (?, ?, '12h', 'dark', 1, ?)
-    `).run(`set_${userId}`, userId, now);
+    await withAuthoritativeTransaction(
+      {
+        operationType: 'insert', entityType: 'user-settings-defaults', entityId: userId,
+        payload: { userId, defaults: true }, schemaVersion: 1
+      },
+      async (client) => {
+        await client.query(
+          `INSERT INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at)
+           VALUES ($1, $2, '12h', 'dark', 1, $3) ON CONFLICT (user_id) DO NOTHING`,
+          [`set_${userId}`, userId, now]
+        );
+      },
+      () => db.prepare(`
+        INSERT INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at)
+        VALUES (?, ?, '12h', 'dark', 1, ?)
+      `).run(`set_${userId}`, userId, now)
+    );
     settings = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId);
   }
   res.json({ success: true, data: { user, settings } });
@@ -51,7 +65,7 @@ router.get('/profile', (req: Request, res: Response) => {
 /**
  * PATCH /api/profile
  */
-router.patch('/profile', requireAuth, (req: Request, res: Response) => {
+router.patch('/profile', requireAuth, async (req: Request, res: Response) => {
   const userId = getUserId(req);
   const { name, username, headline, email, image, auto_sync_interval, theme, is_public } = req.body;
   const db = getDb();
@@ -79,9 +93,54 @@ router.patch('/profile', requireAuth, (req: Request, res: Response) => {
     }
   }
 
-  if (name || normalizedUsername || headline || email || image !== undefined) {
-    try {
-      db.prepare(`
+  await withAuthoritativeTransaction(
+    {
+      operationType: 'update',
+      entityType: 'profile-and-settings',
+      entityId: userId,
+      payload: { userId, fields: Object.keys(req.body).filter((key) => key !== 'password') },
+      schemaVersion: 1
+    },
+    async (client) => {
+      if (name || normalizedUsername || headline || email || image !== undefined) {
+        await client.query(
+          `UPDATE users
+           SET name = COALESCE($1, name),
+               username = COALESCE($2, username),
+               headline = COALESCE($3, headline),
+               email = COALESCE($4, email),
+               image = COALESCE($5, image),
+               updated_at = $6
+           WHERE id = $7`,
+          [name || null, normalizedUsername, headline || null, email || null, image ?? null, now, userId]
+        );
+        await client.query(
+          `UPDATE "user"
+           SET name = COALESCE($1, name),
+               email = COALESCE($2, email),
+               image = COALESCE($3, image),
+               "updatedAt" = $4
+           WHERE id = $5`,
+          [name || null, email || null, image ?? null, now, userId]
+        );
+      }
+      if (auto_sync_interval || theme || typeof is_public === 'boolean') {
+        const isPublicInt = typeof is_public === 'boolean' ? (is_public ? 1 : 0) : null;
+        await client.query(
+          `UPDATE user_settings
+           SET auto_sync_interval = COALESCE($1, auto_sync_interval),
+               theme = COALESCE($2, theme),
+               is_public = COALESCE($3, is_public),
+               updated_at = $4
+           WHERE user_id = $5`,
+          [auto_sync_interval || null, theme || null, isPublicInt, now, userId]
+        );
+      }
+    },
+    () => {
+    if (name || normalizedUsername || headline || email || image !== undefined) {
+      try {
+        db.prepare(`
         UPDATE users
         SET name = COALESCE(?, name),
             username = COALESCE(?, username),
@@ -90,11 +149,11 @@ router.patch('/profile', requireAuth, (req: Request, res: Response) => {
             image = COALESCE(?, image),
             updated_at = ?
         WHERE id = ?
-      `).run(name || null, normalizedUsername, headline || null, email || null, image ?? null, now, userId);
-    } catch {
-      try {
-        db.exec('ALTER TABLE users ADD COLUMN image TEXT;');
-        db.prepare(`
+        `).run(name || null, normalizedUsername, headline || null, email || null, image ?? null, now, userId);
+      } catch {
+        try {
+          db.exec('ALTER TABLE users ADD COLUMN image TEXT;');
+          db.prepare(`
           UPDATE users
           SET name = COALESCE(?, name),
               username = COALESCE(?, username),
@@ -103,33 +162,34 @@ router.patch('/profile', requireAuth, (req: Request, res: Response) => {
               image = COALESCE(?, image),
               updated_at = ?
           WHERE id = ?
-        `).run(name || null, normalizedUsername, headline || null, email || null, image ?? null, now, userId);
-      } catch {}
-    }
+          `).run(name || null, normalizedUsername, headline || null, email || null, image ?? null, now, userId);
+        } catch {}
+      }
 
-    try {
-      db.prepare(`
+      try {
+        db.prepare(`
         UPDATE "user"
         SET name = COALESCE(?, name),
             email = COALESCE(?, email),
             image = COALESCE(?, image),
             updatedAt = ?
         WHERE id = ?
-      `).run(name || null, email || null, image ?? null, now, userId);
-    } catch {}
-  }
+        `).run(name || null, email || null, image ?? null, now, userId);
+      } catch {}
+    }
 
-  if (auto_sync_interval || theme || typeof is_public === 'boolean') {
-    const isPublicInt = typeof is_public === 'boolean' ? (is_public ? 1 : 0) : null;
-    db.prepare(`
+    if (auto_sync_interval || theme || typeof is_public === 'boolean') {
+      const isPublicInt = typeof is_public === 'boolean' ? (is_public ? 1 : 0) : null;
+      db.prepare(`
       UPDATE user_settings
       SET auto_sync_interval = COALESCE(?, auto_sync_interval),
           theme = COALESCE(?, theme),
           is_public = COALESCE(?, is_public),
           updated_at = ?
       WHERE user_id = ?
-    `).run(auto_sync_interval || null, theme || null, isPublicInt, now, userId);
-  }
+      `).run(auto_sync_interval || null, theme || null, isPublicInt, now, userId);
+    }
+  });
 
   let updatedUser = db.prepare('SELECT id, name, email, "emailVerified", image, createdAt as created_at, updatedAt as updated_at FROM "user" WHERE id = ?').get(userId) as any;
   const updatedLegacy = db.prepare('SELECT id, name, username, email, headline, created_at, updated_at FROM users WHERE id = ?').get(userId) as any;
@@ -692,10 +752,10 @@ const GoalSchema = z.object({
   end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'End date must be YYYY-MM-DD')
 });
 
-router.post('/goals', requireAuth, (req: Request, res: Response) => {
+router.post('/goals', requireAuth, async (req: Request, res: Response) => {
   try {
     const validated = GoalSchema.parse(req.body);
-    const created = goalService.createGoal(getUserId(req), validated);
+    const created = await goalService.createGoal(getUserId(req), validated);
     res.json({ success: true, data: created });
   } catch (err: any) {
     res.status(400).json({ success: false, error: err.message });
@@ -705,9 +765,9 @@ router.post('/goals', requireAuth, (req: Request, res: Response) => {
 /**
  * DELETE /api/goals/:id
  */
-router.delete('/goals/:id', requireAuth, (req: Request, res: Response) => {
+router.delete('/goals/:id', requireAuth, async (req: Request, res: Response) => {
   try {
-    const deleted = goalService.deleteGoal(getUserId(req), req.params.id);
+    const deleted = await goalService.deleteGoal(getUserId(req), req.params.id);
     res.json({ success: true, data: { deleted } });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });

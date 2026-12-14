@@ -14,7 +14,7 @@ describe('Database Maintenance: Actual Scheduled Execution & Pruning Tests', () 
     closeDb();
   });
 
-  it('prunes expired tiers while strictly preserving active history and latest snapshots', () => {
+  it('prunes expired tiers while strictly preserving active history and latest snapshots', async () => {
     const db = getDb();
     const userId = 'user_default';
     const now = new Date();
@@ -95,7 +95,7 @@ describe('Database Maintenance: Actual Scheduled Execution & Pruning Tests', () 
     `).run(userId, new Date(now.getTime() + 86400000).toISOString(), tFreshLog, tFreshLog);
 
     // Execute Maintenance Routine
-    const report1 = runDatabaseMaintenance();
+    const report1 = await runDatabaseMaintenance();
 
     expect(report1.prunedSyncLogs).toBe(1); // 'log_expired_45d'
     expect(report1.prunedSnapshots).toBe(2); // 'snap_old_1' and 'snap_old_2'
@@ -118,7 +118,7 @@ describe('Database Maintenance: Actual Scheduled Execution & Pruning Tests', () 
     expect(snapIds).toContain('snap_cf_sole_snapshot');
 
     // Idempotence test: executing again immediately should prune 0 records without errors
-    const report2 = runDatabaseMaintenance();
+    const report2 = await runDatabaseMaintenance();
     expect(report2.prunedSyncLogs).toBe(0);
     expect(report2.prunedSnapshots).toBe(0);
     expect(report2.prunedSessions).toBe(0);

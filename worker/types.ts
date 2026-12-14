@@ -1,3 +1,5 @@
+export type UserRole = 'super_admin' | 'professor' | 'student';
+
 export type AppEnv = {
   Bindings: {
     DB: D1Database;
@@ -20,10 +22,15 @@ export type AppEnv = {
     ATCODER_VERIFIER_URL?: string;
     ATCODER_VERIFIER_SERVICE_SECRET?: string;
     ATCODER_VERIFIER_SIGNING_SECRET?: string;
+    REPLICATION_NODE_ID?: string;
+    REPLICATION_TARGET_NODE_ID?: string;
   };
   Variables: {
     userId: string;
-    user: { userId: string; email?: string; name?: string };
+    userRole: UserRole;
+    institutionId?: string;
+    user: { userId: string; email?: string; name?: string; role?: UserRole };
+    ownershipContext?: import('./db/ownership-context').TrustedOwnershipContext;
   };
 };
 

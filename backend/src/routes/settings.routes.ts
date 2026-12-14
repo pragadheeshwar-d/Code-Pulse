@@ -1,4 +1,4 @@
-import express, { Router, Request, Response } from 'express';
+﻿import express, { Router, Request, Response } from 'express';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
@@ -44,7 +44,7 @@ function getSessionTokenFromReq(req: Request): string | null {
   return null;
 }
 
-function ensureUserSettingsRow(userId: string) {
+async function ensureUserSettingsRow(userId: string) {
   const db = getDb();
   const existing = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId);
   if (!existing) {
@@ -56,7 +56,7 @@ function ensureUserSettingsRow(userId: string) {
   }
 }
 
-function ensureNotificationRow(userId: string) {
+async function ensureNotificationRow(userId: string) {
   const db = getDb();
   const existing = db.prepare('SELECT * FROM user_notification_preferences WHERE user_id = ?').get(userId);
   if (!existing) {
@@ -121,12 +121,12 @@ function getMergedUser(userId: string): any {
 /**
  * GET /api/settings/all
  */
-router.get('/all', requireAuth, (req: Request, res: Response) => {
+router.get('/all', requireAuth, async (req: Request, res: Response) => {
   try {
     const userId = getUserId(req);
     const db = getDb();
-    ensureUserSettingsRow(userId);
-    ensureNotificationRow(userId);
+    await ensureUserSettingsRow(userId);
+    await ensureNotificationRow(userId);
 
     const user = getMergedUser(userId);
     if (!user) {
@@ -219,7 +219,7 @@ router.get('/all', requireAuth, (req: Request, res: Response) => {
 /**
  * GET /api/settings/username/check?username=...
  */
-router.get('/username/check', requireAuth, (req: Request, res: Response) => {
+router.get('/username/check', requireAuth, async (req: Request, res: Response) => {
   const userId = getUserId(req);
   const raw = String(req.query.username || '').trim().replace(/^@+/, '');
 
@@ -263,7 +263,7 @@ const personalSchema = z.object({
 /**
  * PATCH /api/settings/personal
  */
-router.patch('/personal', requireAuth, (req: Request, res: Response) => {
+router.patch('/personal', requireAuth, async (req: Request, res: Response) => {
   const parsed = personalSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ success: false, error: parsed.error.issues[0]?.message || 'Invalid personal info' });
@@ -367,7 +367,7 @@ router.post('/photo', requireAuth, express.json({ limit: '4mb' }), (req: Request
 /**
  * DELETE /api/settings/photo
  */
-router.delete('/photo', requireAuth, (req: Request, res: Response) => {
+router.delete('/photo', requireAuth, async (req: Request, res: Response) => {
   const userId = getUserId(req);
   const db = getDb();
   const now = new Date().toISOString();
@@ -389,7 +389,7 @@ const professionalSchema = z.object({
 /**
  * PATCH /api/settings/professional
  */
-router.patch('/professional', requireAuth, (req: Request, res: Response) => {
+router.patch('/professional', requireAuth, async (req: Request, res: Response) => {
   const parsed = professionalSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ success: false, error: parsed.error.issues[0]?.message || 'Invalid professional info' });
@@ -442,7 +442,7 @@ const educationSchema = z.object({
 /**
  * POST /api/settings/education
  */
-router.post('/education', requireAuth, (req: Request, res: Response) => {
+router.post('/education', requireAuth, async (req: Request, res: Response) => {
   const parsed = educationSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ success: false, error: parsed.error.issues[0]?.message || 'Invalid education entry' });
@@ -482,7 +482,7 @@ router.post('/education', requireAuth, (req: Request, res: Response) => {
 /**
  * PATCH /api/settings/education/:id
  */
-router.patch('/education/:id', requireAuth, (req: Request, res: Response) => {
+router.patch('/education/:id', requireAuth, async (req: Request, res: Response) => {
   const parsed = educationSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ success: false, error: parsed.error.issues[0]?.message || 'Invalid education entry' });
@@ -526,7 +526,7 @@ router.patch('/education/:id', requireAuth, (req: Request, res: Response) => {
 /**
  * DELETE /api/settings/education/:id
  */
-router.delete('/education/:id', requireAuth, (req: Request, res: Response) => {
+router.delete('/education/:id', requireAuth, async (req: Request, res: Response) => {
   const userId = getUserId(req);
   const db = getDb();
   const result = db.prepare('DELETE FROM user_education WHERE id = ? AND user_id = ?').run(req.params.id, userId);
@@ -546,7 +546,7 @@ const socialLinkSchema = z.object({
 /**
  * POST /api/settings/social-links
  */
-router.post('/social-links', requireAuth, (req: Request, res: Response) => {
+router.post('/social-links', requireAuth, async (req: Request, res: Response) => {
   const parsed = socialLinkSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ success: false, error: parsed.error.issues[0]?.message || 'Invalid social link' });
@@ -588,7 +588,7 @@ router.post('/social-links', requireAuth, (req: Request, res: Response) => {
 /**
  * PATCH /api/settings/social-links/:id
  */
-router.patch('/social-links/:id', requireAuth, (req: Request, res: Response) => {
+router.patch('/social-links/:id', requireAuth, async (req: Request, res: Response) => {
   const parsed = socialLinkSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ success: false, error: parsed.error.issues[0]?.message || 'Invalid social link' });
@@ -633,7 +633,7 @@ router.patch('/social-links/:id', requireAuth, (req: Request, res: Response) => 
 /**
  * DELETE /api/settings/social-links/:id
  */
-router.delete('/social-links/:id', requireAuth, (req: Request, res: Response) => {
+router.delete('/social-links/:id', requireAuth, async (req: Request, res: Response) => {
   const userId = getUserId(req);
   const db = getDb();
   const result = db.prepare('DELETE FROM user_social_links WHERE id = ? AND user_id = ?').run(req.params.id, userId);
@@ -794,7 +794,7 @@ const visibilitySchema = z.object({
 /**
  * PATCH /api/settings/visibility
  */
-router.patch('/visibility', requireAuth, (req: Request, res: Response) => {
+router.patch('/visibility', requireAuth, async (req: Request, res: Response) => {
   const parsed = visibilitySchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ success: false, error: parsed.error.issues[0]?.message || 'Invalid visibility preferences' });
@@ -805,7 +805,7 @@ router.patch('/visibility', requireAuth, (req: Request, res: Response) => {
   const db = getDb();
   const d = parsed.data;
   const now = new Date().toISOString();
-  ensureUserSettingsRow(userId);
+  await ensureUserSettingsRow(userId);
 
   const boolToInt = (val: boolean | undefined): number | null =>
     typeof val === 'boolean' ? (val ? 1 : 0) : null;
@@ -874,7 +874,7 @@ router.patch('/visibility', requireAuth, (req: Request, res: Response) => {
 /**
  * GET /api/settings/security
  */
-router.get('/security', requireAuth, (req: Request, res: Response) => {
+router.get('/security', requireAuth, async (req: Request, res: Response) => {
   const userId = getUserId(req);
   const db = getDb();
   const currentToken = getSessionTokenFromReq(req);
@@ -984,7 +984,7 @@ router.post('/security/change-password', requireAuth, async (req: Request, res: 
 /**
  * DELETE /api/settings/security/sessions/:id
  */
-router.delete('/security/sessions/:id', requireAuth, (req: Request, res: Response) => {
+router.delete('/security/sessions/:id', requireAuth, async (req: Request, res: Response) => {
   const userId = getUserId(req);
   const db = getDb();
   try {
@@ -1002,7 +1002,7 @@ router.delete('/security/sessions/:id', requireAuth, (req: Request, res: Respons
 /**
  * POST /api/settings/security/logout-all
  */
-router.post('/security/logout-all', requireAuth, (req: Request, res: Response) => {
+router.post('/security/logout-all', requireAuth, async (req: Request, res: Response) => {
   if (req.body?.confirm !== true) {
     res.status(400).json({ success: false, error: 'Confirmation is required.' });
     return;
@@ -1037,7 +1037,7 @@ const notificationsSchema = z.object({
 /**
  * PATCH /api/settings/notifications
  */
-router.patch('/notifications', requireAuth, (req: Request, res: Response) => {
+router.patch('/notifications', requireAuth, async (req: Request, res: Response) => {
   const parsed = notificationsSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ success: false, error: parsed.error.issues[0]?.message || 'Invalid notification settings' });
@@ -1046,7 +1046,7 @@ router.patch('/notifications', requireAuth, (req: Request, res: Response) => {
 
   const userId = getUserId(req);
   const db = getDb();
-  ensureNotificationRow(userId);
+  await ensureNotificationRow(userId);
   const d = parsed.data;
   const now = new Date().toISOString();
   const b = (v: boolean | undefined) => (typeof v === 'boolean' ? (v ? 1 : 0) : null);
@@ -1090,7 +1090,7 @@ router.patch('/notifications', requireAuth, (req: Request, res: Response) => {
 /**
  * GET /api/settings/export
  */
-router.get('/export', requireAuth, (req: Request, res: Response) => {
+router.get('/export', requireAuth, async (req: Request, res: Response) => {
   const userId = getUserId(req);
   const db = getDb();
   const user = getMergedUser(userId);

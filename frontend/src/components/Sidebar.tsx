@@ -28,7 +28,15 @@ import {
   Flame,
   Sun,
   Moon,
-  User as UserIcon
+  User as UserIcon,
+  Users,
+  FolderKanban,
+  ClipboardList,
+  FileSpreadsheet,
+  Building2,
+  ShieldCheck,
+  GraduationCap,
+  Activity
 } from 'lucide-react';
 import { UserProfile, PlatformCardData } from '../types';
 import { getAuthToken } from '../services/api';
@@ -39,6 +47,9 @@ export type NavItem =
   | 'dashboard'
   | 'platforms'
   | 'problems'
+  | 'assignments'
+  | 'campus-dashboard'
+  | 'campus-leaderboard'
   | 'analytics'
   | 'goals'
   | 'contests'
@@ -47,7 +58,17 @@ export type NavItem =
   | 'profile'
   | 'leaderboard'
   | 'card'
-  | 'settings';
+  | 'settings'
+  | 'prof-overview'
+  | 'prof-students'
+  | 'prof-batches'
+  | 'prof-assignments'
+  | 'prof-analytics'
+  | 'prof-leaderboard'
+  | 'prof-reports'
+  | 'prof-settings'
+  | 'admin-institutions'
+  | 'admin-health';
 
 interface NavSection {
   title: string;
@@ -140,7 +161,34 @@ export const Sidebar: React.FC<SidebarProps> = ({
     };
   }, [currentTab, isCollapsed, connectedPlatforms.length]);
 
-  const sections: NavSection[] = [
+  const userRole = user?.role || 'student';
+  const isProfessorView = userRole === 'professor' || (userRole === 'super_admin' && currentTab.startsWith('prof-'));
+  const isDarkNav = false;
+
+  const professorSections: NavSection[] = [
+    {
+      title: 'INSTITUTION',
+      items: [
+        { id: 'prof-overview', label: 'Overview', icon: LayoutDashboard },
+        { id: 'prof-students', label: 'Student Management', icon: Users },
+        { id: 'prof-batches', label: 'Batch Management', icon: FolderKanban },
+        { id: 'prof-assignments', label: 'Problem Assignment', icon: ClipboardList }
+      ]
+    },
+    {
+      title: 'ANALYTICS & REPORTS',
+      items: [
+        { id: 'prof-analytics', label: 'Performance Analytics', icon: BarChart3 },
+        { id: 'prof-leaderboard', label: 'Leaderboard', icon: Medal },
+        { id: 'prof-reports', label: 'Reports', icon: FileSpreadsheet },
+        { id: 'prof-settings', label: 'Settings', icon: Settings }
+      ]
+    }
+  ];
+
+  const isEnrolledStudent = userRole === 'student' && Boolean(user?.institution?.id);
+
+  const studentSections: NavSection[] = [
     {
       title: 'WORKSPACE',
       items: [
@@ -150,6 +198,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
         { id: 'activity', label: 'Activity', icon: Calendar }
       ]
     },
+    ...(isEnrolledStudent
+      ? [
+          {
+            title: 'CAMPUS',
+            items: [
+              { id: 'campus-dashboard' as NavItem, label: 'Campus Dashboard', icon: GraduationCap },
+              { id: 'assignments' as NavItem, label: 'Assignments', icon: ClipboardList },
+              { id: 'campus-leaderboard' as NavItem, label: 'Campus Leaderboard', icon: Medal }
+            ]
+          }
+        ]
+      : []),
     {
       title: 'INSIGHTS',
       items: [
@@ -163,11 +223,30 @@ export const Sidebar: React.FC<SidebarProps> = ({
         { id: 'platforms', label: 'Platforms', icon: Layers },
         { id: 'github', label: 'GitHub', icon: GitBranch },
         { id: 'profile', label: 'Profile', icon: UserIcon },
-        { id: 'leaderboard', label: 'Leaderboard', icon: Medal },
+        { id: 'leaderboard', label: 'Global Leaderboard', icon: Medal },
         { id: 'card', label: 'CodePulse Card', icon: Sparkles }
       ]
     }
   ];
+
+  const sections: NavSection[] =
+    userRole === 'professor'
+      ? professorSections
+      : userRole === 'super_admin'
+      ? [
+          {
+            title: 'SUPER ADMIN',
+            items: [
+              { id: 'admin-institutions', label: 'Institutions & Roles', icon: Building2 },
+              { id: 'admin-health', label: 'System Health & Catalog', icon: Activity }
+            ]
+          },
+          ...professorSections.map(sec => ({
+            ...sec,
+            items: sec.items.filter(item => item.id !== 'prof-settings')
+          }))
+        ]
+      : studentSections;
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -201,13 +280,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
     const collapsed = !isMobile && isCollapsed;
 
     return (
-      <div className="flex h-full w-full max-w-full sidebar-glass text-[var(--text)] select-none overflow-hidden">
+      <div
+        className={`flex h-full w-full max-w-full select-none overflow-hidden ${
+          isDarkNav
+            ? 'bg-[#0B1120] text-slate-100 border-r border-slate-800/80'
+            : 'sidebar-glass text-[var(--text)]'
+        }`}
+      >
         {/* LEFT MAIN GLASS COLUMN */}
         <div className="flex flex-col justify-between flex-1 min-w-0 h-full overflow-hidden">
           <div className="flex flex-col min-h-0 flex-1 overflow-hidden">
             {/* Brand Header */}
             <div
-              className={`border-b border-[var(--border)] flex items-center ${
+              className={`border-b ${isDarkNav ? 'border-slate-800/80' : 'border-[var(--border)]'} flex items-center ${
                 collapsed ? 'px-1.5 py-2.5 justify-center flex-col gap-1.5' : 'px-3.5 py-3.5 justify-between'
               } shrink-0`}
             >
@@ -251,12 +336,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   if (onCloseMobile) onCloseMobile();
                 }}
                 title="Jump to page or action... (Ctrl+K or /)"
-                className={`liquid-btn glass-pill w-full flex items-center ${
+                className={`w-full flex items-center ${
                   collapsed ? 'justify-center px-2 py-2' : 'justify-between px-2.5 py-2'
-                } rounded-xl text-xs text-[var(--muted)] hover:text-[var(--text)] hover:border-[var(--accent)]/40 transition-all shadow-sm`}
+                } rounded-xl text-xs transition-all shadow-sm ${
+                  isDarkNav
+                    ? 'bg-slate-800/70 border border-slate-700/80 text-slate-300 hover:text-white hover:border-blue-500/50'
+                    : 'liquid-btn glass-pill text-[var(--muted)] hover:text-[var(--text)] hover:border-[var(--accent)]/40'
+                }`}
               >
                 <div className="flex items-center gap-2 min-w-0">
-                  <Search className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                  <Search className={`w-3.5 h-3.5 shrink-0 ${isDarkNav ? 'text-blue-400' : 'text-[var(--accent)]'}`} />
                   {!collapsed && <span className="truncate">Jump to page or action...</span>}
                 </div>
                 {!collapsed && (
@@ -276,7 +365,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {pillStyle.visible && (
                 <div
                   aria-hidden="true"
-                  className={`pointer-events-none absolute ${collapsed ? 'left-1.5 right-1.5' : 'left-3 right-3'} rounded-xl bg-[var(--primary)] shadow-[0_6px_18px_-4px_rgba(11,18,32,0.28)] transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] z-0`}
+                  className={`pointer-events-none absolute ${collapsed ? 'left-1.5 right-1.5' : 'left-3 right-3'} rounded-xl ${
+                    isProfessorView || userRole === 'super_admin'
+                      ? 'bg-gradient-to-r from-blue-600 to-purple-600 shadow-[0_6px_20px_rgba(79,70,229,0.28)]'
+                      : 'bg-[var(--primary)] shadow-[0_6px_20px_rgba(79,70,229,0.22)]'
+                  } transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] z-0`}
                   style={{
                     top: `${pillStyle.top}px`,
                     height: `${pillStyle.height}px`
@@ -288,7 +381,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <React.Fragment key={section.title}>
                   <div className="space-y-1 relative z-10">
                     {!collapsed && (
-                      <span className="px-2.5 text-[10px] font-mono font-semibold text-[var(--muted)] tracking-wider block">
+                      <span className={`px-2.5 text-[10px] font-mono font-semibold tracking-wider block ${isDarkNav ? 'text-slate-400' : 'text-[var(--muted)]'}`}>
                         {section.title}
                       </span>
                     )}
@@ -309,13 +402,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                 collapsed ? 'justify-center px-2 py-2' : 'gap-2.5 px-2.5 py-1.5'
                               } rounded-xl text-xs font-medium transition-colors duration-200 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] ${
                                 isActive
-                                  ? 'bg-[var(--primary)] text-[var(--on-primary)] font-semibold shadow-sm'
+                                  ? `${!pillStyle.visible ? (isProfessorView || userRole === 'super_admin' ? 'bg-gradient-to-r from-blue-600 to-purple-600' : 'bg-[var(--primary)]') : ''} text-white font-semibold`
                                   : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)]'
                               }`}
                             >
                               <Icon
                                 className={`w-4 h-4 shrink-0 transition-colors ${
-                                  isActive ? 'text-[var(--on-primary)]' : 'text-[var(--muted)]'
+                                  isActive
+                                    ? 'text-white'
+                                    : 'text-[var(--muted)]'
                                 }`}
                               />
                               {!collapsed && <span className="truncate">{item.label}</span>}
@@ -367,8 +462,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </React.Fragment>
               ))}
 
-              {/* Settings Nav Item */}
-              <div className="pt-2 border-t border-[var(--border)] relative z-10">
+              {/* Settings Nav Item (only for non-professor roles, since Professor already has Settings in Analytics & Reports) */}
+              {userRole !== 'professor' && (
+              <div className={`pt-2 border-t ${isDarkNav ? 'border-slate-800/80' : 'border-[var(--border)]'} relative z-10`}>
                 <button
                   ref={el => {
                     itemRefs.current['settings'] = el;
@@ -379,29 +475,32 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     collapsed ? 'justify-center px-2 py-2' : 'gap-2.5 px-2.5 py-1.5'
                   } rounded-xl text-xs font-medium transition-colors duration-200 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] ${
                     currentTab === 'settings'
-                      ? 'text-[var(--on-primary)] font-semibold'
-                      : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)]'
+                      ? isDarkNav ? 'text-white font-semibold' : 'text-[var(--on-primary)] font-semibold'
+                      : isDarkNav ? 'text-slate-300 hover:text-white hover:bg-slate-800/70' : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)]'
                   }`}
                 >
                   <Settings
                     className={`w-4 h-4 shrink-0 ${
-                      currentTab === 'settings' ? 'text-[var(--on-primary)]' : 'text-[var(--muted)]'
+                      currentTab === 'settings'
+                        ? isDarkNav ? 'text-white' : 'text-[var(--on-primary)]'
+                        : isDarkNav ? 'text-slate-400' : 'text-[var(--muted)]'
                     }`}
                   />
                   {!collapsed && <span className="truncate">Settings</span>}
                 </button>
               </div>
+              )}
             </div>
           </div>
 
           {/* Bottom Section: User Profile */}
-          <div className={`${collapsed ? 'p-1.5 space-y-1.5' : 'p-3 space-y-2'} border-t border-[var(--border)] backdrop-blur-xl shrink-0`}>
+          <div className={`${collapsed ? 'p-1.5 space-y-1.5' : 'p-3 space-y-2'} border-t ${isDarkNav ? 'border-slate-800/80' : 'border-[var(--border)]'} backdrop-blur-xl shrink-0`}>
 
             {/* User Session Row */}
             <div
               className={`flex items-center ${
                 collapsed ? 'justify-center p-1.5' : 'justify-between p-2'
-              } rounded-xl bg-[var(--glass-pill-bg)] border border-[var(--border)] gap-2`}
+              } rounded-xl ${isDarkNav ? 'bg-slate-800/70 border border-slate-700/70' : 'bg-[var(--glass-pill-bg)] border border-[var(--border)]'} gap-2`}
             >
               <div className={`flex items-center gap-2 min-w-0 ${collapsed ? '' : 'flex-1'}`}>
                 <div
@@ -416,10 +515,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </div>
                 {!collapsed && (
                   <div className="flex flex-col text-left min-w-0 flex-1">
-                    <span className="text-xs font-medium text-[var(--text)] truncate leading-tight">
+                    <span className={`text-xs font-medium truncate leading-tight ${isDarkNav ? 'text-white' : 'text-[var(--text)]'}`}>
                       {user?.name || (user?.email ? user.email.split('@')[0] : 'Developer')}
                     </span>
-                    <span className="text-[10px] text-[var(--muted)] truncate font-mono" title={user?.email || ''}>
+                    <span className={`text-[10px] truncate font-mono ${isDarkNav ? 'text-slate-400' : 'text-[var(--muted)]'}`} title={user?.email || ''}>
                       {user?.email || (isLoggedIn ? 'Active Session' : 'Offline')}
                     </span>
                   </div>
@@ -434,7 +533,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   }}
                   title="Sign Out"
                   aria-label="Sign Out"
-                  className="p-1.5 rounded-md text-[var(--muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-muted)] transition shrink-0"
+                  className={`p-1.5 rounded-md transition shrink-0 ${isDarkNav ? 'text-slate-400 hover:text-rose-400 hover:bg-rose-500/15' : 'text-[var(--muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-muted)]'}`}
                 >
                   <LogOut className="w-3.5 h-3.5" />
                 </button>
@@ -455,7 +554,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
 
             {!collapsed && (
-              <div className="px-1 flex items-center justify-between text-[10px] text-[var(--muted)] font-mono">
+              <div className={`px-1 flex items-center justify-between text-[10px] font-mono ${isDarkNav ? 'text-slate-400' : 'text-[var(--muted)]'}`}>
                 <div className="flex items-center gap-1.5">
                   <span
                     className={`w-1.5 h-1.5 rounded-full ${

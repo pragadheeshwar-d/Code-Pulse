@@ -9,6 +9,11 @@ import { VerificationService } from '../services/verification';
 import practiceRoutes from './practice';
 import leaderboardRoutes from './leaderboard';
 import settingsRoutes from './settings';
+import professorRoutes from './professor';
+import adminRoutes from './admin';
+import assignmentsRoutes from './assignments';
+import enrollmentRoutes from './enrollment';
+import campusRoutes from './campus';
 import type { AppEnv, PlatformType } from '../types';
 
 const app = new Hono<AppEnv>();
@@ -33,13 +38,30 @@ app.get('/profile', async (c) => {
   ).bind(userId).first<any>();
 
   const legacyUser = await db.prepare(
-    'SELECT id, name, username, email, headline, created_at, updated_at FROM users WHERE id = ?'
+    'SELECT id, name, username, email, headline, role, register_number, department, academic_year, section, created_at, updated_at FROM users WHERE id = ?'
+  ).bind(userId).first<any>();
+
+  const institution = await db.prepare(
+    `SELECT i.id, i.name, i.code, im.role as membership_role
+     FROM institution_members im
+     JOIN institutions i ON i.id = im.institution_id
+     WHERE im.user_id = ? AND im.status = 'active'
+     LIMIT 1`
   ).bind(userId).first<any>();
 
   if (!user) {
     user = legacyUser;
   } else if (legacyUser) {
     user.username = legacyUser.username ?? null;
+    user.role = legacyUser.role ?? 'student';
+    user.register_number = legacyUser.register_number ?? null;
+    user.department = legacyUser.department ?? null;
+    user.academic_year = legacyUser.academic_year ?? null;
+    user.section = legacyUser.section ?? null;
+  }
+  if (user) {
+    user.role = user.role || 'student';
+    user.institution = institution ? { id: institution.id, name: institution.name, code: institution.code, role: institution.membership_role } : null;
   }
 
   let settings = await db.prepare(
@@ -66,7 +88,7 @@ app.patch('/profile', requireAuth, async (c) => {
   let normalizedUsername: string | null = null;
   if (typeof body.username === 'string' && body.username.trim().length > 0) {
     normalizedUsername = body.username.trim().replace(/^@+/, '');
-    if (!/^[a-zA-Z0-9._-]{2,40}$/.test(normalizedUsername)) {
+    if (!/^[a-zA-Z0-9._-]{2,40}$/.test(normalizedUsername!)) {
       return c.json({
         success: false,
         error: 'Username must be 2–40 characters using only letters, numbers, ".", "_", or "-".'
@@ -611,6 +633,7 @@ app.get('/goals', async (c) => {
 
 app.post('/goals', requireAuth, async (c) => {
   const userId = c.get('userId');
+  if (!userId) return c.json({ success: false, error: 'Authentication required' }, 401);
   const body = await c.req.json().catch(() => ({}));
   const parsed = GoalSchema.safeParse(body);
   
@@ -625,9 +648,12 @@ app.post('/goals', requireAuth, async (c) => {
 
 app.delete('/goals/:id', requireAuth, async (c) => {
   const userId = c.get('userId');
+  if (typeof userId !== 'string') return c.json({ success: false, error: 'Authentication required' }, 401);
+  const authenticatedUserId: string = userId;
   const id = c.req.param('id');
+  if (!id) return c.json({ success: false, error: 'Goal id is required' }, 400);
   const goalService = new GoalService(c.env.DB);
-  await goalService.deleteGoal(userId, id);
+  await goalService.deleteGoal(authenticatedUserId, id);
   return c.json({ success: true, data: { message: 'Goal deleted' } });
 });
 
@@ -666,5 +692,10 @@ app.get('/sync-logs', async (c) => {
 app.route('/practice', practiceRoutes);
 app.route('/leaderboard', leaderboardRoutes);
 app.route('/settings', settingsRoutes);
+app.route('/professor', professorRoutes);
+app.route('/admin', adminRoutes);
+app.route('/assignments', assignmentsRoutes);
+app.route('/enrollment', enrollmentRoutes);
+app.route('/campus', campusRoutes);
 
 export default app;
