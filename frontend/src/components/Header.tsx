@@ -129,7 +129,7 @@ export const Header: React.FC<HeaderProps> = ({
 
     return (
       <span className="glass-pill inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[var(--muted)] text-[11px] font-mono">
-        <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shadow-[0_0_8px_#00F0FF] shrink-0" />
+        <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shadow-[0_0_6px_var(--accent)] shrink-0" />
         <span>Synced {lastSyncedText}</span>
       </span>
     );

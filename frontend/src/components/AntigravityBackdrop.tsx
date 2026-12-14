@@ -90,7 +90,7 @@ export const AntigravityBackdrop: React.FC = () => {
       time += 0.012;
       ctx.clearRect(0, 0, width, height);
 
-      const rippleColor = isLight ? '79, 70, 229' : '168, 85, 247';
+      const rippleColor = isLight ? '0, 122, 255' : '56, 189, 248';
 
       for (let i = ripples.length - 1; i >= 0; i--) {
         const rip = ripples[i];

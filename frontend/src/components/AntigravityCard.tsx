@@ -14,10 +14,10 @@ interface AntigravityCardProps extends React.HTMLAttributes<HTMLDivElement> {
 }
 
 const GLOW_COLORS: Record<NonNullable<AntigravityCardProps['glowTone']>, string> = {
-  cyan: 'rgba(79, 70, 229, 0.11)',
-  violet: 'rgba(168, 85, 247, 0.14)',
-  uv: 'rgba(147, 51, 234, 0.14)',
-  emerald: 'rgba(16, 185, 129, 0.12)'
+  cyan: 'rgba(56, 189, 248, 0.14)',
+  violet: 'rgba(99, 102, 241, 0.12)',
+  uv: 'rgba(125, 211, 252, 0.14)',
+  emerald: 'rgba(16, 185, 129, 0.11)'
 };
 
 export const AntigravityCard: React.FC<AntigravityCardProps> = ({
@@ -56,8 +56,8 @@ export const AntigravityCard: React.FC<AntigravityCardProps> = ({
       const relX = (e.clientX - rect.left) / rect.width;
       const relY = (e.clientY - rect.top) / rect.height;
 
-      const ry = (relX - 0.5) * 4.5;
-      const rx = (0.5 - relY) * 4;
+      const ry = (relX - 0.5) * 2.2;
+      const rx = (0.5 - relY) * 2;
 
       setGlowPos({
         x: `${Math.round(relX * 100)}%`,
@@ -97,9 +97,9 @@ export const AntigravityCard: React.FC<AntigravityCardProps> = ({
 
   const dynamicTransform =
     !prefersReducedMotion && (tilt.hovered || tilt.pressed)
-      ? `perspective(950px) rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg) translate3d(0, ${
-          tilt.pressed ? '2px' : '-3px'
-        }, 0) scale(${tilt.pressed ? '0.99' : '1.008'})`
+      ? `perspective(1100px) rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg) translate3d(0, ${
+          tilt.pressed ? '1px' : '-2px'
+        }, 0) scale(${tilt.pressed ? '0.985' : '1.004'})`
       : undefined;
 
   return (
@@ -109,13 +109,13 @@ export const AntigravityCard: React.FC<AntigravityCardProps> = ({
       onMouseLeave={handleLeave}
       onMouseDown={handleDown}
       onMouseUp={handleUp}
-      className={`glass-panel liquid-shape relative overflow-hidden rounded-2xl ${floatClass} ${className}`}
+      className={`glass-panel relative overflow-hidden rounded-[22px] ${floatClass} ${className}`}
       style={{
         ...style,
         transform: dynamicTransform,
         transition: tilt.hovered
-          ? 'transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), border-radius 0.7s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.35s ease, box-shadow 0.4s ease'
-          : 'transform 0.65s cubic-bezier(0.19, 1, 0.22, 1), border-radius 0.7s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.35s ease, box-shadow 0.4s ease'
+          ? 'transform 0.24s cubic-bezier(0.32, 0.72, 0, 1), border-color 0.28s ease, box-shadow 0.32s ease'
+          : 'transform 0.5s cubic-bezier(0.32, 0.72, 0, 1), border-color 0.28s ease, box-shadow 0.32s ease'
       }}
       {...rest}
     >

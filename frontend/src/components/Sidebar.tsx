@@ -276,7 +276,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {pillStyle.visible && (
                 <div
                   aria-hidden="true"
-                  className={`pointer-events-none absolute ${collapsed ? 'left-1.5 right-1.5' : 'left-3 right-3'} rounded-xl bg-[var(--primary)] shadow-[0_6px_20px_rgba(79,70,229,0.22)] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] z-0`}
+                  className={`pointer-events-none absolute ${collapsed ? 'left-1.5 right-1.5' : 'left-3 right-3'} rounded-xl bg-[var(--primary)] shadow-[0_6px_18px_-4px_rgba(11,18,32,0.28)] transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] z-0`}
                   style={{
                     top: `${pillStyle.top}px`,
                     height: `${pillStyle.height}px`
@@ -309,7 +309,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                 collapsed ? 'justify-center px-2 py-2' : 'gap-2.5 px-2.5 py-1.5'
                               } rounded-xl text-xs font-medium transition-colors duration-200 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] ${
                                 isActive
-                                  ? `${!pillStyle.visible ? 'bg-[var(--primary)]' : ''} text-[var(--on-primary)] font-semibold`
+                                  ? 'bg-[var(--primary)] text-[var(--on-primary)] font-semibold shadow-sm'
                                   : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)]'
                               }`}
                             >
