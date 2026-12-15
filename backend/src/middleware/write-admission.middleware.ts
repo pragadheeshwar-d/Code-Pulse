@@ -25,7 +25,10 @@ export async function writeAdmissionMiddleware(req: Request, res: Response, next
       (process.env.VITEST === 'true' || process.env.NODE_ENV === 'test') &&
       Boolean(process.env.DATABASE_PATH) &&
       process.env.DB_DIALECT !== 'postgres';
-    if (!isSqliteTestFixture && (process.env.DATABASE_URL || process.env.DB_DIALECT === 'postgres')) {
+    const isPostgres =
+      process.env.DB_DIALECT === 'postgres' ||
+      /^postgres(ql)?:\/\//i.test(process.env.DATABASE_URL || '');
+    if (!isSqliteTestFixture && isPostgres) {
       if (!isPrimaryWriteEnabled()) {
         throw new Error('WRITE_AUTHORITY_UNAVAILABLE');
       }
