@@ -11,7 +11,8 @@ import {
   VerificationConfirmResponse
 } from './verification.types.js';
 import crypto from 'crypto';
-import { withAuthoritativeTransaction } from '../db/postgres-fencing.js';
+import { isPostgresEnabled, withAuthoritativeTransaction } from '../db/postgres-fencing.js';
+import { postgresAdapter } from '../db/adapter/postgres.adapter.js';
 
 export class VerificationService {
   private syncService = new SyncService();
@@ -64,7 +65,7 @@ export class VerificationService {
     platform: VerificationPlatform,
     usernameOrUrl: string
   ): Promise<VerificationStartResponse> {
-    const db = getDb();
+    const db = isPostgresEnabled() ? (null as any) : getDb();
 
     // 1. Validate platform
     const validPlatforms: VerificationPlatform[] = ['leetcode', 'codechef', 'codeforces', 'geeksforgeeks', 'atcoder'];
@@ -86,10 +87,16 @@ export class VerificationService {
     }
 
     // 4. Security Rule: Prevent another user from claiming an already verified profile
-    const alreadyVerified = db.prepare(`
-      SELECT user_id FROM platform_accounts 
-      WHERE platform = ? AND LOWER(username) = LOWER(?) AND is_verified = 1
-    `).get(platform, trimmedUsername) as { user_id: string } | undefined;
+    const alreadyVerified = isPostgresEnabled()
+      ? (await postgresAdapter.query(
+          `SELECT user_id FROM platform_accounts
+           WHERE platform = $1 AND LOWER(username) = LOWER($2) AND is_verified = 1`,
+          [platform, trimmedUsername]
+        )).rows[0] as { user_id: string } | undefined
+      : db.prepare(`
+          SELECT user_id FROM platform_accounts 
+          WHERE platform = ? AND LOWER(username) = LOWER(?) AND is_verified = 1
+        `).get(platform, trimmedUsername) as { user_id: string } | undefined;
 
     if (alreadyVerified && alreadyVerified.user_id !== userId) {
       throw new Error(`The ${platform} profile '@${trimmedUsername}' is already linked and verified by another CodePulse user.`);
@@ -98,11 +105,18 @@ export class VerificationService {
     // 5. Invalidation and Regeneration Cooldown
     const cooldownMs = process.env.NODE_ENV === 'test' ? (process.env.TEST_VERIFICATION_COOLDOWN ? 30000 : 0) : 30000;
     if (cooldownMs > 0) {
-      const recent = db.prepare(`
-        SELECT created_at FROM verification_challenges
-        WHERE user_id = ? AND platform = ? AND consumed_at IS NULL
-        ORDER BY created_at DESC LIMIT 1
-      `).get(userId, platform) as { created_at: string } | undefined;
+      const recent = isPostgresEnabled()
+        ? (await postgresAdapter.query(
+            `SELECT created_at FROM verification_challenges
+             WHERE user_id = $1 AND platform = $2 AND consumed_at IS NULL
+             ORDER BY created_at DESC LIMIT 1`,
+            [userId, platform]
+          )).rows[0] as { created_at: string } | undefined
+        : db.prepare(`
+            SELECT created_at FROM verification_challenges
+            WHERE user_id = ? AND platform = ? AND consumed_at IS NULL
+            ORDER BY created_at DESC LIMIT 1
+          `).get(userId, platform) as { created_at: string } | undefined;
 
       if (recent) {
         const elapsed = Date.now() - new Date(recent.created_at).getTime();
@@ -177,14 +191,21 @@ export class VerificationService {
     platform: VerificationPlatform,
     providedToken?: string
   ): Promise<VerificationConfirmResponse> {
-    const db = getDb();
+    const db = isPostgresEnabled() ? (null as any) : getDb();
 
     // 1. Fetch active challenge
-    const challenge = db.prepare(`
-      SELECT * FROM verification_challenges
-      WHERE user_id = ? AND platform = ? AND consumed_at IS NULL
-      ORDER BY created_at DESC LIMIT 1
-    `).get(userId, platform) as VerificationChallengeRecord | undefined;
+    const challenge = isPostgresEnabled()
+      ? (await postgresAdapter.query(
+          `SELECT * FROM verification_challenges
+           WHERE user_id = $1 AND platform = $2 AND consumed_at IS NULL
+           ORDER BY created_at DESC LIMIT 1`,
+          [userId, platform]
+        )).rows[0] as unknown as VerificationChallengeRecord | undefined
+      : db.prepare(`
+          SELECT * FROM verification_challenges
+          WHERE user_id = ? AND platform = ? AND consumed_at IS NULL
+          ORDER BY created_at DESC LIMIT 1
+        `).get(userId, platform) as VerificationChallengeRecord | undefined;
 
     if (!challenge) {
       throw new Error(`No active verification challenge found for ${platform}. Please start verification first.`);
@@ -204,7 +225,9 @@ export class VerificationService {
     const newAttempts = challenge.attempts + 1;
     await withAuthoritativeTransaction(
       { operationType: 'update', entityType: 'verification-challenge', entityId: challenge.id, payload: { userId, platform, action: 'attempt', attempt: newAttempts }, schemaVersion: 1 },
-      async (_client) => {},
+      async (client) => {
+        await client.query(`UPDATE verification_challenges SET attempts = $1 WHERE id = $2`, [newAttempts, challenge.id]);
+      },
       () => db.prepare(`
       UPDATE verification_challenges SET attempts = ? WHERE id = ?
     `).run(newAttempts, challenge.id));
@@ -329,20 +352,33 @@ export class VerificationService {
    * Retrieves active verification challenge status or account verification state.
    */
   async getVerificationStatus(userId: string, platform: VerificationPlatform): Promise<VerificationStatusResponse> {
-    const db = getDb();
+    const db = isPostgresEnabled() ? (null as any) : getDb();
 
     // Check account status
-    const account = db.prepare(`
-      SELECT username, is_verified, verified_at, profile_url FROM platform_accounts
-      WHERE user_id = ? AND platform = ?
-    `).get(userId, platform) as { username: string; is_verified: number; verified_at: string | null; profile_url: string } | undefined;
+    const account = isPostgresEnabled()
+      ? (await postgresAdapter.query(
+          `SELECT username, is_verified, verified_at, profile_url FROM platform_accounts
+           WHERE user_id = $1 AND platform = $2`,
+          [userId, platform]
+        )).rows[0] as { username: string; is_verified: number; verified_at: string | null; profile_url: string } | undefined
+      : db.prepare(`
+          SELECT username, is_verified, verified_at, profile_url FROM platform_accounts
+          WHERE user_id = ? AND platform = ?
+        `).get(userId, platform) as { username: string; is_verified: number; verified_at: string | null; profile_url: string } | undefined;
 
     // Check active challenge
-    const challenge = db.prepare(`
-      SELECT * FROM verification_challenges
-      WHERE user_id = ? AND platform = ? AND consumed_at IS NULL
-      ORDER BY created_at DESC LIMIT 1
-    `).get(userId, platform) as VerificationChallengeRecord | undefined;
+    const challenge = isPostgresEnabled()
+      ? (await postgresAdapter.query(
+          `SELECT * FROM verification_challenges
+           WHERE user_id = $1 AND platform = $2 AND consumed_at IS NULL
+           ORDER BY created_at DESC LIMIT 1`,
+          [userId, platform]
+        )).rows[0] as unknown as VerificationChallengeRecord | undefined
+      : db.prepare(`
+          SELECT * FROM verification_challenges
+          WHERE user_id = ? AND platform = ? AND consumed_at IS NULL
+          ORDER BY created_at DESC LIMIT 1
+        `).get(userId, platform) as VerificationChallengeRecord | undefined;
 
     const isVerified = Boolean(account && account.is_verified === 1);
 
@@ -376,17 +412,29 @@ export class VerificationService {
    * Regenerates a fresh challenge token for a pending profile.
    */
   async resendChallenge(userId: string, platform: VerificationPlatform): Promise<VerificationStartResponse> {
-    const db = getDb();
-    const challenge = db.prepare(`
-      SELECT username, profile_url FROM verification_challenges
-      WHERE user_id = ? AND platform = ?
-      ORDER BY created_at DESC LIMIT 1
-    `).get(userId, platform) as { username: string; profile_url: string } | undefined;
+    const db = isPostgresEnabled() ? (null as any) : getDb();
+    const challenge = isPostgresEnabled()
+      ? (await postgresAdapter.query(
+          `SELECT username, profile_url FROM verification_challenges
+           WHERE user_id = $1 AND platform = $2
+           ORDER BY created_at DESC LIMIT 1`,
+          [userId, platform]
+        )).rows[0] as { username: string; profile_url: string } | undefined
+      : db.prepare(`
+          SELECT username, profile_url FROM verification_challenges
+          WHERE user_id = ? AND platform = ?
+          ORDER BY created_at DESC LIMIT 1
+        `).get(userId, platform) as { username: string; profile_url: string } | undefined;
 
     if (!challenge) {
-      const account = db.prepare(`
-        SELECT username FROM platform_accounts WHERE user_id = ? AND platform = ?
-      `).get(userId, platform) as { username: string } | undefined;
+      const account = isPostgresEnabled()
+        ? (await postgresAdapter.query(
+            `SELECT username FROM platform_accounts WHERE user_id = $1 AND platform = $2`,
+            [userId, platform]
+          )).rows[0] as { username: string } | undefined
+        : db.prepare(`
+            SELECT username FROM platform_accounts WHERE user_id = ? AND platform = ?
+          `).get(userId, platform) as { username: string } | undefined;
 
       if (!account) {
         throw new Error(`No pending verification found to resend for ${platform}. Please start a new challenge.`);
@@ -402,10 +450,16 @@ export class VerificationService {
    * Cancels any active challenges for a user's platform.
    */
   async cancelChallenge(userId: string, platform: VerificationPlatform): Promise<boolean> {
-    const db = getDb();
+    const db = isPostgresEnabled() ? (null as any) : getDb();
     const info = await withAuthoritativeTransaction(
       { operationType: 'delete', entityType: 'verification-challenge', entityId: `${userId}:${platform}`, payload: { userId, platform, action: 'cancel' }, schemaVersion: 1 },
-      async (_client) => ({ changes: 0 }),
+      async (client) => {
+        const res = await client.query(
+          `DELETE FROM verification_challenges WHERE user_id = $1 AND platform = $2 AND consumed_at IS NULL`,
+          [userId, platform]
+        );
+        return { changes: res.rowCount ?? 0 };
+      },
       () => db.prepare(`
       DELETE FROM verification_challenges
       WHERE user_id = ? AND platform = ? AND consumed_at IS NULL

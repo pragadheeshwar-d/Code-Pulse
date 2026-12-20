@@ -1,0 +1,5 @@
+# Final Blocker Resolution Report — CodePulse
+
+1. **Better Auth Transaction-Level Fencing (`PASS`)**: Implemented `createFencedAuthPool(pool)` in `backend/src/db/postgres-fencing.ts` and wired it into `backend/src/auth/auth.ts`. Every mutating Better Auth query executes inside a `BEGIN` -> `SELECT ... FROM ownership_state WHERE id = 1 FOR UPDATE` -> `COMMIT` transaction, preventing stale-primary and standby auth mutations without relying solely on HTTP middleware.
+2. **Idle-Aware Neon Compute (`PASS` / Configurable)**: Implemented `recordApplicationActivity()`, `withActiveOperation()`, and `idleSuspendMs` in `startOwnershipRenewalWorker` (`backend/src/db/postgres-fencing.ts`), wired into `writeAdmissionMiddleware`. When `OWNERSHIP_IDLE_SUSPEND_MS > 0`, idle periods skip renewal heartbeats so Neon can auto-suspend.
+3. **InstaBox A/B Server Rotation (`PARTIAL`)**: `AlternationController` is initialized in `backend/src/server.ts`. Manual standby startup remains required on InstaBox because no external wake-up/stop API is exposed.

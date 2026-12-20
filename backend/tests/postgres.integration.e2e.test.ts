@@ -58,7 +58,16 @@ describe('Real PostgreSQL Integration, FOR UPDATE Fencing & Migration Suite', ()
     console.log('[PostgreSQL Version]', ver.rows[0].version);
 
     const mig1 = await postgresAdapter.runMigrations();
-    expect(mig1.applied).toEqual(['001_initial_core_schema', '002_ownership_and_outbox', '003_sync_jobs']);
+    expect(mig1.applied).toEqual([
+      '001_initial_core_schema',
+      '002_ownership_and_outbox',
+      '003_sync_jobs',
+      '004_complete_application_schema',
+      '005_verification_and_profile_columns',
+      '006_analytics_and_leaderboard_columns',
+      '007_leaderboard_full_columns',
+      '008_settings_full_columns'
+    ]);
 
     // Idempotent second run
     const mig2 = await postgresAdapter.runMigrations();

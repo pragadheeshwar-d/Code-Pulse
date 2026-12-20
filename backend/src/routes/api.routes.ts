@@ -10,7 +10,8 @@ import leaderboardRoutes from './leaderboard.routes.js';
 import settingsRoutes from './settings.routes.js';
 import { getDb } from '../db/database.js';
 import { PlatformType } from '../types/index.js';
-import { withAuthoritativeTransaction } from '../db/postgres-fencing.js';
+import { isPostgresEnabled, withAuthoritativeTransaction } from '../db/postgres-fencing.js';
+import { postgresAdapter } from '../db/adapter/postgres.adapter.js';
 
 import { AuthenticatedRequest, resolveAuth, requireAuth, DEFAULT_USER_ID } from '../middleware/auth.middleware.js';
 
@@ -30,15 +31,27 @@ const getUserId = (req: Request): string => (req as AuthenticatedRequest).userId
  */
 router.get('/profile', async (req: Request, res: Response) => {
   const userId = getUserId(req);
-  const db = getDb();
-  let user = db.prepare('SELECT id, name, email, "emailVerified", image, createdAt as created_at, updatedAt as updated_at FROM "user" WHERE id = ?').get(userId) as any;
-  const legacyUser = db.prepare('SELECT id, name, username, email, headline, created_at, updated_at FROM users WHERE id = ?').get(userId) as any;
+  const db = isPostgresEnabled() ? (null as any) : getDb();
+  let user = isPostgresEnabled()
+    ? (await postgresAdapter.query(
+        'SELECT id, name, email, "emailVerified", image, "createdAt" as created_at, "updatedAt" as updated_at FROM "user" WHERE id = $1',
+        [userId]
+      )).rows[0] as any
+    : db.prepare('SELECT id, name, email, "emailVerified", image, createdAt as created_at, updatedAt as updated_at FROM "user" WHERE id = ?').get(userId) as any;
+  const legacyUser = isPostgresEnabled()
+    ? (await postgresAdapter.query(
+        'SELECT id, name, username, email, headline, created_at, updated_at FROM users WHERE id = $1',
+        [userId]
+      )).rows[0] as any
+    : db.prepare('SELECT id, name, username, email, headline, created_at, updated_at FROM users WHERE id = ?').get(userId) as any;
   if (!user) {
     user = legacyUser;
   } else if (legacyUser) {
     user.username = legacyUser.username ?? null;
   }
-  let settings = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId);
+  let settings = isPostgresEnabled()
+    ? (await postgresAdapter.query('SELECT * FROM user_settings WHERE user_id = $1', [userId])).rows[0]
+    : db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId);
   if (!settings) {
     const now = new Date().toISOString();
     await withAuthoritativeTransaction(
@@ -69,7 +82,7 @@ router.get('/profile', async (req: Request, res: Response) => {
 router.patch('/profile', requireAuth, async (req: Request, res: Response) => {
   const userId = getUserId(req);
   const { name, username, headline, email, image, auto_sync_interval, theme, is_public } = req.body;
-  const db = getDb();
+  const db = isPostgresEnabled() ? (null as any) : getDb();
   const now = new Date().toISOString();
 
   let normalizedUsername: string | null = null;
@@ -82,9 +95,14 @@ router.patch('/profile', requireAuth, async (req: Request, res: Response) => {
       });
       return;
     }
-    const existing = db
-      .prepare('SELECT id FROM users WHERE LOWER(username) = LOWER(?) AND id != ?')
-      .get(normalizedUsername, userId) as { id: string } | undefined;
+    const existing = isPostgresEnabled()
+      ? (await postgresAdapter.query(
+          'SELECT id FROM users WHERE LOWER(username) = LOWER($1) AND id != $2',
+          [normalizedUsername, userId]
+        )).rows[0] as { id: string } | undefined
+      : db
+          .prepare('SELECT id FROM users WHERE LOWER(username) = LOWER(?) AND id != ?')
+          .get(normalizedUsername, userId) as { id: string } | undefined;
     if (existing) {
       res.status(409).json({
         success: false,
@@ -230,7 +248,7 @@ router.get('/public/profile/:handle', async (req: Request, res: Response) => {
       return;
     }
 
-    const db = getDb();
+    const db = isPostgresEnabled() ? (null as any) : getDb();
     const candidates: Array<{
       id: string;
       name: string;
@@ -252,9 +270,13 @@ router.get('/public/profile/:handle', async (req: Request, res: Response) => {
     }> = [];
 
     try {
-      const authUsers = db
-        .prepare('SELECT id, name, email, image, createdAt as created_at, updatedAt as updated_at FROM "user"')
-        .all() as any[];
+      const authUsers = isPostgresEnabled()
+        ? (await postgresAdapter.query(
+            'SELECT id, name, email, image, "createdAt" as created_at, "updatedAt" as updated_at FROM "user"'
+          )).rows as any[]
+        : db
+            .prepare('SELECT id, name, email, image, createdAt as created_at, updatedAt as updated_at FROM "user"')
+            .all() as any[];
       candidates.push(...authUsers);
     } catch {
       // Better Auth table may not exist in minimal test DBs
@@ -336,13 +358,13 @@ router.get('/public/profile/:handle', async (req: Request, res: Response) => {
 
     const platforms = showCodingStats ? await platformService.getPlatformAccountsWithStats(matched.id) : [];
     const overview = showCodingStats
-      ? analyticsService.getDashboardOverview(matched.id)
+      ? await analyticsService.getDashboardOverview(matched.id)
       : { total_solved: 0, easy_solved: 0, medium_solved: 0, hard_solved: 0, current_streak: 0, longest_streak: 0, active_days: 0, platforms_connected: 0 };
-    const activityData = showActivityHistory ? analyticsService.getCodingActivity(matched.id, platformFilter) : [];
-    const difficultyData = showCodingStats ? analyticsService.getDifficultyDistribution(matched.id) : { easy: 0, medium: 0, hard: 0 };
-    const topicsData = showCodingStats ? analyticsService.getTopicDistribution(matched.id) : [];
-    const chartData = showActivityHistory ? analyticsService.getProblemsSolvedHistory(matched.id, period) : [];
-    const contests = showCodingStats ? analyticsService.getContests(matched.id) : [];
+    const activityData = showActivityHistory ? await analyticsService.getCodingActivity(matched.id, platformFilter) : [];
+    const difficultyData = showCodingStats ? await analyticsService.getDifficultyDistribution(matched.id) : { easy: 0, medium: 0, hard: 0 };
+    const topicsData = showCodingStats ? await analyticsService.getTopicDistribution(matched.id) : [];
+    const chartData = showActivityHistory ? await analyticsService.getProblemsSolvedHistory(matched.id, period) : [];
+    const contests = showCodingStats ? await analyticsService.getContests(matched.id) : [];
 
     let parsedInterests: string[] = [];
     if (showProfessionalInfo && matched.interests) {
@@ -691,9 +713,9 @@ router.post('/sync/:platform', requireAuth, async (req: Request, res: Response) 
 /**
  * GET /api/stats
  */
-router.get('/stats', (req: Request, res: Response) => {
+router.get('/stats', async (req: Request, res: Response) => {
   try {
-    const overview = analyticsService.getDashboardOverview(getUserId(req));
+    const overview = await analyticsService.getDashboardOverview(getUserId(req));
     res.json({ success: true, data: overview });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
@@ -703,10 +725,10 @@ router.get('/stats', (req: Request, res: Response) => {
 /**
  * GET /api/stats/history
  */
-router.get('/stats/history', (req: Request, res: Response) => {
+router.get('/stats/history', async (req: Request, res: Response) => {
   try {
     const period = (req.query.period as string) || '30d';
-    const history = analyticsService.getProblemsSolvedHistory(getUserId(req), period);
+    const history = await analyticsService.getProblemsSolvedHistory(getUserId(req), period);
     res.json({ success: true, data: history });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
@@ -716,10 +738,10 @@ router.get('/stats/history', (req: Request, res: Response) => {
 /**
  * GET /api/problems
  */
-router.get('/problems', (req: Request, res: Response) => {
+router.get('/problems', async (req: Request, res: Response) => {
   try {
     const limit = parseInt(req.query.limit as string, 10) || 50;
-    const problems = analyticsService.getRecentActivity(getUserId(req), limit);
+    const problems = await analyticsService.getRecentActivity(getUserId(req), limit);
     res.json({ success: true, data: problems });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
@@ -729,9 +751,9 @@ router.get('/problems', (req: Request, res: Response) => {
 /**
  * GET /api/problems/atcoder-categories
  */
-router.get('/problems/atcoder-categories', (req: Request, res: Response) => {
+router.get('/problems/atcoder-categories', async (req: Request, res: Response) => {
   try {
-    const data = analyticsService.getAtCoderIndexCounts(getUserId(req));
+    const data = await analyticsService.getAtCoderIndexCounts(getUserId(req));
     res.json({ success: true, data });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
@@ -741,10 +763,10 @@ router.get('/problems/atcoder-categories', (req: Request, res: Response) => {
 /**
  * GET /api/activity
  */
-router.get('/activity', (req: Request, res: Response) => {
+router.get('/activity', async (req: Request, res: Response) => {
   try {
     const platform = req.query.platform as string | undefined;
-    const activity = analyticsService.getCodingActivity(getUserId(req), platform);
+    const activity = await analyticsService.getCodingActivity(getUserId(req), platform);
     res.json({ success: true, data: activity });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
@@ -754,9 +776,9 @@ router.get('/activity', (req: Request, res: Response) => {
 /**
  * GET /api/goals
  */
-router.get('/goals', (req: Request, res: Response) => {
+router.get('/goals', async (req: Request, res: Response) => {
   try {
-    const goals = goalService.getGoals(getUserId(req));
+    const goals = await goalService.getGoals(getUserId(req));
     res.json({ success: true, data: goals });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
@@ -800,9 +822,9 @@ router.delete('/goals/:id', requireAuth, async (req: Request, res: Response) => 
 /**
  * GET /api/contests
  */
-router.get('/contests', (req: Request, res: Response) => {
+router.get('/contests', async (req: Request, res: Response) => {
   try {
-    const contests = analyticsService.getContests(getUserId(req));
+    const contests = await analyticsService.getContests(getUserId(req));
     res.json({ success: true, data: contests });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
@@ -812,11 +834,11 @@ router.get('/contests', (req: Request, res: Response) => {
 /**
  * GET /api/analytics
  */
-router.get('/analytics', (req: Request, res: Response) => {
+router.get('/analytics', async (req: Request, res: Response) => {
   try {
-    const difficulty = analyticsService.getDifficultyDistribution(getUserId(req));
-    const topics = analyticsService.getTopicDistribution(getUserId(req));
-    const insights = analyticsService.getSmartInsights(getUserId(req));
+    const difficulty = await analyticsService.getDifficultyDistribution(getUserId(req));
+    const topics = await analyticsService.getTopicDistribution(getUserId(req));
+    const insights = await analyticsService.getSmartInsights(getUserId(req));
 
     res.json({
       success: true,
@@ -834,12 +856,17 @@ router.get('/analytics', (req: Request, res: Response) => {
 /**
  * GET /api/sync-logs
  */
-router.get('/sync-logs', (req: Request, res: Response) => {
+router.get('/sync-logs', async (req: Request, res: Response) => {
   try {
-    const db = getDb();
-    const logs = db.prepare(`
-      SELECT * FROM sync_logs WHERE user_id = ? ORDER BY started_at DESC LIMIT 50
-    `).all(getUserId(req));
+    const userId = getUserId(req);
+    const logs = isPostgresEnabled()
+      ? (await postgresAdapter.query(
+          'SELECT * FROM sync_logs WHERE user_id = $1 ORDER BY started_at DESC LIMIT 50',
+          [userId]
+        )).rows
+      : getDb().prepare(`
+          SELECT * FROM sync_logs WHERE user_id = ? ORDER BY started_at DESC LIMIT 50
+        `).all(userId);
     res.json({ success: true, data: logs });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });

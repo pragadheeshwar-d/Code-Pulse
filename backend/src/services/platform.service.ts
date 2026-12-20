@@ -3,7 +3,8 @@ import { getCollector } from '../collectors/index.js';
 import { SyncService } from './sync.service.js';
 import { PlatformType, PlatformAccount, StatSnapshot } from '../types/index.js';
 import crypto from 'crypto';
-import { withAuthoritativeTransaction } from '../db/postgres-fencing.js';
+import { isPostgresEnabled, withAuthoritativeTransaction } from '../db/postgres-fencing.js';
+import { postgresAdapter } from '../db/adapter/postgres.adapter.js';
 
 export function extractUsername(platform: PlatformType, input: string): string {
   if (!input) return '';
@@ -113,11 +114,16 @@ export class PlatformService {
       throw new Error(`Could not verify username '${trimmedUsername}' on ${platform}. Please check the profile link or spelling.`);
     }
 
-    const db = getDb();
+    const db = isPostgresEnabled() ? (null as any) : getDb();
     const now = new Date().toISOString();
-    const existing = db.prepare(`
-      SELECT * FROM platform_accounts WHERE user_id = ? AND platform = ?
-    `).get(userId, platform) as PlatformAccount | undefined;
+    const existing = isPostgresEnabled()
+      ? (await postgresAdapter.query(
+          'SELECT * FROM platform_accounts WHERE user_id = $1 AND platform = $2',
+          [userId, platform]
+        )).rows[0] as unknown as PlatformAccount | undefined
+      : db.prepare(`
+          SELECT * FROM platform_accounts WHERE user_id = ? AND platform = ?
+        `).get(userId, platform) as PlatformAccount | undefined;
 
     // Security Rule: Require ownership verification before linking or modifying external accounts
     const isAlreadyVerified = Boolean(
@@ -180,11 +186,15 @@ export class PlatformService {
   }
 
   async disconnectPlatform(userId: string, platform: PlatformType): Promise<boolean> {
-    const db = getDb();
-
-    const account = db.prepare(`
-      SELECT id FROM platform_accounts WHERE user_id = ? AND platform = ?
-    `).get(userId, platform) as { id: string } | undefined;
+    const db = isPostgresEnabled() ? (null as any) : getDb();
+    const account = isPostgresEnabled()
+      ? (await postgresAdapter.query(
+          'SELECT id FROM platform_accounts WHERE user_id = $1 AND platform = $2',
+          [userId, platform]
+        )).rows[0] as { id: string } | undefined
+      : db.prepare(`
+          SELECT id FROM platform_accounts WHERE user_id = ? AND platform = ?
+        `).get(userId, platform) as { id: string } | undefined;
 
     if (!account) {
       const result = await withAuthoritativeTransaction(
@@ -216,12 +226,17 @@ export class PlatformService {
   }
 
   async getPlatformAccountsWithStats(userId: string) {
-    const db = getDb();
+    const db = isPostgresEnabled() ? (null as any) : getDb();
     const platforms: PlatformType[] = ['leetcode', 'codechef', 'geeksforgeeks', 'codeforces', 'atcoder'];
 
-    const accounts = db.prepare(`
-      SELECT * FROM platform_accounts WHERE user_id = ?
-    `).all(userId) as unknown as PlatformAccount[];
+    const accounts = isPostgresEnabled()
+      ? (await postgresAdapter.query(
+          'SELECT * FROM platform_accounts WHERE user_id = $1',
+          [userId]
+        )).rows as unknown as PlatformAccount[]
+      : db.prepare(`
+          SELECT * FROM platform_accounts WHERE user_id = ?
+        `).all(userId) as unknown as PlatformAccount[];
 
     const accountMap = new Map<PlatformType, PlatformAccount>();
     for (const acc of accounts) {

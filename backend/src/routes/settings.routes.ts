@@ -3,9 +3,32 @@ import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { getDb } from '../db/database.js';
+import { postgresAdapter } from '../db/adapter/postgres.adapter.js';
+import { isPostgresEnabled, withAuthoritativeTransaction } from '../db/postgres-fencing.js';
 import { AuthenticatedRequest, requireAuth } from '../middleware/auth.middleware.js';
 import { sendEmailChangeSecurityNotice, sendEmailChangeVerification } from '../email/brevo.js';
 import { LeaderboardService } from '../services/leaderboard.service.js';
+
+function toPgSql(sql: string): string {
+  let idx = 0;
+  return sql.replace(/\?/g, () => `$${++idx}`);
+}
+
+async function queryAll<T = any>(sql: string, params: unknown[] = []): Promise<T[]> {
+  if (isPostgresEnabled()) {
+    const res = await postgresAdapter.query(toPgSql(sql), params);
+    return res.rows as T[];
+  }
+  return getDb().prepare(sql).all(...(params as any[])) as T[];
+}
+
+async function queryOne<T = any>(sql: string, params: unknown[] = []): Promise<T | undefined> {
+  if (isPostgresEnabled()) {
+    const res = await postgresAdapter.query(toPgSql(sql), params);
+    return res.rows[0] as T | undefined;
+  }
+  return getDb().prepare(sql).get(...(params as any[])) as T | undefined;
+}
 
 const router = Router();
 const leaderboardService = new LeaderboardService();
@@ -45,44 +68,65 @@ function getSessionTokenFromReq(req: Request): string | null {
 }
 
 async function ensureUserSettingsRow(userId: string) {
-  const db = getDb();
-  const existing = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId);
+  const existing = await queryOne('SELECT * FROM user_settings WHERE user_id = ?', [userId]);
   if (!existing) {
     const now = new Date().toISOString();
-    db.prepare(`
-      INSERT OR IGNORE INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, is_public, updated_at)
-      VALUES (?, ?, '12h', 'dark', 1, 1, ?)
-    `).run(`set_${userId}`, userId, now);
+    await withAuthoritativeTransaction(
+      { operationType: 'insert', entityType: 'user-settings', entityId: userId, payload: { userId }, schemaVersion: 1 },
+      async (client) => {
+        await client.query(
+          `INSERT INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, is_public, updated_at)
+           VALUES ($1, $2, '12h', 'dark', 1, 1, $3) ON CONFLICT (user_id) DO NOTHING`,
+          [`set_${userId}`, userId, now]
+        );
+      },
+      () => getDb().prepare(`
+        INSERT OR IGNORE INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, is_public, updated_at)
+        VALUES (?, ?, '12h', 'dark', 1, 1, ?)
+      `).run(`set_${userId}`, userId, now)
+    );
   }
 }
 
 async function ensureNotificationRow(userId: string) {
-  const db = getDb();
-  const existing = db.prepare('SELECT * FROM user_notification_preferences WHERE user_id = ?').get(userId);
+  const existing = await queryOne('SELECT * FROM user_notification_preferences WHERE user_id = ?', [userId]);
   if (!existing) {
     const now = new Date().toISOString();
-    db.prepare(`
-      INSERT OR IGNORE INTO user_notification_preferences (user_id, updated_at)
-      VALUES (?, ?)
-    `).run(userId, now);
+    await withAuthoritativeTransaction(
+      { operationType: 'insert', entityType: 'user-notification-preferences', entityId: userId, payload: { userId }, schemaVersion: 1 },
+      async (client) => {
+        await client.query(
+          `INSERT INTO user_notification_preferences (id, user_id, updated_at)
+           VALUES ($1, $2, $3) ON CONFLICT (user_id) DO NOTHING`,
+          [`notif_${userId}`, userId, now]
+        );
+      },
+      () => getDb().prepare(`
+        INSERT OR IGNORE INTO user_notification_preferences (user_id, updated_at)
+        VALUES (?, ?)
+      `).run(userId, now)
+    );
   }
 }
 
-function getMergedUser(userId: string): any {
-  const db = getDb();
-  const appUser = db.prepare(`
+async function getMergedUser(userId: string): Promise<any> {
+  const appUser = await queryOne<any>(`
     SELECT id, name, username, email, headline, bio, location, website, dob, show_dob,
            profession, organization, industry, interests, country, college,
            avatar_url, image, is_public, status, created_at, updated_at
     FROM users WHERE id = ?
-  `).get(userId) as any;
+  `, [userId]);
 
   let authUser: any = null;
   try {
-    authUser = db.prepare(`
-      SELECT id, name, email, "emailVerified", image, createdAt as created_at, updatedAt as updated_at
-      FROM "user" WHERE id = ?
-    `).get(userId) as any;
+    authUser = await queryOne<any>(
+      isPostgresEnabled()
+        ? `SELECT id, name, email, "emailVerified", image, "createdAt" as created_at, "updatedAt" as updated_at
+           FROM "user" WHERE id = ?`
+        : `SELECT id, name, email, "emailVerified", image, createdAt as created_at, updatedAt as updated_at
+           FROM "user" WHERE id = ?`,
+      [userId]
+    );
   } catch {}
 
   if (!appUser && !authUser) return null;
@@ -124,31 +168,32 @@ function getMergedUser(userId: string): any {
 router.get('/all', requireAuth, async (req: Request, res: Response) => {
   try {
     const userId = getUserId(req);
-    const db = getDb();
     await ensureUserSettingsRow(userId);
     await ensureNotificationRow(userId);
 
-    const user = getMergedUser(userId);
+    const user = await getMergedUser(userId);
     if (!user) {
       res.status(404).json({ success: false, error: 'User not found' });
       return;
     }
 
-    const settings = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId) as any;
-    const lbPrefs = db.prepare('SELECT * FROM leaderboard_preferences WHERE user_id = ?').get(userId) as any;
-    const education = db
-      .prepare("SELECT * FROM user_education WHERE user_id = ? ORDER BY COALESCE(graduation_year, '') DESC, created_at DESC")
-      .all(userId);
-    const socialLinks = db
-      .prepare('SELECT * FROM user_social_links WHERE user_id = ? ORDER BY display_order ASC, created_at ASC')
-      .all(userId);
-    const notif = db.prepare('SELECT * FROM user_notification_preferences WHERE user_id = ?').get(userId) as any;
-    const pendingEmail = db.prepare(`
+    const settings = await queryOne<any>('SELECT * FROM user_settings WHERE user_id = ?', [userId]);
+    const lbPrefs = await queryOne<any>('SELECT * FROM leaderboard_preferences WHERE user_id = ?', [userId]);
+    const education = await queryAll(
+      "SELECT * FROM user_education WHERE user_id = ? ORDER BY COALESCE(graduation_year, '') DESC, created_at DESC",
+      [userId]
+    );
+    const socialLinks = await queryAll(
+      'SELECT * FROM user_social_links WHERE user_id = ? ORDER BY display_order ASC, created_at ASC',
+      [userId]
+    );
+    const notif = await queryOne<any>('SELECT * FROM user_notification_preferences WHERE user_id = ?', [userId]);
+    const pendingEmail = await queryOne(`
       SELECT id, new_email, expires_at, created_at
       FROM email_change_requests
       WHERE user_id = ? AND verified_at IS NULL AND expires_at > ?
       ORDER BY created_at DESC LIMIT 1
-    `).get(userId, new Date().toISOString());
+    `, [userId, new Date().toISOString()]);
 
     res.json({
       success: true,
@@ -235,10 +280,10 @@ router.get('/username/check', requireAuth, async (req: Request, res: Response) =
     return;
   }
 
-  const db = getDb();
-  const existing = db
-    .prepare('SELECT id FROM users WHERE LOWER(username) = LOWER(?) AND id != ?')
-    .get(raw, userId) as { id: string } | undefined;
+  const existing = await queryOne<{ id: string }>(
+    'SELECT id FROM users WHERE LOWER(username) = LOWER(?) AND id != ?',
+    [raw, userId]
+  );
 
   res.json({
     success: true,
@@ -271,7 +316,7 @@ router.patch('/personal', requireAuth, async (req: Request, res: Response) => {
   }
 
   const userId = getUserId(req);
-  const db = getDb();
+  const db = isPostgresEnabled() ? (null as any) : getDb();
   const d = parsed.data;
   const now = new Date().toISOString();
 
@@ -282,9 +327,10 @@ router.patch('/personal', requireAuth, async (req: Request, res: Response) => {
       res.status(400).json({ success: false, error: 'Invalid username format (2–40 chars: letters, numbers, ., _, -).' });
       return;
     }
-    const taken = db
-      .prepare('SELECT id FROM users WHERE LOWER(username) = LOWER(?) AND id != ?')
-      .get(cleanUsername, userId);
+    const taken = await queryOne(
+      'SELECT id FROM users WHERE LOWER(username) = LOWER(?) AND id != ?',
+      [cleanUsername, userId]
+    );
     if (taken) {
       res.status(409).json({ success: false, error: 'Username is already taken.' });
       return;
@@ -303,41 +349,62 @@ router.patch('/personal', requireAuth, async (req: Request, res: Response) => {
     return;
   }
 
-  db.prepare(`
-    UPDATE users
-    SET name = ?,
-        username = COALESCE(?, username),
-        bio = ?,
-        location = ?,
-        website = ?,
-        dob = ?,
-        show_dob = COALESCE(?, show_dob),
-        updated_at = ?
-    WHERE id = ?
-  `).run(
-    d.name.trim(),
-    cleanUsername,
-    (d.bio || '').trim(),
-    (d.location || '').trim(),
-    cleanWebsite,
-    cleanDob,
-    typeof d.show_dob === 'boolean' ? (d.show_dob ? 1 : 0) : null,
-    now,
-    userId
+  const showDobVal = typeof d.show_dob === 'boolean' ? (d.show_dob ? 1 : 0) : null;
+  await withAuthoritativeTransaction(
+    { operationType: 'update', entityType: 'user-personal-settings', entityId: userId, payload: { userId }, schemaVersion: 1 },
+    async (client) => {
+      await client.query(
+        `UPDATE users
+         SET name = $1,
+             username = COALESCE($2, username),
+             bio = $3,
+             location = $4,
+             website = $5,
+             dob = $6,
+             show_dob = COALESCE($7, show_dob),
+             updated_at = $8
+         WHERE id = $9`,
+        [d.name.trim(), cleanUsername, (d.bio || '').trim(), (d.location || '').trim(), cleanWebsite, cleanDob, showDobVal, now, userId]
+      );
+      await client.query('UPDATE "user" SET name = $1, "updatedAt" = $2 WHERE id = $3', [d.name.trim(), now, userId]).catch(() => {});
+    },
+    () => {
+      db.prepare(`
+        UPDATE users
+        SET name = ?,
+            username = COALESCE(?, username),
+            bio = ?,
+            location = ?,
+            website = ?,
+            dob = ?,
+            show_dob = COALESCE(?, show_dob),
+            updated_at = ?
+        WHERE id = ?
+      `).run(
+        d.name.trim(),
+        cleanUsername,
+        (d.bio || '').trim(),
+        (d.location || '').trim(),
+        cleanWebsite,
+        cleanDob,
+        showDobVal,
+        now,
+        userId
+      );
+      try {
+        db.prepare('UPDATE "user" SET name = ?, updatedAt = ? WHERE id = ?').run(d.name.trim(), now, userId);
+      } catch {}
+    }
   );
 
-  try {
-    db.prepare('UPDATE "user" SET name = ?, updatedAt = ? WHERE id = ?').run(d.name.trim(), now, userId);
-  } catch {}
-
   leaderboardService.invalidateCache();
-  res.json({ success: true, data: getMergedUser(userId) });
+  res.json({ success: true, data: await getMergedUser(userId) });
 });
 
 /**
  * POST /api/settings/photo
  */
-router.post('/photo', requireAuth, express.json({ limit: '4mb' }), (req: Request, res: Response) => {
+router.post('/photo', requireAuth, express.json({ limit: '4mb' }), async (req: Request, res: Response) => {
   const userId = getUserId(req);
   const imageData = String(req.body?.image || '').trim();
 
@@ -353,12 +420,21 @@ router.post('/photo', requireAuth, express.json({ limit: '4mb' }), (req: Request
     return;
   }
 
-  const db = getDb();
+  const db = isPostgresEnabled() ? (null as any) : getDb();
   const now = new Date().toISOString();
-  db.prepare('UPDATE users SET avatar_url = ?, image = ?, updated_at = ? WHERE id = ?').run(imageData, imageData, now, userId);
-  try {
-    db.prepare('UPDATE "user" SET image = ?, updatedAt = ? WHERE id = ?').run(imageData, now, userId);
-  } catch {}
+  await withAuthoritativeTransaction(
+    { operationType: 'update', entityType: 'user-photo', entityId: userId, payload: { userId }, schemaVersion: 1 },
+    async (client) => {
+      await client.query('UPDATE users SET avatar_url = $1, image = $2, updated_at = $3 WHERE id = $4', [imageData, imageData, now, userId]);
+      await client.query('UPDATE "user" SET image = $1, "updatedAt" = $2 WHERE id = $3', [imageData, now, userId]).catch(() => {});
+    },
+    () => {
+      db.prepare('UPDATE users SET avatar_url = ?, image = ?, updated_at = ? WHERE id = ?').run(imageData, imageData, now, userId);
+      try {
+        db.prepare('UPDATE "user" SET image = ?, updatedAt = ? WHERE id = ?').run(imageData, now, userId);
+      } catch {}
+    }
+  );
 
   leaderboardService.invalidateCache();
   res.json({ success: true, data: { image: imageData } });
@@ -369,12 +445,21 @@ router.post('/photo', requireAuth, express.json({ limit: '4mb' }), (req: Request
  */
 router.delete('/photo', requireAuth, async (req: Request, res: Response) => {
   const userId = getUserId(req);
-  const db = getDb();
+  const db = isPostgresEnabled() ? (null as any) : getDb();
   const now = new Date().toISOString();
-  db.prepare('UPDATE users SET avatar_url = NULL, image = NULL, updated_at = ? WHERE id = ?').run(now, userId);
-  try {
-    db.prepare('UPDATE "user" SET image = NULL, updatedAt = ? WHERE id = ?').run(now, userId);
-  } catch {}
+  await withAuthoritativeTransaction(
+    { operationType: 'update', entityType: 'user-photo', entityId: userId, payload: { userId, action: 'delete' }, schemaVersion: 1 },
+    async (client) => {
+      await client.query('UPDATE users SET avatar_url = NULL, image = NULL, updated_at = $1 WHERE id = $2', [now, userId]);
+      await client.query('UPDATE "user" SET image = NULL, "updatedAt" = $1 WHERE id = $2', [now, userId]).catch(() => {});
+    },
+    () => {
+      db.prepare('UPDATE users SET avatar_url = NULL, image = NULL, updated_at = ? WHERE id = ?').run(now, userId);
+      try {
+        db.prepare('UPDATE "user" SET image = NULL, updatedAt = ? WHERE id = ?').run(now, userId);
+      } catch {}
+    }
+  );
   leaderboardService.invalidateCache();
   res.json({ success: true, data: { image: null } });
 });
@@ -397,27 +482,35 @@ router.patch('/professional', requireAuth, async (req: Request, res: Response) =
   }
 
   const userId = getUserId(req);
-  const db = getDb();
+  const db = isPostgresEnabled() ? (null as any) : getDb();
   const d = parsed.data;
   const now = new Date().toISOString();
 
   const uniqueInterests = Array.from(new Set((d.interests || []).map((s) => s.trim()).filter(Boolean)));
+  const prof = (d.profession || '').trim();
+  const org = (d.organization || '').trim();
+  const ind = (d.industry || '').trim();
+  const interestsJson = JSON.stringify(uniqueInterests);
 
-  db.prepare(`
-    UPDATE users
-    SET profession = ?,
-        organization = ?,
-        industry = ?,
-        interests = ?,
-        updated_at = ?
-    WHERE id = ?
-  `).run(
-    (d.profession || '').trim(),
-    (d.organization || '').trim(),
-    (d.industry || '').trim(),
-    JSON.stringify(uniqueInterests),
-    now,
-    userId
+  await withAuthoritativeTransaction(
+    { operationType: 'update', entityType: 'user-professional-settings', entityId: userId, payload: { userId }, schemaVersion: 1 },
+    async (client) => {
+      await client.query(
+        `UPDATE users SET profession = $1, organization = $2, industry = $3, interests = $4, updated_at = $5 WHERE id = $6`,
+        [prof, org, ind, interestsJson, now, userId]
+      );
+    },
+    () => {
+      db.prepare(`
+        UPDATE users
+        SET profession = ?,
+            organization = ?,
+            industry = ?,
+            interests = ?,
+            updated_at = ?
+        WHERE id = ?
+      `).run(prof, org, ind, interestsJson, now, userId);
+    }
   );
 
   res.json({
@@ -458,24 +551,46 @@ router.post('/education', requireAuth, async (req: Request, res: Response) => {
 
   const id = `edu_${crypto.randomBytes(8).toString('hex')}`;
   const now = new Date().toISOString();
-  const db = getDb();
+  const db = isPostgresEnabled() ? (null as any) : getDb();
 
-  db.prepare(`
-    INSERT INTO user_education (id, user_id, education_level, degree, field_of_study, institution, graduation_year, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    id,
-    userId,
-    (d.education_level || '').trim(),
-    (d.degree || '').trim(),
-    (d.field_of_study || '').trim(),
-    (d.institution || '').trim(),
-    (d.graduation_year || '').trim(),
-    now,
-    now
+  await withAuthoritativeTransaction(
+    { operationType: 'insert', entityType: 'user-education', entityId: id, payload: { userId, id }, schemaVersion: 1 },
+    async (client) => {
+      await client.query(
+        `INSERT INTO user_education (id, user_id, education_level, degree, field_of_study, institution, graduation_year, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [
+          id,
+          userId,
+          (d.education_level || '').trim(),
+          (d.degree || '').trim(),
+          (d.field_of_study || '').trim(),
+          (d.institution || '').trim(),
+          (d.graduation_year || '').trim(),
+          now,
+          now
+        ]
+      );
+    },
+    () => {
+      db.prepare(`
+        INSERT INTO user_education (id, user_id, education_level, degree, field_of_study, institution, graduation_year, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        id,
+        userId,
+        (d.education_level || '').trim(),
+        (d.degree || '').trim(),
+        (d.field_of_study || '').trim(),
+        (d.institution || '').trim(),
+        (d.graduation_year || '').trim(),
+        now,
+        now
+      );
+    }
   );
 
-  const created = db.prepare('SELECT * FROM user_education WHERE id = ?').get(id);
+  const created = await queryOne('SELECT * FROM user_education WHERE id = ?', [id]);
   res.status(201).json({ success: true, data: created });
 });
 
@@ -490,8 +605,8 @@ router.patch('/education/:id', requireAuth, async (req: Request, res: Response) 
   }
 
   const userId = getUserId(req);
-  const db = getDb();
-  const existing = db.prepare('SELECT id FROM user_education WHERE id = ? AND user_id = ?').get(req.params.id, userId);
+  const db = isPostgresEnabled() ? (null as any) : getDb();
+  const existing = await queryOne('SELECT id FROM user_education WHERE id = ? AND user_id = ?', [req.params.id, userId]);
   if (!existing) {
     res.status(404).json({ success: false, error: 'Education entry not found' });
     return;
@@ -499,27 +614,54 @@ router.patch('/education/:id', requireAuth, async (req: Request, res: Response) 
 
   const d = parsed.data;
   const now = new Date().toISOString();
-  db.prepare(`
-    UPDATE user_education
-    SET education_level = ?,
-        degree = ?,
-        field_of_study = ?,
-        institution = ?,
-        graduation_year = ?,
-        updated_at = ?
-    WHERE id = ? AND user_id = ?
-  `).run(
-    (d.education_level || '').trim(),
-    (d.degree || '').trim(),
-    (d.field_of_study || '').trim(),
-    (d.institution || '').trim(),
-    (d.graduation_year || '').trim(),
-    now,
-    req.params.id,
-    userId
+  await withAuthoritativeTransaction(
+    { operationType: 'update', entityType: 'user-education', entityId: req.params.id, payload: { userId }, schemaVersion: 1 },
+    async (client) => {
+      await client.query(
+        `UPDATE user_education
+         SET education_level = $1,
+             degree = $2,
+             field_of_study = $3,
+             institution = $4,
+             graduation_year = $5,
+             updated_at = $6
+         WHERE id = $7 AND user_id = $8`,
+        [
+          (d.education_level || '').trim(),
+          (d.degree || '').trim(),
+          (d.field_of_study || '').trim(),
+          (d.institution || '').trim(),
+          (d.graduation_year || '').trim(),
+          now,
+          req.params.id,
+          userId
+        ]
+      );
+    },
+    () => {
+      db.prepare(`
+        UPDATE user_education
+        SET education_level = ?,
+            degree = ?,
+            field_of_study = ?,
+            institution = ?,
+            graduation_year = ?,
+            updated_at = ?
+        WHERE id = ? AND user_id = ?
+      `).run(
+        (d.education_level || '').trim(),
+        (d.degree || '').trim(),
+        (d.field_of_study || '').trim(),
+        (d.institution || '').trim(),
+        (d.graduation_year || '').trim(),
+        now,
+        req.params.id,
+        userId
+      );
+    }
   );
 
-  const updated = db.prepare('SELECT * FROM user_education WHERE id = ?').get(req.params.id);
+  const updated = await queryOne('SELECT * FROM user_education WHERE id = ?', [req.params.id]);
   res.json({ success: true, data: updated });
 });
 
@@ -528,8 +670,15 @@ router.patch('/education/:id', requireAuth, async (req: Request, res: Response) 
  */
 router.delete('/education/:id', requireAuth, async (req: Request, res: Response) => {
   const userId = getUserId(req);
-  const db = getDb();
-  const result = db.prepare('DELETE FROM user_education WHERE id = ? AND user_id = ?').run(req.params.id, userId);
+  const db = isPostgresEnabled() ? (null as any) : getDb();
+  const result = await withAuthoritativeTransaction(
+    { operationType: 'delete', entityType: 'user-education', entityId: req.params.id, payload: { userId }, schemaVersion: 1 },
+    async (client) => {
+      const r = await client.query('DELETE FROM user_education WHERE id = $1 AND user_id = $2', [req.params.id, userId]);
+      return { changes: r.rowCount ?? 0 };
+    },
+    () => db.prepare('DELETE FROM user_education WHERE id = ? AND user_id = ?').run(req.params.id, userId)
+  );
   if (result.changes === 0) {
     res.status(404).json({ success: false, error: 'Education entry not found' });
     return;
@@ -560,12 +709,13 @@ router.post('/social-links', requireAuth, async (req: Request, res: Response) =>
   }
 
   const userId = getUserId(req);
-  const db = getDb();
+  const db = isPostgresEnabled() ? (null as any) : getDb();
 
   if (d.platform !== 'custom') {
-    const dup = db
-      .prepare('SELECT id FROM user_social_links WHERE user_id = ? AND platform = ?')
-      .get(userId, d.platform);
+    const dup = await queryOne(
+      'SELECT id FROM user_social_links WHERE user_id = ? AND platform = ?',
+      [userId, d.platform]
+    );
     if (dup) {
       res.status(409).json({ success: false, error: `A ${d.platform} link already exists. Edit it instead.` });
       return;
@@ -574,14 +724,27 @@ router.post('/social-links', requireAuth, async (req: Request, res: Response) =>
 
   const id = `soc_${crypto.randomBytes(8).toString('hex')}`;
   const now = new Date().toISOString();
-  const countRow = db.prepare('SELECT COUNT(*) as c FROM user_social_links WHERE user_id = ?').get(userId) as { c: number };
+  const countRow = await queryOne<{ c: number }>('SELECT COUNT(*) as c FROM user_social_links WHERE user_id = ?', [userId]);
+  const displayOrder = Number(countRow?.c || 0);
 
-  db.prepare(`
-    INSERT INTO user_social_links (id, user_id, platform, label, url, display_order, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(id, userId, d.platform, (d.label || '').trim() || null, d.url.trim(), countRow?.c || 0, now, now);
+  await withAuthoritativeTransaction(
+    { operationType: 'insert', entityType: 'user-social-link', entityId: id, payload: { userId, id }, schemaVersion: 1 },
+    async (client) => {
+      await client.query(
+        `INSERT INTO user_social_links (id, user_id, platform, label, url, display_order, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [id, userId, d.platform, (d.label || '').trim() || null, d.url.trim(), displayOrder, now, now]
+      );
+    },
+    () => {
+      db.prepare(`
+        INSERT INTO user_social_links (id, user_id, platform, label, url, display_order, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(id, userId, d.platform, (d.label || '').trim() || null, d.url.trim(), displayOrder, now, now);
+    }
+  );
 
-  const created = db.prepare('SELECT * FROM user_social_links WHERE id = ?').get(id);
+  const created = await queryOne('SELECT * FROM user_social_links WHERE id = ?', [id]);
   res.status(201).json({ success: true, data: created });
 });
 
@@ -602,17 +765,18 @@ router.patch('/social-links/:id', requireAuth, async (req: Request, res: Respons
   }
 
   const userId = getUserId(req);
-  const db = getDb();
-  const existing = db.prepare('SELECT id FROM user_social_links WHERE id = ? AND user_id = ?').get(req.params.id, userId);
+  const db = isPostgresEnabled() ? (null as any) : getDb();
+  const existing = await queryOne('SELECT id FROM user_social_links WHERE id = ? AND user_id = ?', [req.params.id, userId]);
   if (!existing) {
     res.status(404).json({ success: false, error: 'Social link not found' });
     return;
   }
 
   if (d.platform !== 'custom') {
-    const dup = db
-      .prepare('SELECT id FROM user_social_links WHERE user_id = ? AND platform = ? AND id != ?')
-      .get(userId, d.platform, req.params.id);
+    const dup = await queryOne(
+      'SELECT id FROM user_social_links WHERE user_id = ? AND platform = ? AND id != ?',
+      [userId, d.platform, req.params.id]
+    );
     if (dup) {
       res.status(409).json({ success: false, error: `Another ${d.platform} link already exists.` });
       return;
@@ -620,13 +784,24 @@ router.patch('/social-links/:id', requireAuth, async (req: Request, res: Respons
   }
 
   const now = new Date().toISOString();
-  db.prepare(`
-    UPDATE user_social_links
-    SET platform = ?, label = ?, url = ?, updated_at = ?
-    WHERE id = ? AND user_id = ?
-  `).run(d.platform, (d.label || '').trim() || null, d.url.trim(), now, req.params.id, userId);
+  await withAuthoritativeTransaction(
+    { operationType: 'update', entityType: 'user-social-link', entityId: req.params.id, payload: { userId }, schemaVersion: 1 },
+    async (client) => {
+      await client.query(
+        `UPDATE user_social_links SET platform = $1, label = $2, url = $3, updated_at = $4 WHERE id = $5 AND user_id = $6`,
+        [d.platform, (d.label || '').trim() || null, d.url.trim(), now, req.params.id, userId]
+      );
+    },
+    () => {
+      db.prepare(`
+        UPDATE user_social_links
+        SET platform = ?, label = ?, url = ?, updated_at = ?
+        WHERE id = ? AND user_id = ?
+      `).run(d.platform, (d.label || '').trim() || null, d.url.trim(), now, req.params.id, userId);
+    }
+  );
 
-  const updated = db.prepare('SELECT * FROM user_social_links WHERE id = ?').get(req.params.id);
+  const updated = await queryOne('SELECT * FROM user_social_links WHERE id = ?', [req.params.id]);
   res.json({ success: true, data: updated });
 });
 
@@ -635,8 +810,15 @@ router.patch('/social-links/:id', requireAuth, async (req: Request, res: Respons
  */
 router.delete('/social-links/:id', requireAuth, async (req: Request, res: Response) => {
   const userId = getUserId(req);
-  const db = getDb();
-  const result = db.prepare('DELETE FROM user_social_links WHERE id = ? AND user_id = ?').run(req.params.id, userId);
+  const db = isPostgresEnabled() ? (null as any) : getDb();
+  const result = await withAuthoritativeTransaction(
+    { operationType: 'delete', entityType: 'user-social-link', entityId: req.params.id, payload: { userId }, schemaVersion: 1 },
+    async (client) => {
+      const r = await client.query('DELETE FROM user_social_links WHERE id = $1 AND user_id = $2', [req.params.id, userId]);
+      return { changes: r.rowCount ?? 0 };
+    },
+    () => db.prepare('DELETE FROM user_social_links WHERE id = ? AND user_id = ?').run(req.params.id, userId)
+  );
   if (result.changes === 0) {
     res.status(404).json({ success: false, error: 'Social link not found' });
     return;
@@ -659,8 +841,8 @@ router.post('/email/request-change', requireAuth, async (req: Request, res: Resp
   }
 
   const userId = getUserId(req);
-  const db = getDb();
-  const user = getMergedUser(userId);
+  const db = isPostgresEnabled() ? (null as any) : getDb();
+  const user = await getMergedUser(userId);
   if (!user) {
     res.status(404).json({ success: false, error: 'User not found' });
     return;
@@ -672,10 +854,10 @@ router.post('/email/request-change', requireAuth, async (req: Request, res: Resp
     return;
   }
 
-  const dupUsers = db.prepare('SELECT id FROM users WHERE LOWER(email) = ? AND id != ?').get(newEmail, userId);
+  const dupUsers = await queryOne('SELECT id FROM users WHERE LOWER(email) = ? AND id != ?', [newEmail, userId]);
   let dupAuth: any = null;
   try {
-    dupAuth = db.prepare('SELECT id FROM "user" WHERE LOWER(email) = ? AND id != ?').get(newEmail, userId);
+    dupAuth = await queryOne('SELECT id FROM "user" WHERE LOWER(email) = ? AND id != ?', [newEmail, userId]);
   } catch {}
   if (dupUsers || dupAuth) {
     res.status(409).json({ success: false, error: 'An account with that email address already exists.' });
@@ -687,11 +869,24 @@ router.post('/email/request-change', requireAuth, async (req: Request, res: Resp
   const id = `emc_${crypto.randomBytes(8).toString('hex')}`;
   const now = new Date();
   const expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString();
+  const nowIso = now.toISOString();
 
-  db.prepare(`
-    INSERT INTO email_change_requests (id, user_id, current_email, new_email, token_hash, expires_at, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `).run(id, userId, user.email || '', newEmail, tokenHash, expiresAt, now.toISOString());
+  await withAuthoritativeTransaction(
+    { operationType: 'insert', entityType: 'email-change-request', entityId: id, payload: { userId, newEmail }, schemaVersion: 1 },
+    async (client) => {
+      await client.query(
+        `INSERT INTO email_change_requests (id, user_id, current_email, new_email, token, token_hash, expires_at, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [id, userId, user.email || '', newEmail, tokenHash, tokenHash, expiresAt, nowIso]
+      );
+    },
+    () => {
+      db.prepare(`
+        INSERT INTO email_change_requests (id, user_id, current_email, new_email, token_hash, expires_at, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(id, userId, user.email || '', newEmail, tokenHash, expiresAt, nowIso);
+    }
+  );
 
   const frontendUrl = (process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/$/, '');
   const verifyUrl = `${frontendUrl}/settings?email_token=${token}`;
@@ -727,44 +922,47 @@ router.post('/email/verify', requireAuth, async (req: Request, res: Response) =>
   }
 
   const userId = getUserId(req);
-  const db = getDb();
+  const db = isPostgresEnabled() ? (null as any) : getDb();
   const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
   const nowIso = new Date().toISOString();
 
-  const reqRow = db.prepare(`
+  const reqRow = await queryOne<any>(`
     SELECT * FROM email_change_requests
     WHERE user_id = ? AND token_hash = ? AND verified_at IS NULL
-  `).get(userId, tokenHash) as any;
+  `, [userId, tokenHash]);
 
   if (!reqRow) {
     res.status(400).json({ success: false, error: 'Invalid or already used verification token.' });
     return;
   }
-  if (reqRow.expires_at <= nowIso) {
+  if (new Date(reqRow.expires_at).getTime() <= Date.now()) {
     res.status(400).json({ success: false, error: 'Verification token has expired.' });
     return;
   }
 
-  const dupUsers = db.prepare('SELECT id FROM users WHERE LOWER(email) = ? AND id != ?').get(reqRow.new_email, userId);
+  const dupUsers = await queryOne('SELECT id FROM users WHERE LOWER(email) = ? AND id != ?', [reqRow.new_email, userId]);
   if (dupUsers) {
     res.status(409).json({ success: false, error: 'Email address is no longer available.' });
     return;
   }
 
-  db.exec('BEGIN TRANSACTION;');
-  try {
-    db.prepare('UPDATE users SET email = ?, updated_at = ? WHERE id = ?').run(reqRow.new_email, nowIso, userId);
-    try {
-      db.prepare('UPDATE "user" SET email = ?, "emailVerified" = 1, updatedAt = ? WHERE id = ?').run(reqRow.new_email, nowIso, userId);
-    } catch {}
-    db.prepare('UPDATE email_change_requests SET verified_at = ? WHERE id = ?').run(nowIso, reqRow.id);
-    db.exec('COMMIT;');
-  } catch (e) {
-    db.exec('ROLLBACK;');
-    throw e;
-  }
+  await withAuthoritativeTransaction(
+    { operationType: 'update', entityType: 'email-change-verify', entityId: reqRow.id, payload: { userId, newEmail: reqRow.new_email }, schemaVersion: 1 },
+    async (client) => {
+      await client.query('UPDATE users SET email = $1, updated_at = $2 WHERE id = $3', [reqRow.new_email, nowIso, userId]);
+      await client.query('UPDATE "user" SET email = $1, "emailVerified" = TRUE, "updatedAt" = $2 WHERE id = $3', [reqRow.new_email, nowIso, userId]).catch(() => {});
+      await client.query('UPDATE email_change_requests SET verified_at = $1 WHERE id = $2', [nowIso, reqRow.id]);
+    },
+    () => {
+      db.prepare('UPDATE users SET email = ?, updated_at = ? WHERE id = ?').run(reqRow.new_email, nowIso, userId);
+      try {
+        db.prepare('UPDATE "user" SET email = ?, "emailVerified" = 1, updatedAt = ? WHERE id = ?').run(reqRow.new_email, nowIso, userId);
+      } catch {}
+      db.prepare('UPDATE email_change_requests SET verified_at = ? WHERE id = ?').run(nowIso, reqRow.id);
+    }
+  );
 
-  const user = getMergedUser(userId);
+  const user = await getMergedUser(userId);
   if (reqRow.current_email) {
     await sendEmailChangeSecurityNotice({
       email: reqRow.current_email,
@@ -802,7 +1000,7 @@ router.patch('/visibility', requireAuth, async (req: Request, res: Response) => 
   }
 
   const userId = getUserId(req);
-  const db = getDb();
+  const db = isPostgresEnabled() ? (null as any) : getDb();
   const d = parsed.data;
   const now = new Date().toISOString();
   await ensureUserSettingsRow(userId);
@@ -810,62 +1008,126 @@ router.patch('/visibility', requireAuth, async (req: Request, res: Response) => 
   const boolToInt = (val: boolean | undefined): number | null =>
     typeof val === 'boolean' ? (val ? 1 : 0) : null;
 
-  db.prepare(`
-    UPDATE user_settings
-    SET is_public = COALESCE(?, is_public),
-        show_coding_stats = COALESCE(?, show_coding_stats),
-        show_activity_history = COALESCE(?, show_activity_history),
-        show_social_links = COALESCE(?, show_social_links),
-        show_professional_info = COALESCE(?, show_professional_info),
-        show_education = COALESCE(?, show_education),
-        updated_at = ?
-    WHERE user_id = ?
-  `).run(
-    boolToInt(d.is_public),
-    boolToInt(d.show_coding_stats),
-    boolToInt(d.show_activity_history),
-    boolToInt(d.show_social_links),
-    boolToInt(d.show_professional_info),
-    boolToInt(d.show_education),
-    now,
-    userId
+  await withAuthoritativeTransaction(
+    { operationType: 'update', entityType: 'user-visibility-settings', entityId: userId, payload: { userId }, schemaVersion: 1 },
+    async (client) => {
+      await client.query(`
+        UPDATE user_settings
+        SET is_public = COALESCE($1, is_public),
+            show_coding_stats = COALESCE($2, show_coding_stats),
+            show_activity_history = COALESCE($3, show_activity_history),
+            show_social_links = COALESCE($4, show_social_links),
+            show_professional_info = COALESCE($5, show_professional_info),
+            show_education = COALESCE($6, show_education),
+            updated_at = $7
+        WHERE user_id = $8
+      `, [
+        boolToInt(d.is_public),
+        boolToInt(d.show_coding_stats),
+        boolToInt(d.show_activity_history),
+        boolToInt(d.show_social_links),
+        boolToInt(d.show_professional_info),
+        boolToInt(d.show_education),
+        now,
+        userId
+      ]);
+
+      if (typeof d.is_public === 'boolean' || d.country !== undefined || d.college !== undefined) {
+        await client.query(`
+          UPDATE users
+          SET is_public = COALESCE($1, is_public),
+              country = COALESCE($2, country),
+              college = COALESCE($3, college),
+              updated_at = $4
+          WHERE id = $5
+        `, [
+          boolToInt(d.is_public),
+          d.country !== undefined ? (d.country || '').trim() || null : null,
+          d.college !== undefined ? (d.college || '').trim() || null : null,
+          now,
+          userId
+        ]);
+      }
+
+      if (d.leaderboard_visibility || typeof d.show_in_global === 'boolean' || typeof d.show_in_college === 'boolean') {
+        const existingLb = (await client.query('SELECT * FROM leaderboard_preferences WHERE user_id = $1', [userId])).rows[0] as any;
+        await client.query(`
+          INSERT INTO leaderboard_preferences (id, user_id, is_opted_in, visibility, show_in_global, show_in_college, updated_at)
+          VALUES ($1, $2, 1, $3, $4, $5, $6)
+          ON CONFLICT(user_id) DO UPDATE SET
+            visibility = EXCLUDED.visibility,
+            show_in_global = EXCLUDED.show_in_global,
+            show_in_college = EXCLUDED.show_in_college,
+            updated_at = EXCLUDED.updated_at
+        `, [
+          `lbpref_${userId}`,
+          userId,
+          d.leaderboard_visibility ?? existingLb?.visibility ?? 'public',
+          typeof d.show_in_global === 'boolean' ? (d.show_in_global ? 1 : 0) : existingLb?.show_in_global ?? 1,
+          typeof d.show_in_college === 'boolean' ? (d.show_in_college ? 1 : 0) : existingLb?.show_in_college ?? 1,
+          now
+        ]);
+      }
+    },
+    () => {
+      db.prepare(`
+        UPDATE user_settings
+        SET is_public = COALESCE(?, is_public),
+            show_coding_stats = COALESCE(?, show_coding_stats),
+            show_activity_history = COALESCE(?, show_activity_history),
+            show_social_links = COALESCE(?, show_social_links),
+            show_professional_info = COALESCE(?, show_professional_info),
+            show_education = COALESCE(?, show_education),
+            updated_at = ?
+        WHERE user_id = ?
+      `).run(
+        boolToInt(d.is_public),
+        boolToInt(d.show_coding_stats),
+        boolToInt(d.show_activity_history),
+        boolToInt(d.show_social_links),
+        boolToInt(d.show_professional_info),
+        boolToInt(d.show_education),
+        now,
+        userId
+      );
+
+      if (typeof d.is_public === 'boolean' || d.country !== undefined || d.college !== undefined) {
+        db.prepare(`
+          UPDATE users
+          SET is_public = COALESCE(?, is_public),
+              country = COALESCE(?, country),
+              college = COALESCE(?, college),
+              updated_at = ?
+          WHERE id = ?
+        `).run(
+          boolToInt(d.is_public),
+          d.country !== undefined ? (d.country || '').trim() || null : null,
+          d.college !== undefined ? (d.college || '').trim() || null : null,
+          now,
+          userId
+        );
+      }
+
+      if (d.leaderboard_visibility || typeof d.show_in_global === 'boolean' || typeof d.show_in_college === 'boolean') {
+        const existingLb = db.prepare('SELECT * FROM leaderboard_preferences WHERE user_id = ?').get(userId) as any;
+        db.prepare(`
+          INSERT INTO leaderboard_preferences (user_id, visibility, show_in_global, show_in_college, updated_at)
+          VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT(user_id) DO UPDATE SET
+            visibility = excluded.visibility,
+            show_in_global = excluded.show_in_global,
+            show_in_college = excluded.show_in_college,
+            updated_at = excluded.updated_at
+        `).run(
+          userId,
+          d.leaderboard_visibility ?? existingLb?.visibility ?? 'public',
+          typeof d.show_in_global === 'boolean' ? (d.show_in_global ? 1 : 0) : existingLb?.show_in_global ?? 1,
+          typeof d.show_in_college === 'boolean' ? (d.show_in_college ? 1 : 0) : existingLb?.show_in_college ?? 1,
+          now
+        );
+      }
+    }
   );
-
-  if (typeof d.is_public === 'boolean' || d.country !== undefined || d.college !== undefined) {
-    db.prepare(`
-      UPDATE users
-      SET is_public = COALESCE(?, is_public),
-          country = COALESCE(?, country),
-          college = COALESCE(?, college),
-          updated_at = ?
-      WHERE id = ?
-    `).run(
-      boolToInt(d.is_public),
-      d.country !== undefined ? (d.country || '').trim() || null : null,
-      d.college !== undefined ? (d.college || '').trim() || null : null,
-      now,
-      userId
-    );
-  }
-
-  if (d.leaderboard_visibility || typeof d.show_in_global === 'boolean' || typeof d.show_in_college === 'boolean') {
-    const existingLb = db.prepare('SELECT * FROM leaderboard_preferences WHERE user_id = ?').get(userId) as any;
-    db.prepare(`
-      INSERT INTO leaderboard_preferences (user_id, visibility, show_in_global, show_in_college, updated_at)
-      VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT(user_id) DO UPDATE SET
-        visibility = excluded.visibility,
-        show_in_global = excluded.show_in_global,
-        show_in_college = excluded.show_in_college,
-        updated_at = excluded.updated_at
-    `).run(
-      userId,
-      d.leaderboard_visibility ?? existingLb?.visibility ?? 'public',
-      typeof d.show_in_global === 'boolean' ? (d.show_in_global ? 1 : 0) : existingLb?.show_in_global ?? 1,
-      typeof d.show_in_college === 'boolean' ? (d.show_in_college ? 1 : 0) : existingLb?.show_in_college ?? 1,
-      now
-    );
-  }
 
   leaderboardService.invalidateCache();
   res.json({ success: true, data: { updated: true } });
@@ -876,32 +1138,40 @@ router.patch('/visibility', requireAuth, async (req: Request, res: Response) => 
  */
 router.get('/security', requireAuth, async (req: Request, res: Response) => {
   const userId = getUserId(req);
-  const db = getDb();
   const currentToken = getSessionTokenFromReq(req);
   const nowIso = new Date().toISOString();
 
   let sessions: any[] = [];
   try {
-    sessions = db
-      .prepare(`
-        SELECT id, ipAddress, userAgent, expiresAt, createdAt, updatedAt,
-               CASE WHEN token = ? THEN 1 ELSE 0 END as is_current
-        FROM "session"
-        WHERE userId = ?
-        ORDER BY createdAt DESC
-        LIMIT 20
-      `)
-      .all(currentToken || '', userId) as any[];
+    sessions = await queryAll<any>(
+      isPostgresEnabled()
+        ? `SELECT id, "ipAddress", "userAgent", "expiresAt", "createdAt", "updatedAt",
+                  CASE WHEN token = ? THEN 1 ELSE 0 END as is_current
+           FROM "session"
+           WHERE "userId" = ?
+           ORDER BY "createdAt" DESC
+           LIMIT 20`
+        : `SELECT id, ipAddress, userAgent, expiresAt, createdAt, updatedAt,
+                  CASE WHEN token = ? THEN 1 ELSE 0 END as is_current
+           FROM "session"
+           WHERE userId = ?
+           ORDER BY createdAt DESC
+           LIMIT 20`,
+      [currentToken || '', userId]
+    );
   } catch {}
 
-  const activeSessions = sessions.filter((s) => s.expiresAt > nowIso);
+  const activeSessions = sessions.filter((s) => new Date(s.expiresAt).getTime() > Date.now());
 
-  const userRow = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(userId) as { password_hash?: string | null } | undefined;
+  const userRow = await queryOne<{ password_hash?: string | null }>('SELECT password_hash FROM users WHERE id = ?', [userId]);
   let accountPassword: string | null = null;
   try {
-    const acc = db
-      .prepare('SELECT password FROM "account" WHERE userId = ? AND providerId = ?')
-      .get(userId, 'credential') as { password?: string | null } | undefined;
+    const acc = await queryOne<{ password?: string | null }>(
+      isPostgresEnabled()
+        ? 'SELECT password FROM "account" WHERE "userId" = ? AND "providerId" = ?'
+        : 'SELECT password FROM "account" WHERE userId = ? AND providerId = ?',
+      [userId, 'credential']
+    );
     accountPassword = acc?.password || null;
   } catch {}
 
@@ -936,13 +1206,16 @@ router.post('/security/change-password', requireAuth, async (req: Request, res: 
   }
 
   const userId = getUserId(req);
-  const db = getDb();
-  const userRow = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(userId) as { password_hash?: string | null } | undefined;
+  const db = isPostgresEnabled() ? (null as any) : getDb();
+  const userRow = await queryOne<{ password_hash?: string | null }>('SELECT password_hash FROM users WHERE id = ?', [userId]);
   let accountRow: { id: string; password?: string | null } | undefined;
   try {
-    accountRow = db
-      .prepare('SELECT id, password FROM "account" WHERE userId = ? AND providerId = ?')
-      .get(userId, 'credential') as any;
+    accountRow = await queryOne<{ id: string; password?: string | null }>(
+      isPostgresEnabled()
+        ? 'SELECT id, password FROM "account" WHERE "userId" = ? AND "providerId" = ?'
+        : 'SELECT id, password FROM "account" WHERE userId = ? AND providerId = ?',
+      [userId, 'credential']
+    );
   } catch {}
 
   const existingHash = accountRow?.password || userRow?.password_hash || null;
@@ -960,23 +1233,37 @@ router.post('/security/change-password', requireAuth, async (req: Request, res: 
 
   const newHash = await bcrypt.hash(parsed.data.new_password, 10);
   const nowIso = new Date().toISOString();
-
-  db.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?').run(newHash, nowIso, userId);
-  try {
-    if (accountRow) {
-      db.prepare('UPDATE "account" SET password = ?, updatedAt = ? WHERE id = ?').run(newHash, nowIso, accountRow.id);
-    }
-  } catch {}
-
-  // Revoke other active sessions while preserving current session if present
   const currentToken = getSessionTokenFromReq(req);
-  let revokedOthers = 0;
-  try {
-    const info = currentToken
-      ? db.prepare('DELETE FROM "session" WHERE userId = ? AND token != ?').run(userId, currentToken)
-      : db.prepare('DELETE FROM "session" WHERE userId = ?').run(userId);
-    revokedOthers = Number(info.changes || 0);
-  } catch {}
+
+  const revokedOthers = await withAuthoritativeTransaction(
+    { operationType: 'update', entityType: 'user-password', entityId: userId, payload: { userId }, schemaVersion: 1 },
+    async (client) => {
+      await client.query('UPDATE users SET password_hash = $1, updated_at = $2 WHERE id = $3', [newHash, nowIso, userId]);
+      if (accountRow) {
+        await client.query('UPDATE "account" SET password = $1, "updatedAt" = $2 WHERE id = $3', [newHash, nowIso, accountRow.id]).catch(() => {});
+      }
+      const resDel = currentToken
+        ? await client.query('DELETE FROM "session" WHERE "userId" = $1 AND token != $2', [userId, currentToken])
+        : await client.query('DELETE FROM "session" WHERE "userId" = $1', [userId]);
+      return resDel.rowCount ?? 0;
+    },
+    () => {
+      db.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?').run(newHash, nowIso, userId);
+      try {
+        if (accountRow) {
+          db.prepare('UPDATE "account" SET password = ?, updatedAt = ? WHERE id = ?').run(newHash, nowIso, accountRow.id);
+        }
+      } catch {}
+      try {
+        const info = currentToken
+          ? db.prepare('DELETE FROM "session" WHERE userId = ? AND token != ?').run(userId, currentToken)
+          : db.prepare('DELETE FROM "session" WHERE userId = ?').run(userId);
+        return Number(info.changes || 0);
+      } catch {
+        return 0;
+      }
+    }
+  );
 
   res.json({ success: true, data: { updated: true, revoked_other_sessions: revokedOthers } });
 });
@@ -986,9 +1273,16 @@ router.post('/security/change-password', requireAuth, async (req: Request, res: 
  */
 router.delete('/security/sessions/:id', requireAuth, async (req: Request, res: Response) => {
   const userId = getUserId(req);
-  const db = getDb();
+  const db = isPostgresEnabled() ? (null as any) : getDb();
   try {
-    const info = db.prepare('DELETE FROM "session" WHERE id = ? AND userId = ?').run(req.params.id, userId);
+    const info = await withAuthoritativeTransaction(
+      { operationType: 'delete', entityType: 'user-session', entityId: req.params.id, payload: { userId }, schemaVersion: 1 },
+      async (client) => {
+        const r = await client.query('DELETE FROM "session" WHERE id = $1 AND "userId" = $2', [req.params.id, userId]);
+        return { changes: r.rowCount ?? 0 };
+      },
+      () => db.prepare('DELETE FROM "session" WHERE id = ? AND userId = ?').run(req.params.id, userId)
+    );
     if (info.changes === 0) {
       res.status(404).json({ success: false, error: 'Session not found' });
       return;
@@ -1009,12 +1303,22 @@ router.post('/security/logout-all', requireAuth, async (req: Request, res: Respo
   }
 
   const userId = getUserId(req);
-  const db = getDb();
-  let revoked = 0;
-  try {
-    const info = db.prepare('DELETE FROM "session" WHERE userId = ?').run(userId);
-    revoked = Number(info.changes || 0);
-  } catch {}
+  const db = isPostgresEnabled() ? (null as any) : getDb();
+  const revoked = await withAuthoritativeTransaction(
+    { operationType: 'delete', entityType: 'user-sessions-all', entityId: userId, payload: { userId }, schemaVersion: 1 },
+    async (client) => {
+      const r = await client.query('DELETE FROM "session" WHERE "userId" = $1', [userId]);
+      return r.rowCount ?? 0;
+    },
+    () => {
+      try {
+        const info = db.prepare('DELETE FROM "session" WHERE userId = ?').run(userId);
+        return Number(info.changes || 0);
+      } catch {
+        return 0;
+      }
+    }
+  );
 
   res.json({ success: true, data: { revoked_sessions: revoked } });
 });
@@ -1045,13 +1349,30 @@ router.patch('/notifications', requireAuth, async (req: Request, res: Response) 
   }
 
   const userId = getUserId(req);
-  const db = getDb();
+  const db = isPostgresEnabled() ? (null as any) : getDb();
   await ensureNotificationRow(userId);
   const d = parsed.data;
   const now = new Date().toISOString();
   const b = (v: boolean | undefined) => (typeof v === 'boolean' ? (v ? 1 : 0) : null);
 
-  db.prepare(`
+  const notifParams = [
+    b(d.email_daily_reminder),
+    b(d.email_weekly_report),
+    b(d.email_streak_milestone),
+    b(d.email_leaderboard_update),
+    b(d.email_platform_sync),
+    b(d.email_product_announcements),
+    b(d.inapp_daily_reminder),
+    b(d.inapp_weekly_report),
+    b(d.inapp_streak_milestone),
+    b(d.inapp_leaderboard_update),
+    b(d.inapp_platform_sync),
+    b(d.inapp_product_announcements),
+    now,
+    userId
+  ];
+
+  const notifUpdateSql = `
     UPDATE user_notification_preferences
     SET email_daily_reminder = COALESCE(?, email_daily_reminder),
         email_weekly_report = COALESCE(?, email_weekly_report),
@@ -1067,21 +1388,14 @@ router.patch('/notifications', requireAuth, async (req: Request, res: Response) 
         inapp_product_announcements = COALESCE(?, inapp_product_announcements),
         updated_at = ?
     WHERE user_id = ?
-  `).run(
-    b(d.email_daily_reminder),
-    b(d.email_weekly_report),
-    b(d.email_streak_milestone),
-    b(d.email_leaderboard_update),
-    b(d.email_platform_sync),
-    b(d.email_product_announcements),
-    b(d.inapp_daily_reminder),
-    b(d.inapp_weekly_report),
-    b(d.inapp_streak_milestone),
-    b(d.inapp_leaderboard_update),
-    b(d.inapp_platform_sync),
-    b(d.inapp_product_announcements),
-    now,
-    userId
+  `;
+
+  await withAuthoritativeTransaction(
+    { operationType: 'update', entityType: 'user-notification-preferences', entityId: userId, payload: { userId }, schemaVersion: 1 },
+    async (client) => {
+      await client.query(toPgSql(notifUpdateSql), notifParams);
+    },
+    () => db.prepare(notifUpdateSql).run(...notifParams)
   );
 
   res.json({ success: true, data: { updated: true } });
@@ -1092,23 +1406,22 @@ router.patch('/notifications', requireAuth, async (req: Request, res: Response) 
  */
 router.get('/export', requireAuth, async (req: Request, res: Response) => {
   const userId = getUserId(req);
-  const db = getDb();
-  const user = getMergedUser(userId);
+  const user = await getMergedUser(userId);
   if (!user) {
     res.status(404).json({ success: false, error: 'User not found' });
     return;
   }
 
-  const education = db.prepare('SELECT * FROM user_education WHERE user_id = ?').all(userId);
-  const socialLinks = db.prepare('SELECT * FROM user_social_links WHERE user_id = ?').all(userId);
-  const platforms = db.prepare(`
+  const education = await queryAll('SELECT * FROM user_education WHERE user_id = ?', [userId]);
+  const socialLinks = await queryAll('SELECT * FROM user_social_links WHERE user_id = ?', [userId]);
+  const platforms = await queryAll(`
     SELECT id, platform, username, profile_url, connection_status, is_verified, verified_at, last_synced_at
     FROM platform_accounts WHERE user_id = ?
-  `).all(userId);
-  const stats = db.prepare('SELECT * FROM stat_snapshots WHERE user_id = ? ORDER BY recorded_at DESC LIMIT 200').all(userId);
-  const activity = db.prepare('SELECT * FROM activity_records WHERE user_id = ? ORDER BY activity_date DESC LIMIT 500').all(userId);
-  const goals = db.prepare('SELECT * FROM goals WHERE user_id = ?').all(userId);
-  const contests = db.prepare('SELECT * FROM contest_results WHERE user_id = ?').all(userId);
+  `, [userId]);
+  const stats = await queryAll('SELECT * FROM stat_snapshots WHERE user_id = ? ORDER BY recorded_at DESC LIMIT 200', [userId]);
+  const activity = await queryAll('SELECT * FROM activity_records WHERE user_id = ? ORDER BY activity_date DESC LIMIT 500', [userId]);
+  const goals = await queryAll('SELECT * FROM goals WHERE user_id = ?', [userId]);
+  const contests = await queryAll('SELECT * FROM contest_results WHERE user_id = ?', [userId]);
 
   res.json({
     success: true,
@@ -1139,13 +1452,16 @@ router.post('/delete-account', requireAuth, async (req: Request, res: Response) 
   }
 
   const userId = getUserId(req);
-  const db = getDb();
-  const userRow = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(userId) as { password_hash?: string | null } | undefined;
+  const db = isPostgresEnabled() ? (null as any) : getDb();
+  const userRow = await queryOne<{ password_hash?: string | null }>('SELECT password_hash FROM users WHERE id = ?', [userId]);
   let accountRow: { password?: string | null } | undefined;
   try {
-    accountRow = db
-      .prepare('SELECT password FROM "account" WHERE userId = ? AND providerId = ?')
-      .get(userId, 'credential') as any;
+    accountRow = await queryOne<{ password?: string | null }>(
+      isPostgresEnabled()
+        ? 'SELECT password FROM "account" WHERE "userId" = ? AND "providerId" = ?'
+        : 'SELECT password FROM "account" WHERE userId = ? AND providerId = ?',
+      [userId, 'credential']
+    );
   } catch {}
 
   const existingHash = accountRow?.password || userRow?.password_hash || null;
@@ -1161,19 +1477,23 @@ router.post('/delete-account', requireAuth, async (req: Request, res: Response) 
     }
   }
 
-  db.exec('BEGIN TRANSACTION;');
-  try {
-    try {
-      db.prepare('DELETE FROM "session" WHERE userId = ?').run(userId);
-      db.prepare('DELETE FROM "account" WHERE userId = ?').run(userId);
-      db.prepare('DELETE FROM "user" WHERE id = ?').run(userId);
-    } catch {}
-    db.prepare('DELETE FROM users WHERE id = ?').run(userId);
-    db.exec('COMMIT;');
-  } catch (e) {
-    db.exec('ROLLBACK;');
-    throw e;
-  }
+  await withAuthoritativeTransaction(
+    { operationType: 'delete', entityType: 'user-account', entityId: userId, payload: { userId }, schemaVersion: 1 },
+    async (client) => {
+      await client.query('DELETE FROM "session" WHERE "userId" = $1', [userId]).catch(() => {});
+      await client.query('DELETE FROM "account" WHERE "userId" = $1', [userId]).catch(() => {});
+      await client.query('DELETE FROM "user" WHERE id = $1', [userId]).catch(() => {});
+      await client.query('DELETE FROM users WHERE id = $1', [userId]);
+    },
+    () => {
+      try {
+        db.prepare('DELETE FROM "session" WHERE userId = ?').run(userId);
+        db.prepare('DELETE FROM "account" WHERE userId = ?').run(userId);
+        db.prepare('DELETE FROM "user" WHERE id = ?').run(userId);
+      } catch {}
+      db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+    }
+  );
 
   leaderboardService.invalidateCache();
   res.json({ success: true, data: { deleted: true } });

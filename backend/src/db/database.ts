@@ -25,6 +25,11 @@ export function getDbPath(): string {
 }
 
 export function getDb(): DatabaseSync {
+  if (process.env.NODE_ENV === 'production' && process.env.VITEST !== 'true') {
+    throw new Error(
+      'SQLITE_DISABLED_IN_PRODUCTION: Authoritative SQLite fallback is disabled in production. Configure DATABASE_URL for PostgreSQL.'
+    );
+  }
   if (!dbInstance) {
     const dbPath = getDbPath();
     if (dbPath !== ':memory:') {

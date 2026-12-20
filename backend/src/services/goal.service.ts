@@ -1,10 +1,100 @@
 import { getDb } from '../db/database.js';
 import { Goal, PlatformType } from '../types/index.js';
 import crypto from 'crypto';
-import { withAuthoritativeTransaction } from '../db/postgres-fencing.js';
+import { isPostgresEnabled, withAuthoritativeTransaction } from '../db/postgres-fencing.js';
+import { postgresAdapter } from '../db/adapter/postgres.adapter.js';
 
 export class GoalService {
-  getGoals(userId: string): Goal[] {
+  async getGoals(userId: string): Promise<Goal[]> {
+    if (isPostgresEnabled()) {
+      const res = await postgresAdapter.query(
+        'SELECT * FROM goals WHERE user_id = $1 ORDER BY created_at DESC',
+        [userId]
+      );
+      const rawGoals = res.rows as any[];
+      const todayStr = new Date().toISOString().split('T')[0];
+
+      return Promise.all(rawGoals.map(async (g) => {
+        let current = 0;
+        if (g.goal_type === 'problems_solved') {
+          let query = `
+            SELECT COALESCE(SUM(ar.solved_count), 0) as total FROM activity_records ar
+            JOIN platform_accounts pa ON pa.user_id = ar.user_id AND pa.platform = ar.platform AND pa.connected = 1
+            WHERE ar.user_id = $1 AND ar.activity_date >= $2 AND ar.activity_date <= $3
+          `;
+          const params: any[] = [userId, g.start_date, g.end_date];
+          if (g.platform) {
+            query += ' AND ar.platform = $4';
+            params.push(g.platform);
+          }
+          const r = await postgresAdapter.query(query, params);
+          current = Number(r.rows[0]?.total || 0);
+        } else if (g.goal_type === 'active_days') {
+          let query = `
+            SELECT COUNT(DISTINCT ar.activity_date) as cnt FROM activity_records ar
+            JOIN platform_accounts pa ON pa.user_id = ar.user_id AND pa.platform = ar.platform AND pa.connected = 1
+            WHERE ar.user_id = $1 AND ar.activity_date >= $2 AND ar.activity_date <= $3 AND (ar.solved_count > 0 OR ar.submission_count > 0)
+          `;
+          const params: any[] = [userId, g.start_date, g.end_date];
+          if (g.platform) {
+            query += ' AND ar.platform = $4';
+            params.push(g.platform);
+          }
+          const r = await postgresAdapter.query(query, params);
+          current = Number(r.rows[0]?.cnt || 0);
+        } else if (g.goal_type === 'contest_rating') {
+          let query = `
+            SELECT MAX(ss.rating) as max_rating FROM stat_snapshots ss
+            WHERE ss.user_id = $1 AND ss.recorded_at >= $2
+          `;
+          const params: any[] = [userId, g.start_date];
+          if (g.platform) {
+            query += ' AND ss.platform = $3';
+            params.push(g.platform);
+          }
+          const r = await postgresAdapter.query(query, params);
+          current = Number(r.rows[0]?.max_rating || 0);
+        } else if (g.goal_type === 'contest_count') {
+          let query = `
+            SELECT COUNT(DISTINCT cr.contest_id) as cnt
+            FROM contest_results cr
+            JOIN contests c ON cr.contest_id = c.id
+            WHERE cr.user_id = $1 AND c.start_time >= $2 AND c.start_time <= $3
+          `;
+          const params: any[] = [userId, g.start_date, g.end_date];
+          if (g.platform) {
+            query += ' AND c.platform = $4';
+            params.push(g.platform);
+          }
+          const r = await postgresAdapter.query(query, params);
+          current = Number(r.rows[0]?.cnt || 0);
+        }
+
+        const target = Number(g.target) || 1;
+        const progressPercentage = Math.min(100, Math.round((current / target) * 100));
+        let status = g.status;
+        if (current >= target) status = 'completed';
+        else if (g.end_date < todayStr) status = 'expired';
+        const displayCurrent = status === 'completed' ? Math.min(current, target) : current;
+
+        return {
+          id: g.id,
+          user_id: g.user_id,
+          title: g.title,
+          goal_type: g.goal_type,
+          target,
+          platform: g.platform as PlatformType | null,
+          start_date: g.start_date,
+          end_date: g.end_date,
+          status,
+          current: displayCurrent,
+          progress_percentage: progressPercentage,
+          created_at: g.created_at,
+          updated_at: g.updated_at
+        };
+      }));
+    }
+
     const db = getDb();
     const rawGoals = db.prepare(`
       SELECT * FROM goals WHERE user_id = ? ORDER BY created_at DESC
@@ -133,7 +223,7 @@ export class GoalService {
       )
     );
 
-    const goals = this.getGoals(userId);
+    const goals = await this.getGoals(userId);
     return goals.find(g => g.id === id)!;
   }
 

@@ -96,7 +96,7 @@ export function assertWriteAuthority(
 }
 
 export function requireWriteAuthorityIfConfigured(db: DatabaseSync = getDb()): void {
-  if (process.env.WRITE_AUTHORITY_REQUIRED === 'true' || process.env.NODE_ENV === 'production') {
+  if (process.env.WRITE_AUTHORITY_REQUIRED === 'true') {
     assertWriteAuthority(db);
   }
 }

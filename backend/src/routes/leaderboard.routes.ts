@@ -25,7 +25,7 @@ const querySchema = z.object({
 });
 
 function handleCategory(category: LeaderboardCategory) {
-  return (req: Request, res: Response) => {
+  return async (req: Request, res: Response) => {
     try {
       const parsed = querySchema.safeParse(req.query);
       if (!parsed.success) {
@@ -34,7 +34,7 @@ function handleCategory(category: LeaderboardCategory) {
       }
 
       const q = parsed.data;
-      const data = leaderboardService.getRankings({
+      const data = await leaderboardService.getRankings({
         category,
         viewerUserId: getViewerId(req),
         period: q.period as LeaderboardPeriod,
@@ -55,9 +55,9 @@ function handleCategory(category: LeaderboardCategory) {
   };
 }
 
-router.get('/overview', (req: Request, res: Response) => {
+router.get('/overview', async (req: Request, res: Response) => {
   try {
-    const data = leaderboardService.getOverview(getViewerId(req));
+    const data = await leaderboardService.getOverview(getViewerId(req));
     res.json({ success: true, data });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
@@ -73,19 +73,19 @@ router.get('/improved', handleCategory('improved'));
 
 router.get('/friends', requireAuth, handleCategory('friends'));
 
-router.get('/me', requireAuth, (req: Request, res: Response) => {
+router.get('/me', requireAuth, async (req: Request, res: Response) => {
   try {
     const userId = getViewerId(req)!;
-    const data = leaderboardService.getMyRanking(userId);
+    const data = await leaderboardService.getMyRanking(userId);
     res.json({ success: true, data });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
   }
 });
 
-router.get('/developer/:username', (req: Request, res: Response) => {
+router.get('/developer/:username', async (req: Request, res: Response) => {
   try {
-    const data = leaderboardService.getDeveloperDetail(req.params.username, getViewerId(req));
+    const data = await leaderboardService.getDeveloperDetail(req.params.username, getViewerId(req));
     if (!data) {
       res.status(404).json({ success: false, error: 'Developer profile not found or private' });
       return;
@@ -96,7 +96,7 @@ router.get('/developer/:username', (req: Request, res: Response) => {
   }
 });
 
-router.get('/history/:username', (req: Request, res: Response) => {
+router.get('/history/:username', async (req: Request, res: Response) => {
   try {
     const rangeParam = String(req.query.range || '30d');
     const range = (['7d', '30d', '90d', 'all'].includes(rangeParam) ? rangeParam : '30d') as
@@ -104,7 +104,7 @@ router.get('/history/:username', (req: Request, res: Response) => {
       | '30d'
       | '90d'
       | 'all';
-    const data = leaderboardService.getRankingHistory(req.params.username, range, getViewerId(req));
+    const data = await leaderboardService.getRankingHistory(req.params.username, range, getViewerId(req));
     if (!data) {
       res.status(404).json({ success: false, error: 'Developer history not found or private' });
       return;
@@ -115,9 +115,9 @@ router.get('/history/:username', (req: Request, res: Response) => {
   }
 });
 
-router.post('/follow/:username', requireAuth, (req: Request, res: Response) => {
+router.post('/follow/:username', requireAuth, async (req: Request, res: Response) => {
   try {
-    const data = leaderboardService.followDeveloper(getViewerId(req)!, req.params.username);
+    const data = await leaderboardService.followDeveloper(getViewerId(req)!, req.params.username);
     res.json({ success: true, data });
   } catch (err: any) {
     const status = /not found/i.test(err.message) ? 404 : 400;
@@ -125,9 +125,9 @@ router.post('/follow/:username', requireAuth, (req: Request, res: Response) => {
   }
 });
 
-router.delete('/follow/:username', requireAuth, (req: Request, res: Response) => {
+router.delete('/follow/:username', requireAuth, async (req: Request, res: Response) => {
   try {
-    const data = leaderboardService.unfollowDeveloper(getViewerId(req)!, req.params.username);
+    const data = await leaderboardService.unfollowDeveloper(getViewerId(req)!, req.params.username);
     res.json({ success: true, data });
   } catch (err: any) {
     res.status(400).json({ success: false, error: err.message });
@@ -143,23 +143,23 @@ const preferencesSchema = z.object({
   show_in_college: z.boolean().optional()
 });
 
-router.patch('/preferences', requireAuth, (req: Request, res: Response) => {
+router.patch('/preferences', requireAuth, async (req: Request, res: Response) => {
   try {
     const parsed = preferencesSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ success: false, error: parsed.error.issues[0]?.message || 'Invalid preferences' });
       return;
     }
-    const data = leaderboardService.updatePreferences(getViewerId(req)!, parsed.data);
+    const data = await leaderboardService.updatePreferences(getViewerId(req)!, parsed.data);
     res.json({ success: true, data });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
   }
 });
 
-router.post('/refresh', requireAuth, (_req: Request, res: Response) => {
+router.post('/refresh', requireAuth, async (_req: Request, res: Response) => {
   try {
-    const result = leaderboardService.recalculateAll();
+    const result = await leaderboardService.recalculateAll();
     res.json({ success: true, data: result });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });

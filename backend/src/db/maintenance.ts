@@ -1,5 +1,8 @@
 import { getDb } from './database.js';
-import { withAuthoritativeTransaction } from './postgres-fencing.js';
+import { postgresAdapter } from './adapter/postgres.adapter.js';
+import { isPostgresEnabled, withAuthoritativeTransaction } from './postgres-fencing.js';
+
+const MAINTENANCE_ADVISORY_LOCK_KEY = 88224466;
 
 export interface MaintenanceReport {
   prunedSyncLogs: number;
@@ -16,12 +19,23 @@ export interface MaintenanceReport {
  * - Runs SQLite PRAGMA optimize
  */
 export async function runDatabaseMaintenance(): Promise<MaintenanceReport> {
-  const db = getDb();
+  const pgEnabled = isPostgresEnabled();
+  const db = pgEnabled ? (null as any) : getDb();
   const timestamp = new Date().toISOString();
 
   let prunedSyncLogs = 0;
   let prunedSnapshots = 0;
   let prunedSessions = 0;
+
+  let lockClient: any = null;
+  if (pgEnabled) {
+    lockClient = await postgresAdapter.getPool().connect();
+    const lockRes = await lockClient.query('SELECT pg_try_advisory_lock($1) AS acquired', [MAINTENANCE_ADVISORY_LOCK_KEY]);
+    if (!lockRes.rows[0]?.acquired) {
+      lockClient.release();
+      return { prunedSyncLogs: 0, prunedSnapshots: 0, prunedSessions: 0, timestamp };
+    }
+  }
 
   try {
     // 1. Prune sync logs older than 30 days
@@ -103,11 +117,13 @@ export async function runDatabaseMaintenance(): Promise<MaintenanceReport> {
       // Table may not have expired sessions
     }
 
-    // 4. Run SQLite query planner optimization
-    try {
-      db.exec('PRAGMA optimize;');
-    } catch {
-      // Ignore pragma errors
+    // 4. Run SQLite query planner optimization (SQLite test fixtures only)
+    if (!pgEnabled && db) {
+      try {
+        db.exec('PRAGMA optimize;');
+      } catch {
+        // Ignore pragma errors
+      }
     }
 
     console.log(
@@ -116,6 +132,15 @@ export async function runDatabaseMaintenance(): Promise<MaintenanceReport> {
     );
   } catch (err: any) {
     console.error(`[DbMaintenance] Maintenance encountered error:`, err.message);
+  } finally {
+    if (lockClient) {
+      try {
+        await lockClient.query('SELECT pg_advisory_unlock($1)', [MAINTENANCE_ADVISORY_LOCK_KEY]);
+      } catch {
+        // ignore unlock errors
+      }
+      lockClient.release();
+    }
   }
 
   return {

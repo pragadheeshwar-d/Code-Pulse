@@ -5,7 +5,8 @@ import { z } from 'zod';
 import crypto from 'crypto';
 import { getDb } from '../db/database.js';
 import { AuthenticatedRequest, JWT_SECRET, requireAuth, resolveAuth } from '../middleware/auth.middleware.js';
-import { withAuthoritativeTransaction } from '../db/postgres-fencing.js';
+import { isPostgresEnabled, withAuthoritativeTransaction } from '../db/postgres-fencing.js';
+import { postgresAdapter } from '../db/adapter/postgres.adapter.js';
 
 const router = Router();
 const jsonParser = express.json({ limit: '1mb' });
@@ -28,9 +29,11 @@ const LoginSchema = z.object({
 router.post('/register', jsonParser, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const validated = RegisterSchema.parse(req.body);
-    const db = getDb();
+    const db = isPostgresEnabled() ? (null as any) : getDb();
 
-    const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(validated.email);
+    const existing = isPostgresEnabled()
+      ? (await postgresAdapter.query('SELECT id FROM users WHERE email = $1', [validated.email])).rows[0]
+      : db.prepare('SELECT id FROM users WHERE email = ?').get(validated.email);
     if (existing) {
       res.status(409).json({ success: false, error: 'An account with this email already exists' });
       return;
@@ -122,9 +125,9 @@ router.post('/register', jsonParser, async (req: AuthenticatedRequest, res: Resp
 router.post('/login', jsonParser, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const validated = LoginSchema.parse(req.body);
-    const db = getDb();
-
-    const user = db.prepare('SELECT * FROM users WHERE email = ?').get(validated.email) as any;
+    const user = isPostgresEnabled()
+      ? (await postgresAdapter.query('SELECT * FROM users WHERE email = $1', [validated.email])).rows[0] as any
+      : getDb().prepare('SELECT * FROM users WHERE email = ?').get(validated.email) as any;
     if (!user || !user.password_hash) {
       res.status(401).json({ success: false, error: 'Invalid email or password' });
       return;
@@ -180,12 +183,25 @@ router.get('/me', requireAuth, async (req: AuthenticatedRequest, res: Response) 
       return;
     }
 
-    const db = getDb();
-    
+    const db = isPostgresEnabled() ? (null as any) : getDb();
     // Check Better Auth user table first, fall back to users table
-    let user = db.prepare('SELECT id, name, email, "emailVerified", image, createdAt as created_at, updatedAt as updated_at FROM "user" WHERE id = ?').get(userId) as any;
-    if (!user) {
-      user = db.prepare('SELECT id, name, email, headline, created_at, updated_at FROM users WHERE id = ?').get(userId) as any;
+    let user: any;
+    if (isPostgresEnabled()) {
+      user = (await postgresAdapter.query(
+        'SELECT id, name, email, "emailVerified", image, "createdAt" as created_at, "updatedAt" as updated_at FROM "user" WHERE id = $1',
+        [userId]
+      )).rows[0];
+      if (!user) {
+        user = (await postgresAdapter.query(
+          'SELECT id, name, email, headline, created_at, updated_at FROM users WHERE id = $1',
+          [userId]
+        )).rows[0];
+      }
+    } else {
+      user = db.prepare('SELECT id, name, email, "emailVerified", image, createdAt as created_at, updatedAt as updated_at FROM "user" WHERE id = ?').get(userId) as any;
+      if (!user) {
+        user = db.prepare('SELECT id, name, email, headline, created_at, updated_at FROM users WHERE id = ?').get(userId) as any;
+      }
     }
 
     if (!user) {

@@ -153,6 +153,8 @@ export class GeeksforGeeksCollector extends BaseCollector {
                   }
                 }
 
+                const clampedSolvedAt = new Date(solvedAt).getTime() > Date.now() ? new Date().toISOString() : solvedAt;
+
                 recent_problems.push({
                   platform: 'geeksforgeeks',
                   external_id: `gfg_${pSlug}`,
@@ -160,7 +162,7 @@ export class GeeksforGeeksCollector extends BaseCollector {
                   slug: pSlug,
                   url: `https://www.geeksforgeeks.org/problems/${pSlug}/1`,
                   difficulty: mappedDifficulty,
-                  solved_at: solvedAt
+                  solved_at: clampedSolvedAt
                 });
               }
             }

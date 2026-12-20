@@ -31,15 +31,15 @@ describe('Phase 2 transactional outbox migrations', () => {
     expect(db.prepare("SELECT COUNT(*) AS count FROM replication_outbox WHERE entity_id = 'rollback'").get()).toEqual({ count: 0 });
   });
 
-  it('journals leaderboard preference and follow mutations without secrets', () => {
+  it('journals leaderboard preference and follow mutations without secrets', async () => {
     const db = getDb();
     const now = new Date().toISOString();
     db.prepare("INSERT OR IGNORE INTO users (id, name, email, username, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
       .run('user_two', 'User Two', 'two@example.com', 'user_two', now, now);
 
     const service = new LeaderboardService();
-    service.updatePreferences('user_default', { country: 'India', visibility: 'public' });
-    service.followDeveloper('user_default', 'user_two');
+    await service.updatePreferences('user_default', { country: 'India', visibility: 'public' });
+    await service.followDeveloper('user_default', 'user_two');
 
     const events = db.prepare('SELECT entity_type, payload FROM replication_outbox ORDER BY sequence_number').all() as Array<{ entity_type: string; payload: string }>;
     expect(events.map((event) => event.entity_type)).toContain('leaderboard-preferences');

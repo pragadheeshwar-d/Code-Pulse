@@ -11,13 +11,18 @@ export class PostgresDatabaseAdapter {
     if (!connectionString) {
       throw new Error('DATABASE_URL_REQUIRED');
     }
+    const useSsl =
+      process.env.PG_SSL === 'true' ||
+      (process.env.PG_SSL !== 'false' &&
+        (/sslmode=require/i.test(connectionString) || /\.neon\.tech/i.test(connectionString)));
+
     this.pool = new Pool({
       connectionString,
       max: Math.max(1, Number(process.env.PG_POOL_MAX || 10)),
       idleTimeoutMillis: Number(process.env.PG_IDLE_TIMEOUT_MS || 30_000),
       connectionTimeoutMillis: Number(process.env.PG_CONNECT_TIMEOUT_MS || 5_000),
       statement_timeout: Number(process.env.PG_STATEMENT_TIMEOUT_MS || 10_000),
-      ssl: process.env.PG_SSL === 'true' ? { rejectUnauthorized: process.env.PG_SSL_REJECT_UNAUTHORIZED !== 'false' } : undefined
+      ssl: useSsl ? { rejectUnauthorized: process.env.PG_SSL_REJECT_UNAUTHORIZED !== 'false' } : undefined
     });
     this.pool.on('error', (err) => {
       console.error('[PostgresPool] Unexpected idle client error:', err.message);

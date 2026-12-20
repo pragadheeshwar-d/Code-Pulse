@@ -4,7 +4,8 @@ import { AnalyticsService } from '../services/analytics.service.js';
 import { PlatformService } from '../services/platform.service.js';
 import { getDb } from '../db/database.js';
 import { fetchGitHubUserProfile, fetchGitHubContributions } from '../utils/github.js';
-import { withAuthoritativeTransaction } from '../db/postgres-fencing.js';
+import { isPostgresEnabled, withAuthoritativeTransaction } from '../db/postgres-fencing.js';
+import { postgresAdapter } from '../db/adapter/postgres.adapter.js';
 
 const router = Router();
 const analyticsService = new AnalyticsService();
@@ -16,9 +17,21 @@ const getUserId = (req: AuthenticatedRequest): string => req.userId || DEFAULT_U
 /**
  * GET /api/users - Get current user profile and settings
  */
-router.get('/users', (req: AuthenticatedRequest, res: Response) => {
-  const db = getDb();
+router.get('/users', async (req: AuthenticatedRequest, res: Response) => {
   const userId = getUserId(req);
+  if (isPostgresEnabled()) {
+    const user = (await postgresAdapter.query(
+      'SELECT id, name, email, headline, created_at, updated_at FROM users WHERE id = $1',
+      [userId]
+    )).rows[0];
+    const settings = (await postgresAdapter.query(
+      'SELECT * FROM user_settings WHERE user_id = $1',
+      [userId]
+    )).rows[0];
+    res.json({ success: true, data: { user, settings } });
+    return;
+  }
+  const db = getDb();
   const user = db.prepare('SELECT id, name, email, headline, created_at, updated_at FROM users WHERE id = ?').get(userId);
   const settings = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId);
   res.json({ success: true, data: { user, settings } });
@@ -27,9 +40,21 @@ router.get('/users', (req: AuthenticatedRequest, res: Response) => {
 /**
  * GET /api/users/profile - Alias for profile
  */
-router.get('/users/profile', (req: AuthenticatedRequest, res: Response) => {
-  const db = getDb();
+router.get('/users/profile', async (req: AuthenticatedRequest, res: Response) => {
   const userId = getUserId(req);
+  if (isPostgresEnabled()) {
+    const user = (await postgresAdapter.query(
+      'SELECT id, name, email, headline, created_at, updated_at FROM users WHERE id = $1',
+      [userId]
+    )).rows[0];
+    const settings = (await postgresAdapter.query(
+      'SELECT * FROM user_settings WHERE user_id = $1',
+      [userId]
+    )).rows[0];
+    res.json({ success: true, data: { user, settings } });
+    return;
+  }
+  const db = getDb();
   const user = db.prepare('SELECT id, name, email, headline, created_at, updated_at FROM users WHERE id = ?').get(userId);
   const settings = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId);
   res.json({ success: true, data: { user, settings } });
@@ -38,10 +63,10 @@ router.get('/users/profile', (req: AuthenticatedRequest, res: Response) => {
 /**
  * GET /api/streaks - Dedicated streak & consistency metrics
  */
-router.get('/streaks', (req: AuthenticatedRequest, res: Response) => {
+router.get('/streaks', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const userId = getUserId(req);
-    const overview = analyticsService.getDashboardOverview(userId);
+    const overview = await analyticsService.getDashboardOverview(userId);
     res.json({
       success: true,
       data: {
@@ -61,12 +86,12 @@ router.get('/streaks', (req: AuthenticatedRequest, res: Response) => {
 /**
  * GET /api/progress - Dedicated progress timeline & cumulative growth
  */
-router.get('/progress', (req: AuthenticatedRequest, res: Response) => {
+router.get('/progress', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const userId = getUserId(req);
     const period = (req.query.period as string) || '30d';
-    const timeline = analyticsService.getProblemsSolvedHistory(userId, period);
-    const difficulty = analyticsService.getDifficultyDistribution(userId);
+    const timeline = await analyticsService.getProblemsSolvedHistory(userId, period);
+    const difficulty = await analyticsService.getDifficultyDistribution(userId);
     res.json({
       success: true,
       data: {
@@ -157,13 +182,17 @@ router.get('/atcoder', async (req: AuthenticatedRequest, res: Response) => {
 router.get('/github', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const userId = getUserId(req);
-    const db = getDb();
     let username = (req.query.username as string)?.trim();
 
     if (!username && userId) {
-      const stored = db.prepare(
-        "SELECT username FROM platform_accounts WHERE user_id = ? AND platform = 'github' AND connection_status = 'connected'"
-      ).get(userId) as { username: string } | undefined;
+      const stored = isPostgresEnabled()
+        ? (await postgresAdapter.query(
+            "SELECT username FROM platform_accounts WHERE user_id = $1 AND platform = 'github' AND connected = 1",
+            [userId]
+          )).rows[0] as { username: string } | undefined
+        : getDb().prepare(
+            "SELECT username FROM platform_accounts WHERE user_id = ? AND platform = 'github' AND connection_status = 'connected'"
+          ).get(userId) as { username: string } | undefined;
       if (stored?.username) {
         username = stored.username;
       }
@@ -269,7 +298,7 @@ router.post('/github/connect', requireAuth, async (req: AuthenticatedRequest, re
 
     const ghData = ghResult.data;
     const contributionsData = await fetchGitHubContributions(ghData.login);
-    const db = getDb();
+    const db = isPostgresEnabled() ? (null as any) : getDb();
     const now = new Date().toISOString();
     const accountId = `pa_github_${userId}`;
     const profileUrl = ghData.html_url || `https://github.com/${cleanUsername}`;
@@ -328,7 +357,7 @@ router.post('/github/connect', requireAuth, async (req: AuthenticatedRequest, re
 router.delete('/github', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const userId = getUserId(req);
-    const db = getDb();
+    const db = isPostgresEnabled() ? (null as any) : getDb();
     await withAuthoritativeTransaction(
       { operationType: 'delete', entityType: 'github-platform-account', entityId: userId, payload: { userId, platform: 'github' }, schemaVersion: 1 },
       async (client) => {

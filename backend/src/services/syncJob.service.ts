@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { postgresAdapter } from '../db/adapter/postgres.adapter.js';
 import { getDb } from '../db/database.js';
-import { isPrimaryWriteEnabled, withAuthoritativeTransaction } from '../db/postgres-fencing.js';
+import { isPrimaryWriteEnabled, withActiveOperation, withAuthoritativeTransaction } from '../db/postgres-fencing.js';
 import { SyncService } from './sync.service.js';
 import type { PlatformType } from '../types/index.js';
 
@@ -136,37 +136,42 @@ export class SyncJobService {
     if ((process.env.NODE_ROLE || 'primary').toLowerCase() === 'standby') return;
     if (!isSqliteMode() && !isPrimaryWriteEnabled()) return;
 
-    const claimed = await this.claimJob(jobId);
-    if (!claimed) return;
+    await withActiveOperation(async () => {
+      const claimed = await this.claimJob(jobId);
+      if (!claimed) return;
 
-    let successCount = 0;
-    let failCount = 0;
+      let successCount = 0;
+      let failCount = 0;
 
-    for (const platform of SYNC_JOB_PLATFORMS) {
-      if ((process.env.NODE_ROLE || 'primary').toLowerCase() === 'standby' || (!isSqliteMode() && !isPrimaryWriteEnabled())) {
-        await this.updateJobStatus(jobId, 'failed', 'WRITE_AUTHORITY_UNAVAILABLE');
-        return;
-      }
+      await Promise.all(
+        SYNC_JOB_PLATFORMS.map(async (platform) => {
+          if ((process.env.NODE_ROLE || 'primary').toLowerCase() === 'standby' || (!isSqliteMode() && !isPrimaryWriteEnabled())) {
+            failCount++;
+            await this.updatePlatformStatus(jobId, platform, 'failed', 'WRITE_AUTHORITY_UNAVAILABLE');
+            return;
+          }
 
-      await this.updatePlatformStatus(jobId, platform, 'running', null);
-      try {
-        const res = await syncService.syncPlatform(userId, platform);
-        if (res.success) {
-          successCount++;
-          await this.updatePlatformStatus(jobId, platform, 'completed', null);
-        } else {
-          failCount++;
-          await this.updatePlatformStatus(jobId, platform, 'failed', res.error || 'Sync failed');
-        }
-      } catch (err: any) {
-        failCount++;
-        await this.updatePlatformStatus(jobId, platform, 'failed', err?.message || 'Collector error');
-      }
-    }
+          await this.updatePlatformStatus(jobId, platform, 'running', null);
+          try {
+            const res = await syncService.syncPlatform(userId, platform);
+            if (res.success) {
+              successCount++;
+              await this.updatePlatformStatus(jobId, platform, 'completed', null);
+            } else {
+              failCount++;
+              await this.updatePlatformStatus(jobId, platform, 'failed', res.error || 'Sync failed');
+            }
+          } catch (err: any) {
+            failCount++;
+            await this.updatePlatformStatus(jobId, platform, 'failed', err?.message || 'Collector error');
+          }
+        })
+      );
 
-    const finalStatus: SyncJobStatus =
-      failCount === 0 ? 'completed' : successCount > 0 ? 'partially_completed' : 'failed';
-    await this.updateJobStatus(jobId, finalStatus, null);
+      const finalStatus: SyncJobStatus =
+        failCount === 0 ? 'completed' : successCount > 0 ? 'partially_completed' : 'failed';
+      await this.updateJobStatus(jobId, finalStatus, null);
+    });
   }
 
   private async claimJob(jobId: string): Promise<boolean> {

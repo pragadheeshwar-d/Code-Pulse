@@ -11,7 +11,7 @@ export interface ReplicationContext {
 
 export function getReplicationContext(): ReplicationContext {
   return {
-    nodeId: process.env.REPLICATION_NODE_ID || process.env.HOSTNAME || 'local-node',
+    nodeId: process.env.NODE_ID || process.env.REPLICATION_NODE_ID || process.env.HOSTNAME || 'local-node',
     leadershipEpoch: Number(process.env.REPLICATION_LEADERSHIP_EPOCH || 0),
     fencingToken: process.env.REPLICATION_FENCING_TOKEN,
     schemaVersion: Number(process.env.REPLICATION_SCHEMA_VERSION || 1)

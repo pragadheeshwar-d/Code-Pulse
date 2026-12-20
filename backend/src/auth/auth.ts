@@ -7,6 +7,7 @@ import { betterAuth } from 'better-auth';
 import { bearer } from 'better-auth/plugins';
 import { getDb } from '../db/database.js';
 import { postgresAdapter } from '../db/adapter/postgres.adapter.js';
+import { createFencedAuthPool } from '../db/postgres-fencing.js';
 import { sendVerificationEmail, sendPasswordResetEmail } from '../email/brevo.js';
 
 function resolveAuthDatabase() {
@@ -15,7 +16,7 @@ function resolveAuthDatabase() {
     Boolean(process.env.DATABASE_PATH) &&
     process.env.DB_DIALECT !== 'postgres';
   if (!isSqliteTestFixture && (process.env.DATABASE_URL || process.env.DB_DIALECT === 'postgres')) {
-    return postgresAdapter.getPool();
+    return createFencedAuthPool(postgresAdapter.getPool());
   }
   return getDb();
 }

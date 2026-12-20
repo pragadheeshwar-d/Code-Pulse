@@ -3,6 +3,7 @@ import { fromNodeHeaders } from 'better-auth/node';
 import jwt from 'jsonwebtoken';
 import { auth } from '../auth/auth.js';
 import { getDb } from '../db/database.js';
+import { postgresAdapter } from '../db/adapter/postgres.adapter.js';
 
 function resolveJwtSecret(): string {
   const secret = process.env.JWT_SECRET || process.env.SESSION_SECRET || process.env.BETTER_AUTH_SECRET;
@@ -45,8 +46,38 @@ function extractTokenFromCookie(cookieHeader?: string): string | null {
   return token || null;
 }
 
-function verifyDbSession(token: string): { user: AuthenticatedUser; session: any } | null {
+async function verifyDbSession(token: string): Promise<{ user: AuthenticatedUser; session: any } | null> {
   try {
+    const isSqliteTestFixture =
+      (process.env.VITEST === 'true' || process.env.NODE_ENV === 'test') &&
+      Boolean(process.env.DATABASE_PATH) &&
+      process.env.DB_DIALECT !== 'postgres';
+
+    if (!isSqliteTestFixture && (process.env.DATABASE_URL || process.env.DB_DIALECT === 'postgres')) {
+      const sessionRes = await postgresAdapter.query(
+        'SELECT * FROM "session" WHERE token = $1 AND "expiresAt" > NOW()',
+        [token]
+      );
+      const dbSession = sessionRes.rows[0] as any;
+      if (dbSession) {
+        const userRes = await postgresAdapter.query('SELECT * FROM "user" WHERE id = $1', [dbSession.userId]);
+        const dbUser = userRes.rows[0] as any;
+        if (dbUser) {
+          return {
+            user: {
+              userId: dbUser.id,
+              email: dbUser.email,
+              name: dbUser.name,
+              image: dbUser.image,
+              emailVerified: Boolean(dbUser.emailVerified)
+            },
+            session: dbSession
+          };
+        }
+      }
+      return null;
+    }
+
     const db = getDb();
     const dbSession = db.prepare('SELECT * FROM "session" WHERE token = ? AND expiresAt > ?').get(token, new Date().toISOString()) as any;
     if (dbSession) {
@@ -98,7 +129,7 @@ export async function resolveAuth(req: AuthenticatedRequest, res: Response, next
   // 1b. Check cookie session token fallback directly from database
   const cookieToken = extractTokenFromCookie(req.headers.cookie);
   if (cookieToken) {
-    const dbResult = verifyDbSession(cookieToken);
+    const dbResult = await verifyDbSession(cookieToken);
     if (dbResult) {
       req.userId = dbResult.user.userId;
       req.user = dbResult.user;
@@ -124,7 +155,7 @@ export async function resolveAuth(req: AuthenticatedRequest, res: Response, next
         return next();
       } catch {
         // Also check if token matches an active Better Auth session token in database
-        const dbResult = verifyDbSession(token);
+        const dbResult = await verifyDbSession(token);
         if (dbResult) {
           req.userId = dbResult.user.userId;
           req.user = dbResult.user;
@@ -178,7 +209,7 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
   // Cookie fallback check
   const cookieToken = extractTokenFromCookie(req.headers.cookie);
   if (cookieToken) {
-    const dbResult = verifyDbSession(cookieToken);
+    const dbResult = await verifyDbSession(cookieToken);
     if (dbResult) {
       if (!dbResult.user.emailVerified) {
         res.status(403).json({
@@ -211,7 +242,7 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
         };
         return next();
       } catch {
-        const dbResult = verifyDbSession(token);
+        const dbResult = await verifyDbSession(token);
         if (dbResult) {
           if (!dbResult.user.emailVerified) {
             res.status(403).json({

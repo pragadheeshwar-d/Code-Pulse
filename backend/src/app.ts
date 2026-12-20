@@ -133,6 +133,16 @@ export function createApp() {
   // 7. Health Endpoints
   const healthResponse = (req: express.Request, res: express.Response) => {
     const autoSyncEnabled = process.env.ENABLE_AUTO_SYNC !== 'false';
+    const isSqliteTestFixture =
+      (process.env.VITEST === 'true' || process.env.NODE_ENV === 'test') &&
+      Boolean(process.env.DATABASE_PATH) &&
+      process.env.DB_DIALECT !== 'postgres';
+    const dbMode =
+      !isSqliteTestFixture && (process.env.DATABASE_URL || process.env.DB_DIALECT === 'postgres')
+        ? 'postgresql'
+        : process.env.TURSO_DATABASE_URL
+          ? 'turso-libsql'
+          : 'sqlite-local';
     res.json({
       status: 'ok',
       service: 'codepulse-backend',
@@ -141,7 +151,7 @@ export function createApp() {
       version: process.env.APP_VERSION || process.env.GIT_SHA || '1.0.0',
       nodeRole: process.env.NODE_ROLE || 'primary',
       autoSyncEnabled,
-      dbMode: process.env.TURSO_DATABASE_URL ? 'turso-libsql' : 'sqlite-local',
+      dbMode,
       auth: 'better-auth',
       environment: process.env.NODE_ENV || 'development'
     });
@@ -196,6 +206,10 @@ export function createApp() {
     } catch {
       return res.status(503).json({ ok: false, mode: 'postgresql', error: 'DATABASE_UNAVAILABLE' });
     }
+  });
+  app.get('/health/cache', async (_req, res) => {
+    const { readCache } = await import('./db/read-cache.js');
+    res.json(readCache.getHealth());
   });
   app.get('/health/ownership', async (_req, res) => {
     const role = (process.env.NODE_ROLE || 'primary').toLowerCase();
@@ -320,12 +334,6 @@ export function createApp() {
   // Intentionally unconfigured unless both peer secret and node identity are
   // supplied. This is an internal peer endpoint, not a public API.
   app.use('/internal/replication', createReplicationTransport(createReplicationHandlers()));
-  app.get('/health/ready', (_req, res) => {
-    const db = sqliteAdapter.healthCheck();
-    const standby = process.env.NODE_ROLE === 'standby';
-    const ready = db.ok && (!standby || process.env.ENABLE_AUTO_SYNC === 'false');
-    res.status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'not_ready', database: db, role: process.env.NODE_ROLE || 'primary', standby });
-  });
 
   // 8. Domain & Application API Routers
   app.use('/api', domainRouter);

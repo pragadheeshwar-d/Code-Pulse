@@ -94,14 +94,14 @@ describe('Unit Tests: Core Algorithms and Logic', () => {
       UPDATE activity_records SET problems_solved = 30 WHERE id = 'act1'
     `).run();
 
-    const updatedGoals = goalService.getGoals(userId);
+    const updatedGoals = await goalService.getGoals(userId);
     const updatedGoal = updatedGoals.find(g => g.id === goal.id);
     expect(updatedGoal?.current).toBe(30);
     expect(updatedGoal?.progress_percentage).toBe(100);
     expect(updatedGoal?.status).toBe('completed');
   });
 
-  it('Difficulty Aggregation: accurately aggregates counts and percentages across platforms', () => {
+  it('Difficulty Aggregation: accurately aggregates counts and percentages across platforms', async () => {
     const db = getDb();
     const analytics = new AnalyticsService();
     const userId = 'user_default';
@@ -130,7 +130,7 @@ describe('Unit Tests: Core Algorithms and Logic', () => {
       VALUES ('snap_cf', 'acc_cf', ?, 'codeforces', 60, 30, 20, 10, ?)
     `).run(userId, now);
 
-    const diff = analytics.getDifficultyDistribution(userId);
+    const diff = await analytics.getDifficultyDistribution(userId);
     // Total = 40 + 60 = 100
     // Easy = 10 + 30 = 40 (40%)
     // Medium = 20 + 20 = 40 (40%)
@@ -144,9 +144,9 @@ describe('Unit Tests: Core Algorithms and Logic', () => {
     expect(diff.hard.percentage).toBe(20);
   });
 
-  it('No Connected Platforms: returns empty states with has_data: false and no fake numbers', () => {
+  it('No Connected Platforms: returns empty states with has_data: false and no fake numbers', async () => {
     const analytics = new AnalyticsService();
-    const overview = analytics.getDashboardOverview('user_default');
+    const overview = await analytics.getDashboardOverview('user_default');
 
     expect(overview.has_data).toBe(false);
     expect(overview.total_problems).toBeNull();
@@ -154,16 +154,16 @@ describe('Unit Tests: Core Algorithms and Logic', () => {
     expect(overview.active_days).toBeNull();
     expect(overview.total_submissions).toBeNull();
 
-    const history = analytics.getProblemsSolvedHistory('user_default', '30d');
+    const history = await analytics.getProblemsSolvedHistory('user_default', '30d');
     expect(history).toEqual([]);
 
-    const diff = analytics.getDifficultyDistribution('user_default');
+    const diff = await analytics.getDifficultyDistribution('user_default');
     expect(diff.total).toBe(0);
     expect(diff.easy.count).toBe(0);
     expect(diff.easy.percentage).toBe(0);
   });
 
-  it('Topic Distribution: avoids double-counting platform_topics and user_problems', () => {
+  it('Topic Distribution: avoids double-counting platform_topics and user_problems', async () => {
     const db = getDb();
     const analytics = new AnalyticsService();
     const userId = 'user_default';
@@ -195,7 +195,7 @@ describe('Unit Tests: Core Algorithms and Logic', () => {
       VALUES ('up_1', ?, 'prob_1', ?, ?)
     `).run(userId, now, now);
 
-    const topics = analytics.getTopicDistribution(userId);
+    const topics = await analytics.getTopicDistribution(userId);
     // Should NOT sum 10 + 1 for Dynamic Programming. It should prioritize platform_topics (10).
     const dp = topics.find(t => t.name === 'Dynamic Programming');
     expect(dp).toBeDefined();

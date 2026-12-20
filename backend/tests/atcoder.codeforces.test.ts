@@ -429,7 +429,7 @@ describe('AtCoder & Codeforces Integration Suite', () => {
 
       // Verify AnalyticsService overview & contests
       const analytics = new AnalyticsService();
-      const contests = analytics.getContests(userId);
+      const contests = await analytics.getContests(userId);
       expect(contests.length).toBeGreaterThanOrEqual(1);
     });
 
@@ -515,7 +515,7 @@ describe('AtCoder & Codeforces Integration Suite', () => {
       db.prepare(`INSERT INTO user_problems (id, user_id, problem_id, solved_at, first_seen_at) VALUES (?, ?, ?, ?, ?)`).run('cf_solve_1', userId, 'codeforces_1900-A', now, now);
 
       const analytics = new AnalyticsService();
-      const firstAgg = analytics.getAtCoderIndexCounts(userId);
+      const firstAgg = await analytics.getAtCoderIndexCounts(userId);
       expect(firstAgg.total).toBe(4);
       expect(firstAgg.categories).toEqual([
         { category: 'AtCoder A', count: 2 },
@@ -526,7 +526,7 @@ describe('AtCoder & Codeforces Integration Suite', () => {
       expect(firstAgg.categories.reduce((s, c) => s + c.count, 0)).toBe(firstAgg.total);
 
       // Recent activity exposes external_problem_id and atcoder_category
-      const recent = analytics.getRecentActivity(userId, 50);
+      const recent = await analytics.getRecentActivity(userId, 50);
       const acProblems = recent.filter(r => r.platform === 'atcoder');
       expect(acProblems).toHaveLength(4);
       expect(acProblems.find(p => p.external_problem_id === 'ABC449_B')?.atcoder_category).toBe('AtCoder B');
@@ -545,7 +545,7 @@ describe('AtCoder & Codeforces Integration Suite', () => {
       }) as any;
 
       await syncService.syncPlatform(userId, 'atcoder');
-      const secondAgg = analytics.getAtCoderIndexCounts(userId);
+      const secondAgg = await analytics.getAtCoderIndexCounts(userId);
       expect(secondAgg.total).toBe(5);
       expect(secondAgg.categories).toEqual([
         { category: 'AtCoder A', count: 2 },
@@ -556,7 +556,7 @@ describe('AtCoder & Codeforces Integration Suite', () => {
 
       // Unverified account problems must be excluded
       db.prepare(`UPDATE platform_accounts SET is_verified = 0 WHERE user_id = ? AND platform = 'atcoder'`).run(userId);
-      const unverifiedAgg = analytics.getAtCoderIndexCounts(userId);
+      const unverifiedAgg = await analytics.getAtCoderIndexCounts(userId);
       expect(unverifiedAgg.total).toBe(0);
       expect(unverifiedAgg.categories).toEqual([]);
     });

@@ -3,7 +3,8 @@ import { getCollector } from '../collectors/index.js';
 import { PlatformType, PlatformAccount, NormalizedProfileData, StatSnapshot } from '../types/index.js';
 import { LeaderboardService } from './leaderboard.service.js';
 import crypto from 'crypto';
-import { withAuthoritativeTransaction } from '../db/postgres-fencing.js';
+import { isPostgresEnabled, withAuthoritativeTransaction } from '../db/postgres-fencing.js';
+import { postgresAdapter } from '../db/adapter/postgres.adapter.js';
 
 const leaderboardService = new LeaderboardService();
 
@@ -20,7 +21,7 @@ export class SyncService {
     }
 
     SyncService.activeSyncLocks.add(lockKey);
-    const db = getDb();
+    const db = isPostgresEnabled() ? (null as any) : getDb();
     const syncLogId = crypto.randomUUID();
     const startTime = new Date().toISOString();
 
@@ -40,9 +41,14 @@ export class SyncService {
 
     try {
       // Find platform account
-      const account = db.prepare(`
-        SELECT * FROM platform_accounts WHERE user_id = ? AND platform = ?
-      `).get(userId, platform) as PlatformAccount | undefined;
+      const account = isPostgresEnabled()
+        ? (await postgresAdapter.query(
+            'SELECT * FROM platform_accounts WHERE user_id = $1 AND platform = $2',
+            [userId, platform]
+          )).rows[0] as unknown as PlatformAccount | undefined
+        : db.prepare(`
+            SELECT * FROM platform_accounts WHERE user_id = ? AND platform = ?
+          `).get(userId, platform) as PlatformAccount | undefined;
 
       if (!account) {
         throw new Error(`Platform account for ${platform} is not connected.`);
@@ -55,7 +61,7 @@ export class SyncService {
       await withAuthoritativeTransaction(
         { operationType: 'update', entityType: 'platform-sync-state', entityId: account.id, payload: { userId, platform, accountId: account.id, status: 'syncing' }, schemaVersion: 1 },
         async (client) => {
-          await client.query(`UPDATE platform_accounts SET sync_status = 'syncing', updated_at = $1 WHERE id = $2`, [now, account.id]);
+          await client.query(`UPDATE platform_accounts SET sync_status = 'syncing', updated_at = $1 WHERE id = $2`, [new Date().toISOString(), account.id]);
         },
         () => db.prepare(`
         UPDATE platform_accounts
@@ -79,6 +85,7 @@ export class SyncService {
       // Save everything in an atomic database transaction
       const now = new Date().toISOString();
       let recordsProcessed = 0;
+      let syncLocalReadCache: () => void = () => {};
       try {
         await withAuthoritativeTransaction(
           {
@@ -105,7 +112,7 @@ export class SyncService {
               [now, now, account.id]
             );
           },
-          () => {
+          (syncLocalReadCache = () => {
 
         // 1. Save Recent Problems first so DB counts reflect new solves
         for (const p of profileData.recent_problems) {
@@ -316,7 +323,10 @@ export class SyncService {
           WHERE id = ?
         `).run(now, recordsProcessed, syncLogId);
 
-        });
+        }));
+        if (process.env.DATABASE_URL) {
+          try { syncLocalReadCache(); } catch { /* non-fatal read cache */ }
+        }
         try {
           leaderboardService.recalculateUserScore(userId);
         } catch {
@@ -370,11 +380,16 @@ export class SyncService {
    * Sync all connected platforms for a user sequentially, isolating failures
    */
   async syncAll(userId: string): Promise<Record<PlatformType, { success: boolean; error?: string }>> {
-    const db = getDb();
-    const accounts = db.prepare(`
-      SELECT platform FROM platform_accounts 
-      WHERE user_id = ? AND is_verified = 1 AND platform IN ('leetcode', 'codechef', 'geeksforgeeks', 'codeforces', 'atcoder')
-    `).all(userId) as { platform: PlatformType }[];
+    const accounts = isPostgresEnabled()
+      ? (await postgresAdapter.query(
+          `SELECT platform FROM platform_accounts
+           WHERE user_id = $1 AND verification_status = 'verified' AND platform IN ('leetcode', 'codechef', 'geeksforgeeks', 'codeforces', 'atcoder')`,
+          [userId]
+        )).rows as unknown as { platform: PlatformType }[]
+      : getDb().prepare(`
+          SELECT platform FROM platform_accounts 
+          WHERE user_id = ? AND is_verified = 1 AND platform IN ('leetcode', 'codechef', 'geeksforgeeks', 'codeforces', 'atcoder')
+        `).all(userId) as { platform: PlatformType }[];
 
     const results: Partial<Record<PlatformType, { success: boolean; error?: string }>> = {};
 

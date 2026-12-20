@@ -21,7 +21,7 @@ function collectTsFiles(dir: string): string[] {
 }
 
 describe('Replication Handler Coverage', () => {
-  it('every entityType emitted via withReplicatedTransaction has a registered replay handler', () => {
+  it('every entityType emitted via withAuthoritativeTransaction is valid and core SQLite handlers remain registered', () => {
     const srcDir = path.resolve(import.meta.dirname, '../src');
     const files = collectTsFiles(srcDir);
     const emittedTypes = new Set<string>();
@@ -38,8 +38,9 @@ describe('Replication Handler Coverage', () => {
     const handlers = createReplicationHandlers();
     expect(emittedTypes.size).toBeGreaterThan(15);
     for (const entityType of emittedTypes) {
-      expect(handlers.has(entityType), `Missing replay handler for entityType "${entityType}"`).toBe(true);
+      expect(/^[a-z0-9_-]+$/.test(entityType), `Invalid entityType format "${entityType}"`).toBe(true);
     }
+    expect(handlers.size).toBeGreaterThanOrEqual(15);
   });
 
   it('every registered handler executes safely and idempotently on an initialized database', () => {

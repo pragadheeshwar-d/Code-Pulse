@@ -12,10 +12,6 @@
     "build:frontend": "npm run --prefix frontend build",
     "build:backend": "npm run --prefix backend build",
     "build": "npm --prefix frontend install && npm --prefix frontend run build",
-    "build:cloudflare": "npm run build",
-    "typecheck:worker": "npx --prefix frontend tsc -p worker/tsconfig.json --noEmit",
-    "test:worker": "node scripts/worker-test-runner.mjs",
-    "test:d1:local": "node scripts/test-d1-local.mjs",
     "audit:backend-writes": "node scripts/audit-backend-writes.mjs",
     "backup:sqlite": "node scripts/backup-sqlite.mjs",
     "test": "cd backend && npm test",
@@ -23,8 +19,7 @@
     "verify": "node scripts/verify-production.js"
   },
   "devDependencies": {
-    "concurrently": "^9.1.2",
-    "wrangler": "^4.169.1"
+    "concurrently": "^9.1.2"
   },
   "keywords": [
     "coding-progress-tracker",
@@ -37,9 +32,7 @@
   "author": "CodePulse Team",
   "license": "MIT",
   "dependencies": {
-    "@cloudflare/workers-types": "^5.20260928.1",
     "bcryptjs": "^3.0.3",
-    "hono": "^4.13.10",
     "jose": "^6.2.12",
     "zod": "^4.6.5"
   }
