@@ -29,51 +29,72 @@ const getUserId = (req: Request): string => (req as AuthenticatedRequest).userId
 /**
  * GET /api/profile
  */
-router.get('/profile', async (req: Request, res: Response) => {
-  const userId = getUserId(req);
-  const db = isPostgresEnabled() ? (null as any) : getDb();
-  let user = isPostgresEnabled()
-    ? (await postgresAdapter.query(
-        'SELECT id, name, email, "emailVerified", image, "createdAt" as created_at, "updatedAt" as updated_at FROM "user" WHERE id = $1',
-        [userId]
-      )).rows[0] as any
-    : db.prepare('SELECT id, name, email, "emailVerified", image, createdAt as created_at, updatedAt as updated_at FROM "user" WHERE id = ?').get(userId) as any;
-  const legacyUser = isPostgresEnabled()
-    ? (await postgresAdapter.query(
-        'SELECT id, name, username, email, headline, created_at, updated_at FROM users WHERE id = $1',
-        [userId]
-      )).rows[0] as any
-    : db.prepare('SELECT id, name, username, email, headline, created_at, updated_at FROM users WHERE id = ?').get(userId) as any;
-  if (!user) {
-    user = legacyUser;
-  } else if (legacyUser) {
-    user.username = legacyUser.username ?? null;
+router.get('/profile', async (req: Request, res: Response, next) => {
+  try {
+    const userId = getUserId(req);
+    const db = isPostgresEnabled() ? (null as any) : getDb();
+    let user = isPostgresEnabled()
+      ? (await postgresAdapter.query(
+          'SELECT id, name, email, "emailVerified", image, "createdAt" as created_at, "updatedAt" as updated_at FROM "user" WHERE id = $1',
+          [userId]
+        )).rows[0] as any
+      : db.prepare('SELECT id, name, email, "emailVerified", image, createdAt as created_at, updatedAt as updated_at FROM "user" WHERE id = ?').get(userId) as any;
+    const legacyUser = isPostgresEnabled()
+      ? (await postgresAdapter.query(
+          'SELECT id, name, username, email, headline, created_at, updated_at FROM users WHERE id = $1',
+          [userId]
+        )).rows[0] as any
+      : db.prepare('SELECT id, name, username, email, headline, created_at, updated_at FROM users WHERE id = ?').get(userId) as any;
+    if (!user) {
+      user = legacyUser;
+    } else if (legacyUser) {
+      user.username = legacyUser.username ?? null;
+    }
+    let settings = isPostgresEnabled()
+      ? (await postgresAdapter.query('SELECT * FROM user_settings WHERE user_id = $1', [userId])).rows[0]
+      : db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId);
+    if (!settings && user) {
+      const now = new Date().toISOString();
+      await withAuthoritativeTransaction(
+        {
+          operationType: 'insert', entityType: 'user-settings-defaults', entityId: userId,
+          payload: { userId, defaults: true }, schemaVersion: 1
+        },
+        async (client) => {
+          if (!legacyUser) {
+            await client.query(
+              `INSERT INTO users (id, name, email, password_hash, created_at, updated_at)
+               VALUES ($1, $2, $3, '', $4, $4) ON CONFLICT (id) DO NOTHING`,
+              [userId, user.name || 'CodePulse User', user.email || `${userId}@codepulse.local`, now]
+            );
+          }
+          await client.query(
+            `INSERT INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at)
+             VALUES ($1, $2, '12h', 'dark', 1, $3) ON CONFLICT (user_id) DO NOTHING`,
+            [`set_${userId}`, userId, now]
+          );
+        },
+        () => {
+          if (!legacyUser) {
+            db.prepare(`
+              INSERT OR IGNORE INTO users (id, name, email, password_hash, created_at, updated_at)
+              VALUES (?, ?, ?, '', ?, ?)
+            `).run(userId, user.name || 'CodePulse User', user.email || `${userId}@codepulse.local`, now, now);
+          }
+          db.prepare(`
+            INSERT OR IGNORE INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at)
+            VALUES (?, ?, '12h', 'dark', 1, ?)
+          `).run(`set_${userId}`, userId, now);
+        }
+      );
+      settings = isPostgresEnabled()
+        ? (await postgresAdapter.query('SELECT * FROM user_settings WHERE user_id = $1', [userId])).rows[0]
+        : db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId);
+    }
+    res.json({ success: true, data: { user, settings } });
+  } catch (err) {
+    next(err);
   }
-  let settings = isPostgresEnabled()
-    ? (await postgresAdapter.query('SELECT * FROM user_settings WHERE user_id = $1', [userId])).rows[0]
-    : db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId);
-  if (!settings) {
-    const now = new Date().toISOString();
-    await withAuthoritativeTransaction(
-      {
-        operationType: 'insert', entityType: 'user-settings-defaults', entityId: userId,
-        payload: { userId, defaults: true }, schemaVersion: 1
-      },
-      async (client) => {
-        await client.query(
-          `INSERT INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at)
-           VALUES ($1, $2, '12h', 'dark', 1, $3) ON CONFLICT (user_id) DO NOTHING`,
-          [`set_${userId}`, userId, now]
-        );
-      },
-      () => db.prepare(`
-        INSERT INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at)
-        VALUES (?, ?, '12h', 'dark', 1, ?)
-      `).run(`set_${userId}`, userId, now)
-    );
-    settings = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId);
-  }
-  res.json({ success: true, data: { user, settings } });
 });
 
 /**
