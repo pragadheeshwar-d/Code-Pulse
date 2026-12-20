@@ -42,12 +42,16 @@ describe('Distributed PostgreSQL Ownership, Fencing & Concurrency Suite', () => 
   }, 60_000);
 
   afterAll(async () => {
-    await poolA?.end();
-    await poolB?.end();
-    await poolC?.end();
-    await postgresAdapter.disconnect();
-    if (pg) await pg.stop();
-    if (dataDir) rmSync(dataDir, { recursive: true, force: true });
+    await poolA?.end().catch(() => {});
+    await poolB?.end().catch(() => {});
+    await poolC?.end().catch(() => {});
+    await postgresAdapter.disconnect().catch(() => {});
+    if (pg) {
+      await Promise.race([pg.stop().catch(() => {}), new Promise((r) => setTimeout(r, 5000))]);
+    }
+    if (dataDir) {
+      try { rmSync(dataDir, { recursive: true, force: true }); } catch { /* ignore */ }
+    }
   });
 
   it('proves single-writer fencing, concurrent acquisition safety, epoch transfer, and expired lease rejection', async () => {

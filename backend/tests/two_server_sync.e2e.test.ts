@@ -108,9 +108,13 @@ describe('Two-Server Shared PostgreSQL Synchronization & Fencing (2 Independent 
     procA?.kill('SIGTERM');
     procB?.kill('SIGTERM');
     await wait(300);
-    await postgresAdapter.disconnect();
-    if (pg) await pg.stop();
-    if (dataDir) rmSync(dataDir, { recursive: true, force: true });
+    await postgresAdapter.disconnect().catch(() => {});
+    if (pg) {
+      await Promise.race([pg.stop().catch(() => {}), new Promise((r) => setTimeout(r, 5000))]);
+    }
+    if (dataDir) {
+      try { rmSync(dataDir, { recursive: true, force: true }); } catch { /* ignore */ }
+    }
   });
 
   it('writes via primary Server A, reads shared state on standby Server B, and rejects standby writes', async () => {

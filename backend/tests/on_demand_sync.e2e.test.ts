@@ -33,9 +33,13 @@ describe('PostgreSQL Transactional Outbox & Duplicate/Stale Rejection Suite', ()
   }, 60_000);
 
   afterAll(async () => {
-    await postgresAdapter.disconnect();
-    if (pg) await pg.stop();
-    if (dataDir) rmSync(dataDir, { recursive: true, force: true });
+    await postgresAdapter.disconnect().catch(() => {});
+    if (pg) {
+      await Promise.race([pg.stop().catch(() => {}), new Promise((r) => setTimeout(r, 5000))]);
+    }
+    if (dataDir) {
+      try { rmSync(dataDir, { recursive: true, force: true }); } catch { /* ignore */ }
+    }
   });
 
   it('commits application mutation and outbox atomically, rolls back on error, and rejects stale fencing', async () => {

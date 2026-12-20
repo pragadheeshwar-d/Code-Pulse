@@ -44,10 +44,12 @@ describe('Better Auth Transaction-Level Fencing & Idle-Aware Renewal', () => {
 
   afterAll(async () => {
     process.env = { ...origEnv };
-    if (pool) await pool.end();
-    if (pg) await pg.stop();
+    if (pool) await pool.end().catch(() => {});
+    if (pg) {
+      await Promise.race([pg.stop().catch(() => {}), new Promise((r) => setTimeout(r, 5000))]);
+    }
     if (dataDir && fs.existsSync(dataDir)) {
-      fs.rmSync(dataDir, { recursive: true, force: true });
+      try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch { /* ignore */ }
     }
   });
 

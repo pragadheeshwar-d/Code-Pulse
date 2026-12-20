@@ -41,14 +41,15 @@ router.get('/profile', async (req: Request, res: Response, next) => {
       : db.prepare('SELECT id, name, email, "emailVerified", image, createdAt as created_at, updatedAt as updated_at FROM "user" WHERE id = ?').get(userId) as any;
     const legacyUser = isPostgresEnabled()
       ? (await postgresAdapter.query(
-          'SELECT id, name, username, email, headline, created_at, updated_at FROM users WHERE id = $1',
+          'SELECT id, name, username, email, headline, role, created_at, updated_at FROM users WHERE id = $1',
           [userId]
         )).rows[0] as any
-      : db.prepare('SELECT id, name, username, email, headline, created_at, updated_at FROM users WHERE id = ?').get(userId) as any;
+      : db.prepare('SELECT id, name, username, email, headline, role, created_at, updated_at FROM users WHERE id = ?').get(userId) as any;
     if (!user) {
       user = legacyUser;
     } else if (legacyUser) {
       user.username = legacyUser.username ?? null;
+      user.role = legacyUser.role ?? 'student';
     }
     let settings = isPostgresEnabled()
       ? (await postgresAdapter.query('SELECT * FROM user_settings WHERE user_id = $1', [userId])).rows[0]

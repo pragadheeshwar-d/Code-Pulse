@@ -40,14 +40,14 @@ describe('Two-Process Shared PostgreSQL Ownership & Fencing Suite', () => {
   }, 60_000);
 
   afterAll(async () => {
-    await poolA?.end();
-    await poolB?.end();
-    await postgresAdapter.disconnect();
+    await poolA?.end().catch(() => {});
+    await poolB?.end().catch(() => {});
+    await postgresAdapter.disconnect().catch(() => {});
     if (pg) {
-      await pg.stop();
+      await Promise.race([pg.stop().catch(() => {}), new Promise((r) => setTimeout(r, 5000))]);
     }
     if (dataDir) {
-      rmSync(dataDir, { recursive: true, force: true });
+      try { rmSync(dataDir, { recursive: true, force: true }); } catch { /* ignore */ }
     }
   });
 

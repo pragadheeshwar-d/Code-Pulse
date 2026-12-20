@@ -86,12 +86,12 @@ describe('Full-Stack PostgreSQL Integration (Settings, Leaderboard, Maintenance,
     if (server) {
       await new Promise<void>((resolve) => server!.close(() => resolve()));
     }
-    await postgresAdapter.disconnect();
+    await postgresAdapter.disconnect().catch(() => {});
     if (pg) {
-      await pg.stop();
+      await Promise.race([pg.stop().catch(() => {}), new Promise((r) => setTimeout(r, 5000))]);
     }
     if (dataDir) {
-      rmSync(dataDir, { recursive: true, force: true });
+      try { rmSync(dataDir, { recursive: true, force: true }); } catch { /* ignore */ }
     }
   });
 

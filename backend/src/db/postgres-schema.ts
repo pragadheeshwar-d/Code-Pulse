@@ -681,5 +681,157 @@ export const POSTGRES_MIGRATIONS: PostgresMigration[] = [
         ADD COLUMN IF NOT EXISTS show_professional_info INTEGER NOT NULL DEFAULT 1,
         ADD COLUMN IF NOT EXISTS show_education INTEGER NOT NULL DEFAULT 1;
     `
+  },
+  {
+    version: '009_active_active_sync_leases',
+    sql: `
+      ALTER TABLE sync_jobs
+        ADD COLUMN IF NOT EXISTS worker_node_id TEXT,
+        ADD COLUMN IF NOT EXISTS lease_expires_at TIMESTAMPTZ,
+        ADD COLUMN IF NOT EXISTS claim_token TEXT,
+        ADD COLUMN IF NOT EXISTS claim_generation INTEGER NOT NULL DEFAULT 0;
+
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_sync_jobs_active_user
+        ON sync_jobs(user_id)
+        WHERE status IN ('queued', 'running');
+    `
+  },
+  {
+    version: '010_portals_and_rbac',
+    sql: `
+      CREATE TABLE IF NOT EXISTS institutions (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        code TEXT NOT NULL UNIQUE,
+        domain TEXT,
+        city TEXT,
+        state TEXT,
+        country TEXT,
+        join_code TEXT,
+        join_code_expires_at TIMESTAMPTZ,
+        enrollment_mode TEXT NOT NULL DEFAULT 'approval_required',
+        verified_email_domains TEXT NOT NULL DEFAULT '[]',
+        enrollment_enabled INTEGER NOT NULL DEFAULT 1,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS institution_members (
+        id TEXT PRIMARY KEY,
+        institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        role TEXT NOT NULL DEFAULT 'student',
+        employee_id TEXT,
+        register_number TEXT,
+        department TEXT,
+        designation TEXT,
+        academic_year TEXT,
+        section TEXT,
+        status TEXT NOT NULL DEFAULT 'active',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE(institution_id, user_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS batches (
+        id TEXT PRIMARY KEY,
+        institution_id TEXT REFERENCES institutions(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        department TEXT NOT NULL,
+        academic_year TEXT NOT NULL,
+        section TEXT,
+        description TEXT,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS batch_students (
+        id TEXT PRIMARY KEY,
+        batch_id TEXT NOT NULL REFERENCES batches(id) ON DELETE CASCADE,
+        student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE(batch_id, student_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS assignments (
+        id TEXT PRIMARY KEY,
+        institution_id TEXT REFERENCES institutions(id) ON DELETE CASCADE,
+        batch_id TEXT REFERENCES batches(id) ON DELETE SET NULL,
+        title TEXT NOT NULL,
+        description TEXT,
+        due_date TIMESTAMPTZ,
+        status TEXT NOT NULL DEFAULT 'draft',
+        created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS assignment_problems (
+        id TEXT PRIMARY KEY,
+        assignment_id TEXT NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+        problem_id TEXT,
+        platform TEXT NOT NULL,
+        title TEXT NOT NULL,
+        difficulty TEXT,
+        url TEXT,
+        UNIQUE(assignment_id, platform, title)
+      );
+
+      CREATE TABLE IF NOT EXISTS join_requests (
+        id TEXT PRIMARY KEY,
+        institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        join_method TEXT NOT NULL DEFAULT 'join_code',
+        register_number TEXT,
+        department TEXT,
+        academic_year TEXT,
+        section TEXT,
+        status TEXT NOT NULL DEFAULT 'pending',
+        reviewed_by TEXT,
+        review_reason TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS student_invites (
+        id TEXT PRIMARY KEY,
+        institution_id TEXT REFERENCES institutions(id) ON DELETE CASCADE,
+        email TEXT NOT NULL,
+        register_number TEXT,
+        department TEXT,
+        academic_year TEXT,
+        section TEXT,
+        batch_id TEXT,
+        token TEXT NOT NULL UNIQUE,
+        status TEXT NOT NULL DEFAULT 'pending',
+        invited_by TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        expires_at TIMESTAMPTZ
+      );
+
+      CREATE TABLE IF NOT EXISTS audit_logs (
+        id TEXT PRIMARY KEY,
+        institution_id TEXT,
+        actor_user_id TEXT,
+        action TEXT NOT NULL,
+        target_type TEXT,
+        target_id TEXT,
+        details TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS csv_import_jobs (
+        id TEXT PRIMARY KEY,
+        institution_id TEXT,
+        uploaded_by TEXT,
+        filename TEXT NOT NULL,
+        total_rows INTEGER NOT NULL DEFAULT 0,
+        imported_rows INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'completed',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `
   }
 ];

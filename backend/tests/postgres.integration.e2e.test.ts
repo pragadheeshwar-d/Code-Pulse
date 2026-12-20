@@ -66,7 +66,9 @@ describe('Real PostgreSQL Integration, FOR UPDATE Fencing & Migration Suite', ()
       '005_verification_and_profile_columns',
       '006_analytics_and_leaderboard_columns',
       '007_leaderboard_full_columns',
-      '008_settings_full_columns'
+      '008_settings_full_columns',
+      '009_active_active_sync_leases',
+      '010_portals_and_rbac'
     ]);
 
     // Idempotent second run

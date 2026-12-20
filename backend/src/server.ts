@@ -6,7 +6,7 @@ dotenv.config({ path: path.resolve(process.cwd(), '../.env') });
 import { createApp } from './app.js';
 import { startAutoSyncJob, stopAutoSyncJob } from './jobs/sync.job.js';
 import { postgresAdapter } from './db/adapter/postgres.adapter.js';
-import { startOwnershipRenewalWorker } from './db/postgres-fencing.js';
+import { isActiveActiveMode, startOwnershipRenewalWorker } from './db/postgres-fencing.js';
 import { AlternationController } from './replication/alternation-controller.js';
 
 const PORT = Number(process.env.PORT || 5000);
@@ -29,17 +29,24 @@ async function bootstrap() {
   const { applied } = await postgresAdapter.runMigrations();
   console.log(`[DB] PostgreSQL migrations verified (newly applied: ${applied.length}).`);
 
+  // Recover any expired/orphaned sync jobs once on startup (no idle polling)
+  import('./services/syncJob.service.js')
+    .then(({ syncJobService }) => syncJobService.recoverExpiredJobs())
+    .catch((err) => console.warn('[SyncJob] Startup recovery warning:', err?.message || err));
+
   // Create Express App
   const app = createApp();
 
   // Start Server
   const server = app.listen(PORT, HOST, () => {
     console.log(`[Server] CodePulse Backend running on http://${HOST}:${PORT}`);
-    // Start background auto sync job unless explicitly disabled on standby nodes
-    if (process.env.ENABLE_AUTO_SYNC !== 'false') {
+    const autoSyncAllowed = isActiveActiveMode()
+      ? process.env.ENABLE_AUTO_SYNC === 'true'
+      : process.env.ENABLE_AUTO_SYNC !== 'false';
+    if (autoSyncAllowed) {
       startAutoSyncJob();
     } else {
-      console.log('[AutoSync] Disabled via ENABLE_AUTO_SYNC=false (standby mode).');
+      console.log('[AutoSync] Disabled (manual-only synchronization active).');
     }
   });
 
@@ -51,7 +58,7 @@ async function bootstrap() {
     epoch: Number(process.env.REPLICATION_LEADERSHIP_EPOCH || 1),
     allowAutomaticFailover: process.env.ALLOW_AUTOMATIC_FAILOVER === 'true'
   });
-  if (nodeRole === 'primary' && process.env.DATABASE_URL && process.env.REPLICATION_FENCING_TOKEN) {
+  if (!isActiveActiveMode() && nodeRole === 'primary' && process.env.DATABASE_URL && process.env.REPLICATION_FENCING_TOKEN) {
     const epoch = Number(process.env.REPLICATION_LEADERSHIP_EPOCH || 0);
     const ttlMs = Math.max(10_000, Number(process.env.OWNERSHIP_LEASE_TTL_MS || 60_000));
     const intervalMs = Math.max(5_000, Number(process.env.OWNERSHIP_RENEWAL_INTERVAL_MS || 20_000));

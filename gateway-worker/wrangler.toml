@@ -1,0 +1,11 @@
+name = "codepulse-api-gateway"
+main = "src/index.ts"
+compatibility_date = "2026-09-28"
+
+[vars]
+# Configure the three active-active InstaBox backend origins at deploy time or via Cloudflare dashboard/secrets:
+# BACKEND_ORIGINS = "https://5000-<id-a>.instabox.sh,https://5000-<id-b>.instabox.sh,https://5000-<id-c>.instabox.sh"
+BACKEND_ORIGINS = ""
+ALLOWED_ORIGINS = "https://codepulse-tracker.vercel.app,http://localhost:5173"
+UNHEALTHY_TTL_SECONDS = "30"
+REQUEST_TIMEOUT_MS = "25000"

@@ -52,6 +52,11 @@ async function syncUserWithRetry(userId: string): Promise<void> {
 const SYNC_ADVISORY_LOCK_KEY = 99112233;
 
 export async function runAutoSyncCycle(): Promise<{ skipped: boolean; reason?: string }> {
+  if (process.env.DEPLOYMENT_MODE === 'active-active' || (process.env.NODE_ROLE || '').toLowerCase() === 'active') {
+    if (process.env.ENABLE_AUTO_SYNC !== 'true') {
+      return { skipped: true, reason: 'manual_only' };
+    }
+  }
   if (isSyncCycleRunning) {
     console.warn('[AutoSync] Skipping scheduled cycle because a previous sync cycle is still running.');
     return { skipped: true, reason: 'already_running' };

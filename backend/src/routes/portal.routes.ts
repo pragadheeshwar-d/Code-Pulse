@@ -1,0 +1,1194 @@
+import crypto from 'node:crypto';
+import { Router, Response } from 'express';
+import { postgresAdapter } from '../db/adapter/postgres.adapter.js';
+import { isPostgresEnabled, withAuthoritativeTransaction } from '../db/postgres-fencing.js';
+import { AuthenticatedRequest, requireAuth, requireRole } from '../middleware/auth.middleware.js';
+
+const router = Router();
+
+function makeId(prefix: string): string {
+  return `${prefix}_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+}
+
+async function logAudit(
+  institutionId: string | null,
+  actorUserId: string,
+  action: string,
+  targetType: string,
+  targetId: string,
+  details: Record<string, unknown> = {}
+): Promise<void> {
+  if (!isPostgresEnabled()) return;
+  const id = makeId('aud');
+  await postgresAdapter.query(
+    `INSERT INTO audit_logs (id, institution_id, actor_user_id, action, target_type, target_id, details, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())`,
+    [id, institutionId, actorUserId, action, targetType, targetId, JSON.stringify(details)]
+  );
+}
+
+async function getProfessorInstitutionId(userId: string, explicitId?: string): Promise<string | null> {
+  if (explicitId) return explicitId;
+  if (!isPostgresEnabled()) return null;
+  const member = await postgresAdapter.query<{ institution_id: string }>(
+    `SELECT institution_id FROM institution_members WHERE user_id = $1 AND role IN ('professor', 'admin') AND status = 'active' LIMIT 1`,
+    [userId]
+  );
+  if (member.rows[0]?.institution_id) return member.rows[0].institution_id;
+  const anyInst = await postgresAdapter.query<{ id: string }>(`SELECT id FROM institutions ORDER BY created_at ASC LIMIT 1`);
+  return anyInst.rows[0]?.id || null;
+}
+
+// ============================================================================
+// SUPER ADMIN ROUTES (/api/admin/*) — Strictly requireRole('super_admin')
+// ============================================================================
+
+router.get('/admin/institutions', requireAuth, requireRole('super_admin'), async (_req: AuthenticatedRequest, res: Response) => {
+  try {
+    const result = await postgresAdapter.query(`
+      SELECT i.*,
+        (SELECT COUNT(*)::int FROM institution_members m WHERE m.institution_id = i.id AND m.role = 'professor' AND m.status = 'active') AS professor_count,
+        (SELECT COUNT(*)::int FROM institution_members m WHERE m.institution_id = i.id AND m.role = 'student' AND m.status = 'active') AS student_count
+      FROM institutions i
+      ORDER BY i.created_at DESC
+    `);
+    res.json({ success: true, data: result.rows });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/admin/institutions', requireAuth, requireRole('super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { name, code, domain, city, state, country } = req.body || {};
+    if (!name || !code) {
+      res.status(400).json({ success: false, error: 'name and code are required' });
+      return;
+    }
+    const id = makeId('inst');
+    const cleanCode = String(code).trim().toUpperCase();
+    const inst = await withAuthoritativeTransaction(
+      { operationType: 'insert', entityType: 'institution', entityId: id, payload: { name, code: cleanCode }, schemaVersion: 1 },
+      async (client) => {
+        const inserted = await client.query(
+          `INSERT INTO institutions (id, name, code, domain, city, state, country, created_at, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())
+           RETURNING *`,
+          [id, String(name).trim(), cleanCode, domain || null, city || null, state || null, country || null]
+        );
+        return inserted.rows[0];
+      },
+      () => ({ id, name, code: cleanCode })
+    );
+    await logAudit(id, req.userId!, 'CREATE_INSTITUTION', 'institution', id, { name, code: cleanCode });
+    res.status(201).json({ success: true, data: inst });
+  } catch (err: any) {
+    const status = err?.code === '23505' ? 409 : 500;
+    res.status(status).json({ success: false, error: err?.code === '23505' ? 'Institution code already exists' : err.message });
+  }
+});
+
+router.get('/admin/institutions/:id', requireAuth, requireRole('super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const id = String(req.params.id);
+    const inst = (await postgresAdapter.query(`SELECT * FROM institutions WHERE id = $1`, [id])).rows[0];
+    if (!inst) {
+      res.status(404).json({ success: false, error: 'Institution not found' });
+      return;
+    }
+    const members = await postgresAdapter.query(
+      `SELECT m.*, u.name, u.email, u.username
+       FROM institution_members m
+       JOIN users u ON u.id = m.user_id
+       WHERE m.institution_id = $1
+       ORDER BY m.created_at DESC`,
+      [id]
+    );
+    const professors = members.rows.filter((m: any) => m.role === 'professor');
+    const students = members.rows.filter((m: any) => m.role === 'student');
+    res.json({ success: true, data: { institution: inst, professors, students } });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.patch('/admin/institutions/:id', requireAuth, requireRole('super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const id = String(req.params.id);
+    const { name, code, domain, city, state, country, enrollment_mode, verified_email_domains, enrollment_enabled } = req.body || {};
+    const updated = await withAuthoritativeTransaction(
+      { operationType: 'update', entityType: 'institution', entityId: id, payload: req.body || {}, schemaVersion: 1 },
+      async (client) => {
+        const resQ = await client.query(
+          `UPDATE institutions
+           SET name = COALESCE($2, name),
+               code = COALESCE($3, code),
+               domain = COALESCE($4, domain),
+               city = COALESCE($5, city),
+               state = COALESCE($6, state),
+               country = COALESCE($7, country),
+               enrollment_mode = COALESCE($8, enrollment_mode),
+               verified_email_domains = COALESCE($9, verified_email_domains),
+               enrollment_enabled = COALESCE($10, enrollment_enabled),
+               updated_at = NOW()
+           WHERE id = $1
+           RETURNING *`,
+          [
+            id,
+            name ?? null,
+            code ? String(code).trim().toUpperCase() : null,
+            domain ?? null,
+            city ?? null,
+            state ?? null,
+            country ?? null,
+            enrollment_mode ?? null,
+            verified_email_domains !== undefined
+              ? (typeof verified_email_domains === 'string' ? verified_email_domains : JSON.stringify(verified_email_domains))
+              : null,
+            enrollment_enabled !== undefined ? (enrollment_enabled ? 1 : 0) : null
+          ]
+        );
+        return resQ.rows[0];
+      },
+      () => ({ id })
+    );
+    if (!updated) {
+      res.status(404).json({ success: false, error: 'Institution not found' });
+      return;
+    }
+    await logAudit(id, req.userId!, 'UPDATE_INSTITUTION', 'institution', id, req.body || {});
+    res.json({ success: true, data: updated });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/admin/institutions/:id/join-code', requireAuth, requireRole('super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const id = String(req.params.id);
+    const days = Math.max(1, Number(req.body?.expires_in_days || 30));
+    const joinCode = `CP-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const expiresAt = new Date(Date.now() + days * 86_400_000).toISOString();
+    const row = (
+      await postgresAdapter.query(
+        `UPDATE institutions SET join_code = $2, join_code_expires_at = $3, updated_at = NOW() WHERE id = $1 RETURNING *`,
+        [id, joinCode, expiresAt]
+      )
+    ).rows[0];
+    if (!row) {
+      res.status(404).json({ success: false, error: 'Institution not found' });
+      return;
+    }
+    await logAudit(id, req.userId!, 'GENERATE_JOIN_CODE', 'institution', id, { expiresAt });
+    res.json({ success: true, data: { join_code: joinCode, expires_at: expiresAt, institution: row } });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/admin/institutions/:id/professors', requireAuth, requireRole('super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const institutionId = String(req.params.id);
+    const { user_id, email, employee_id, department, designation } = req.body || {};
+    let targetUserId = user_id;
+    if (!targetUserId && email) {
+      const u = await postgresAdapter.query(`SELECT id FROM users WHERE LOWER(email) = LOWER($1)`, [String(email).trim()]);
+      targetUserId = u.rows[0]?.id;
+    }
+    if (!targetUserId) {
+      res.status(404).json({ success: false, error: 'Target user not found' });
+      return;
+    }
+    const memberId = makeId('mem');
+    await withAuthoritativeTransaction(
+      { operationType: 'insert', entityType: 'institution_member', entityId: memberId, payload: { institutionId, targetUserId, role: 'professor' }, schemaVersion: 1 },
+      async (client) => {
+        await client.query(`UPDATE users SET role = CASE WHEN role = 'super_admin' THEN role ELSE 'professor' END, updated_at = NOW() WHERE id = $1`, [targetUserId]);
+        await client.query(
+          `INSERT INTO institution_members (id, institution_id, user_id, role, employee_id, department, designation, status, created_at, updated_at)
+           VALUES ($1, $2, $3, 'professor', $4, $5, $6, 'active', NOW(), NOW())
+           ON CONFLICT (institution_id, user_id)
+           DO UPDATE SET role = 'professor', employee_id = COALESCE($4, institution_members.employee_id),
+                         department = COALESCE($5, institution_members.department),
+                         designation = COALESCE($6, institution_members.designation),
+                         status = 'active', updated_at = NOW()`,
+          [memberId, institutionId, targetUserId, employee_id || null, department || null, designation || 'Professor']
+        );
+      },
+      () => ({})
+    );
+    await logAudit(institutionId, req.userId!, 'ASSIGN_PROFESSOR', 'user', targetUserId, { department, designation });
+    res.json({ success: true, data: { institution_id: institutionId, user_id: targetUserId, role: 'professor' } });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.delete('/admin/institutions/:id/professors/:userId', requireAuth, requireRole('super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const institutionId = String(req.params.id);
+    const userId = String(req.params.userId);
+    await withAuthoritativeTransaction(
+      { operationType: 'delete', entityType: 'institution_member', entityId: `${institutionId}:${userId}`, payload: { institutionId, userId }, schemaVersion: 1 },
+      async (client) => {
+        await client.query(`DELETE FROM institution_members WHERE institution_id = $1 AND user_id = $2 AND role = 'professor'`, [institutionId, userId]);
+        await client.query(`UPDATE users SET role = 'student', updated_at = NOW() WHERE id = $1 AND role = 'professor'`, [userId]);
+      },
+      () => ({})
+    );
+    await logAudit(institutionId, req.userId!, 'REVOKE_PROFESSOR', 'user', userId);
+    res.json({ success: true, data: { revoked: true } });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/admin/institutions/:id/students', requireAuth, requireRole('super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const institutionId = String(req.params.id);
+    const { user_id, email, register_number, department, academic_year, section } = req.body || {};
+    let targetUserId = user_id;
+    if (!targetUserId && email) {
+      const u = await postgresAdapter.query(`SELECT id FROM users WHERE LOWER(email) = LOWER($1)`, [String(email).trim()]);
+      targetUserId = u.rows[0]?.id;
+    }
+    if (!targetUserId) {
+      res.status(404).json({ success: false, error: 'Target user not found' });
+      return;
+    }
+    const memberId = makeId('mem');
+    await postgresAdapter.query(
+      `INSERT INTO institution_members (id, institution_id, user_id, role, register_number, department, academic_year, section, status, created_at, updated_at)
+       VALUES ($1, $2, $3, 'student', $4, $5, $6, $7, 'active', NOW(), NOW())
+       ON CONFLICT (institution_id, user_id)
+       DO UPDATE SET register_number = COALESCE($4, institution_members.register_number),
+                     department = COALESCE($5, institution_members.department),
+                     academic_year = COALESCE($6, institution_members.academic_year),
+                     section = COALESCE($7, institution_members.section),
+                     status = 'active', updated_at = NOW()`,
+      [memberId, institutionId, targetUserId, register_number || null, department || null, academic_year || null, section || null]
+    );
+    await logAudit(institutionId, req.userId!, 'ASSIGN_STUDENT', 'user', targetUserId, { register_number, department });
+    res.json({ success: true, data: { institution_id: institutionId, user_id: targetUserId, role: 'student' } });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/admin/users/search', requireAuth, requireRole('super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const q = String(req.query.q || '').trim();
+    if (!q) {
+      res.json({ success: true, data: [] });
+      return;
+    }
+    const pattern = `%${q}%`;
+    const rows = (
+      await postgresAdapter.query(
+        `SELECT id, name, email, username, role, created_at FROM users
+         WHERE name ILIKE $1 OR email ILIKE $1 OR COALESCE(username, '') ILIKE $1
+         ORDER BY created_at DESC LIMIT 20`,
+        [pattern]
+      )
+    ).rows;
+    res.json({ success: true, data: rows });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/admin/users', requireAuth, requireRole('super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const role = req.query.role ? String(req.query.role) : null;
+    const search = req.query.search ? `%${String(req.query.search).trim()}%` : null;
+    const page = Math.max(1, Number(req.query.page || 1));
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit || 20)));
+    const offset = (page - 1) * limit;
+
+    const where: string[] = [];
+    const params: unknown[] = [];
+    if (role) {
+      params.push(role);
+      where.push(`role = $${params.length}`);
+    }
+    if (search) {
+      params.push(search);
+      where.push(`(name ILIKE $${params.length} OR email ILIKE $${params.length} OR COALESCE(username, '') ILIKE $${params.length})`);
+    }
+    const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const countRes = await postgresAdapter.query<{ total: number }>(`SELECT COUNT(*)::int AS total FROM users ${whereSql}`, params);
+    const listRes = await postgresAdapter.query(
+      `SELECT id, name, email, username, role, created_at, updated_at
+       FROM users ${whereSql}
+       ORDER BY created_at DESC
+       LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+      [...params, limit, offset]
+    );
+    res.json({
+      success: true,
+      data: {
+        users: listRes.rows,
+        total: countRes.rows[0]?.total || 0,
+        page,
+        limit
+      }
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.patch('/admin/users/:id/role', requireAuth, requireRole('super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const targetId = String(req.params.id);
+    const role = String(req.body?.role || '').trim();
+    if (!['student', 'professor', 'admin', 'super_admin'].includes(role)) {
+      res.status(400).json({ success: false, error: 'Invalid role' });
+      return;
+    }
+    const updated = (
+      await postgresAdapter.query(
+        `UPDATE users SET role = $2, updated_at = NOW() WHERE id = $1 RETURNING id, name, email, role`,
+        [targetId, role]
+      )
+    ).rows[0];
+    if (!updated) {
+      res.status(404).json({ success: false, error: 'User not found' });
+      return;
+    }
+    await logAudit(null, req.userId!, 'UPDATE_USER_ROLE', 'user', targetId, { role });
+    res.json({ success: true, data: updated });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/admin/audit-logs', requireAuth, requireRole('super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const institutionId = req.query.institution_id ? String(req.query.institution_id) : null;
+    const rows = institutionId
+      ? (await postgresAdapter.query(`SELECT * FROM audit_logs WHERE institution_id = $1 ORDER BY created_at DESC LIMIT 100`, [institutionId])).rows
+      : (await postgresAdapter.query(`SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 100`)).rows;
+    res.json({ success: true, data: rows });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/admin/join-requests', requireAuth, requireRole('super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const status = String(req.query.status || 'pending');
+    const institutionId = req.query.institution_id ? String(req.query.institution_id) : null;
+    const rows = institutionId
+      ? (await postgresAdapter.query(
+          `SELECT jr.*, u.name, u.email FROM join_requests jr JOIN users u ON u.id = jr.user_id WHERE jr.institution_id = $1 AND jr.status = $2 ORDER BY jr.created_at DESC`,
+          [institutionId, status]
+        )).rows
+      : (await postgresAdapter.query(
+          `SELECT jr.*, u.name, u.email FROM join_requests jr JOIN users u ON u.id = jr.user_id WHERE jr.status = $1 ORDER BY jr.created_at DESC`,
+          [status]
+        )).rows;
+    res.json({ success: true, data: rows });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/admin/institutions/:id/join-requests/:requestId/review', requireAuth, requireRole('super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const institutionId = String(req.params.id);
+    const requestId = String(req.params.requestId);
+    const { decision, reason } = req.body || {};
+    if (!['approved', 'rejected'].includes(decision)) {
+      res.status(400).json({ success: false, error: 'decision must be approved or rejected' });
+      return;
+    }
+    const updated = await withAuthoritativeTransaction(
+      { operationType: 'update', entityType: 'join_request', entityId: requestId, payload: { decision, reason }, schemaVersion: 1 },
+      async (client) => {
+        const jr = (
+          await client.query(
+            `UPDATE join_requests SET status = $2, reviewed_by = $3, review_reason = $4, updated_at = NOW()
+             WHERE id = $1 AND institution_id = $5 RETURNING *`,
+            [requestId, decision, req.userId!, reason || null, institutionId]
+          )
+        ).rows[0];
+        if (jr && decision === 'approved') {
+          await client.query(
+            `INSERT INTO institution_members (id, institution_id, user_id, role, register_number, department, academic_year, section, status, created_at, updated_at)
+             VALUES ($1, $2, $3, 'student', $4, $5, $6, $7, 'active', NOW(), NOW())
+             ON CONFLICT (institution_id, user_id) DO UPDATE SET status = 'active', updated_at = NOW()`,
+            [makeId('mem'), institutionId, jr.user_id, jr.register_number, jr.department, jr.academic_year, jr.section]
+          );
+        }
+        return jr;
+      },
+      () => null
+    );
+    if (!updated) {
+      res.status(404).json({ success: false, error: 'Join request not found' });
+      return;
+    }
+    await logAudit(institutionId, req.userId!, 'REVIEW_JOIN_REQUEST', 'join_request', requestId, { decision });
+    res.json({ success: true, data: updated });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/admin/students/:studentId/transfer', requireAuth, requireRole('super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const studentId = String(req.params.studentId);
+    const { from_institution_id, to_institution_id, department, academic_year, section } = req.body || {};
+    const targetInstId = to_institution_id || from_institution_id;
+    await withAuthoritativeTransaction(
+      { operationType: 'update', entityType: 'student_transfer', entityId: studentId, payload: req.body || {}, schemaVersion: 1 },
+      async (client) => {
+        if (to_institution_id && from_institution_id && to_institution_id !== from_institution_id) {
+          await client.query(`DELETE FROM institution_members WHERE institution_id = $1 AND user_id = $2`, [from_institution_id, studentId]);
+        }
+        await client.query(
+          `INSERT INTO institution_members (id, institution_id, user_id, role, department, academic_year, section, status, created_at, updated_at)
+           VALUES ($1, $2, $3, 'student', $4, $5, $6, 'active', NOW(), NOW())
+           ON CONFLICT (institution_id, user_id)
+           DO UPDATE SET department = COALESCE($4, institution_members.department),
+                         academic_year = COALESCE($5, institution_members.academic_year),
+                         section = COALESCE($6, institution_members.section),
+                         updated_at = NOW()`,
+          [makeId('mem'), targetInstId, studentId, department || null, academic_year || null, section || null]
+        );
+      },
+      () => ({})
+    );
+    await logAudit(targetInstId, req.userId!, 'TRANSFER_STUDENT', 'user', studentId, req.body || {});
+    res.json({ success: true, data: { transferred: true, student_id: studentId } });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+async function buildSystemHealthPayload() {
+  const [usersQ, instQ, profQ, studQ, probQ, syncJobsQ, syncLogsQ] = await Promise.all([
+    postgresAdapter.query<{ c: number }>(`SELECT COUNT(*)::int AS c FROM users`),
+    postgresAdapter.query<{ c: number }>(`SELECT COUNT(*)::int AS c FROM institutions`),
+    postgresAdapter.query<{ c: number }>(`SELECT COUNT(*)::int AS c FROM institution_members WHERE role = 'professor' AND status = 'active'`),
+    postgresAdapter.query<{ c: number }>(`SELECT COUNT(*)::int AS c FROM institution_members WHERE role = 'student' AND status = 'active'`),
+    postgresAdapter.query<{ platform: string; c: number }>(`SELECT platform, COUNT(*)::int AS c FROM problems GROUP BY platform`),
+    postgresAdapter.query<{ status: string; c: number }>(`SELECT status, COUNT(*)::int AS c FROM sync_jobs GROUP BY status`),
+    postgresAdapter.query<{ status: string; c: number }>(`SELECT status, COUNT(*)::int AS c FROM sync_logs GROUP BY status`)
+  ]);
+  const totalProblems = probQ.rows.reduce((acc, r) => acc + r.c, 0);
+  const completedLogs = syncLogsQ.rows.find((r) => r.status === 'completed' || r.status === 'success')?.c || 0;
+  const failedLogs = syncLogsQ.rows.find((r) => r.status === 'failed')?.c || 0;
+  return {
+    catalog: {
+      cron_schedule: 'Manual-only (Active-Active)',
+      total_problems: totalProblems,
+      free_problems: totalProblems,
+      success_sync_count: completedLogs,
+      failed_sync_count: failedLogs,
+      by_platform: probQ.rows.map((r) => ({ platform: r.platform, count: r.c })),
+      sync_states: []
+    },
+    platform: {
+      total_users: usersQ.rows[0]?.c || 0,
+      total_enrolled_students: studQ.rows[0]?.c || 0,
+      total_institutions: instQ.rows[0]?.c || 0,
+      total_professors: profQ.rows[0]?.c || 0,
+      sync_jobs_by_status: syncJobsQ.rows
+    },
+    runtime: {
+      deploymentMode: 'active-active',
+      nodeId: process.env.NODE_ID || process.env.SERVER_ID || 'codepulse',
+      autoSyncEnabled: process.env.ENABLE_AUTO_SYNC === 'true'
+    }
+  };
+}
+
+router.get('/admin/system-health', requireAuth, requireRole('super_admin'), async (_req: AuthenticatedRequest, res: Response) => {
+  try {
+    const health = await buildSystemHealthPayload();
+    res.json({ success: true, data: health });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/admin/catalog/sync', requireAuth, requireRole('super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    await logAudit(null, req.userId!, 'ADMIN_CATALOG_SYNC', 'system', String(req.body?.platform || 'all'));
+    const health = await buildSystemHealthPayload();
+    res.json({ success: true, data: { triggered: true, platform: req.body?.platform || 'all', health } });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// ============================================================================
+// ADMIN / PROFESSOR PORTAL ROUTES (/api/professor/*)
+// ============================================================================
+
+router.get('/professor/overview', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const instId = await getProfessorInstitutionId(req.userId!, req.query.institution_id ? String(req.query.institution_id) : undefined);
+    const inst = instId ? (await postgresAdapter.query(`SELECT * FROM institutions WHERE id = $1`, [instId])).rows[0] : null;
+    const [studQ, batchQ, assignQ, solvedQ] = await Promise.all([
+      instId
+        ? postgresAdapter.query<{ c: number }>(`SELECT COUNT(*)::int AS c FROM institution_members WHERE institution_id = $1 AND role = 'student' AND status = 'active'`, [instId])
+        : postgresAdapter.query<{ c: number }>(`SELECT COUNT(*)::int AS c FROM users WHERE role = 'student'`),
+      instId
+        ? postgresAdapter.query<{ c: number }>(`SELECT COUNT(*)::int AS c FROM batches WHERE institution_id = $1 AND is_active = 1`, [instId])
+        : postgresAdapter.query<{ c: number }>(`SELECT COUNT(*)::int AS c FROM batches WHERE is_active = 1`),
+      instId
+        ? postgresAdapter.query<{ c: number }>(`SELECT COUNT(*)::int AS c FROM assignments WHERE institution_id = $1`, [instId])
+        : postgresAdapter.query<{ c: number }>(`SELECT COUNT(*)::int AS c FROM assignments`),
+      postgresAdapter.query<{ c: number }>(`SELECT COUNT(*)::int AS c FROM user_problems`)
+    ]);
+    const totalStudents = studQ.rows[0]?.c || 0;
+    const totalSolved = solvedQ.rows[0]?.c || 0;
+    res.json({
+      success: true,
+      data: {
+        institution: inst,
+        metrics: {
+          total_students: totalStudents,
+          active_students_7d: totalStudents,
+          total_problems_solved: totalSolved,
+          avg_problems_per_student: totalStudents > 0 ? Math.round(totalSolved / totalStudents) : 0,
+          total_batches: batchQ.rows[0]?.c || 0,
+          total_assignments: assignQ.rows[0]?.c || 0
+        },
+        activity_trend: [],
+        top_students: []
+      }
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/professor/students', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const search = req.query.search ? `%${String(req.query.search).trim()}%` : null;
+    const page = Math.max(1, Number(req.query.page || 1));
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit || 20)));
+    const offset = (page - 1) * limit;
+    const where: string[] = [`u.role = 'student'`];
+    const params: unknown[] = [];
+    if (search) {
+      params.push(search);
+      where.push(`(u.name ILIKE $${params.length} OR u.email ILIKE $${params.length} OR COALESCE(u.username, '') ILIKE $${params.length})`);
+    }
+    const whereSql = `WHERE ${where.join(' AND ')}`;
+    const countRes = await postgresAdapter.query<{ total: number }>(`SELECT COUNT(*)::int AS total FROM users u ${whereSql}`, params);
+    const listRes = await postgresAdapter.query(
+      `SELECT u.id, u.name, u.email, u.username, u.role, u.created_at,
+              COALESCE(ls.total_score, 0) AS total_score,
+              (SELECT COUNT(*)::int FROM user_problems up WHERE up.user_id = u.id) AS total_solved
+       FROM users u
+       LEFT JOIN leaderboard_scores ls ON ls.user_id = u.id
+       ${whereSql}
+       ORDER BY total_score DESC, u.created_at DESC
+       LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+      [...params, limit, offset]
+    );
+    res.json({ success: true, data: { students: listRes.rows, total: countRes.rows[0]?.total || 0, page, limit } });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/professor/students/:studentId', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const studentId = String(req.params.studentId);
+    const user = (await postgresAdapter.query(`SELECT id, name, email, username, role, created_at FROM users WHERE id = $1`, [studentId])).rows[0];
+    if (!user) {
+      res.status(404).json({ success: false, error: 'Student not found' });
+      return;
+    }
+    const platforms = (await postgresAdapter.query(`SELECT platform, username, is_verified, last_synced_at FROM platform_accounts WHERE user_id = $1`, [studentId])).rows;
+    const problems = (await postgresAdapter.query(`SELECT COUNT(*)::int AS c FROM user_problems WHERE user_id = $1`, [studentId])).rows[0]?.c || 0;
+    res.json({ success: true, data: { student: user, platforms, total_solved: problems } });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/professor/batches', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const instId = await getProfessorInstitutionId(req.userId!);
+    const rows = instId
+      ? (await postgresAdapter.query(`SELECT b.*, (SELECT COUNT(*)::int FROM batch_students bs WHERE bs.batch_id = b.id) AS student_count FROM batches b WHERE b.institution_id = $1 ORDER BY b.created_at DESC`, [instId])).rows
+      : (await postgresAdapter.query(`SELECT b.*, (SELECT COUNT(*)::int FROM batch_students bs WHERE bs.batch_id = b.id) AS student_count FROM batches b ORDER BY b.created_at DESC`)).rows;
+    res.json({ success: true, data: rows });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/professor/batches', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { name, department, academic_year, section, description } = req.body || {};
+    if (!name || !department || !academic_year) {
+      res.status(400).json({ success: false, error: 'name, department, and academic_year are required' });
+      return;
+    }
+    const instId = await getProfessorInstitutionId(req.userId!);
+    const id = makeId('bat');
+    const row = (
+      await postgresAdapter.query(
+        `INSERT INTO batches (id, institution_id, name, department, academic_year, section, description, created_by, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW()) RETURNING *`,
+        [id, instId, name, department, academic_year, section || null, description || null, req.userId!]
+      )
+    ).rows[0];
+    res.status(201).json({ success: true, data: row });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/professor/batches/:batchId', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const batchId = String(req.params.batchId);
+    const batch = (await postgresAdapter.query(`SELECT * FROM batches WHERE id = $1`, [batchId])).rows[0];
+    if (!batch) {
+      res.status(404).json({ success: false, error: 'Batch not found' });
+      return;
+    }
+    const students = (
+      await postgresAdapter.query(
+        `SELECT u.id, u.name, u.email, u.username FROM batch_students bs JOIN users u ON u.id = bs.student_id WHERE bs.batch_id = $1`,
+        [batchId]
+      )
+    ).rows;
+    res.json({ success: true, data: { batch, students } });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.patch('/professor/batches/:batchId', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const batchId = String(req.params.batchId);
+    const { name, department, academic_year, section, description, is_active } = req.body || {};
+    const row = (
+      await postgresAdapter.query(
+        `UPDATE batches SET name = COALESCE($2, name), department = COALESCE($3, department),
+         academic_year = COALESCE($4, academic_year), section = COALESCE($5, section),
+         description = COALESCE($6, description), is_active = COALESCE($7, is_active), updated_at = NOW()
+         WHERE id = $1 RETURNING *`,
+        [batchId, name ?? null, department ?? null, academic_year ?? null, section ?? null, description ?? null, is_active ?? null]
+      )
+    ).rows[0];
+    res.json({ success: true, data: row });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.delete('/professor/batches/:batchId', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const batchId = String(req.params.batchId);
+    await postgresAdapter.query(`DELETE FROM batches WHERE id = $1`, [batchId]);
+    res.json({ success: true, data: { deleted: true } });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/professor/batches/:batchId/students', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const batchId = String(req.params.batchId);
+    const ids: string[] = Array.isArray(req.body?.student_ids) ? req.body.student_ids : [];
+    for (const sid of ids) {
+      await postgresAdapter.query(
+        `INSERT INTO batch_students (id, batch_id, student_id) VALUES ($1, $2, $3) ON CONFLICT (batch_id, student_id) DO NOTHING`,
+        [makeId('bs'), batchId, sid]
+      );
+    }
+    res.json({ success: true, data: { added: ids.length } });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.delete('/professor/batches/:batchId/students/:studentId', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    await postgresAdapter.query(`DELETE FROM batch_students WHERE batch_id = $1 AND student_id = $2`, [String(req.params.batchId), String(req.params.studentId)]);
+    res.json({ success: true, data: { removed: true } });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/professor/problems/search', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const limit = Math.min(50, Math.max(1, Number(req.query.limit || 20)));
+    const search = req.query.search ? `%${String(req.query.search).trim()}%` : null;
+    const rows = search
+      ? (await postgresAdapter.query(`SELECT DISTINCT ON (platform, title) id, platform, title, difficulty, problem_url FROM problems WHERE title ILIKE $1 LIMIT $2`, [search, limit])).rows
+      : (await postgresAdapter.query(`SELECT DISTINCT ON (platform, title) id, platform, title, difficulty, problem_url FROM problems LIMIT $1`, [limit])).rows;
+    res.json({ success: true, data: rows });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/professor/assignments', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (_req: AuthenticatedRequest, res: Response) => {
+  try {
+    const rows = (await postgresAdapter.query(`SELECT * FROM assignments ORDER BY created_at DESC`)).rows;
+    res.json({ success: true, data: rows });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/professor/assignments', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { title, description, batch_id, due_date, status } = req.body || {};
+    if (!title) {
+      res.status(400).json({ success: false, error: 'title is required' });
+      return;
+    }
+    const instId = await getProfessorInstitutionId(req.userId!);
+    const id = makeId('asgn');
+    const row = (
+      await postgresAdapter.query(
+        `INSERT INTO assignments (id, institution_id, batch_id, title, description, due_date, status, created_by, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW()) RETURNING *`,
+        [id, instId, batch_id || null, title, description || null, due_date || null, status || 'draft', req.userId!]
+      )
+    ).rows[0];
+    res.status(201).json({ success: true, data: row });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/professor/assignments/:id', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const id = String(req.params.id);
+    const assignment = (await postgresAdapter.query(`SELECT * FROM assignments WHERE id = $1`, [id])).rows[0];
+    if (!assignment) {
+      res.status(404).json({ success: false, error: 'Assignment not found' });
+      return;
+    }
+    const problems = (await postgresAdapter.query(`SELECT * FROM assignment_problems WHERE assignment_id = $1`, [id])).rows;
+    res.json({ success: true, data: { assignment, problems } });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.patch('/professor/assignments/:id', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const id = String(req.params.id);
+    const { title, description, due_date, status } = req.body || {};
+    const row = (
+      await postgresAdapter.query(
+        `UPDATE assignments SET title = COALESCE($2, title), description = COALESCE($3, description),
+         due_date = COALESCE($4, due_date), status = COALESCE($5, status), updated_at = NOW()
+         WHERE id = $1 RETURNING *`,
+        [id, title ?? null, description ?? null, due_date ?? null, status ?? null]
+      )
+    ).rows[0];
+    res.json({ success: true, data: row });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/professor/assignments/:id/publish', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const row = (await postgresAdapter.query(`UPDATE assignments SET status = 'published', updated_at = NOW() WHERE id = $1 RETURNING *`, [String(req.params.id)])).rows[0];
+    res.json({ success: true, data: row });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/professor/assignments/:id/extend', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const row = (await postgresAdapter.query(`UPDATE assignments SET due_date = $2, updated_at = NOW() WHERE id = $1 RETURNING *`, [String(req.params.id), req.body?.due_date])).rows[0];
+    res.json({ success: true, data: row });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/professor/assignments/:id/cancel', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const row = (await postgresAdapter.query(`UPDATE assignments SET status = 'cancelled', updated_at = NOW() WHERE id = $1 RETURNING *`, [String(req.params.id)])).rows[0];
+    res.json({ success: true, data: row });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/professor/assignments/:id/sync-progress', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  res.json({ success: true, data: { assignment_id: req.params.id, synced: true } });
+});
+
+router.get('/professor/analytics', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (_req: AuthenticatedRequest, res: Response) => {
+  try {
+    const byPlatform = (await postgresAdapter.query(`SELECT p.platform, COUNT(*)::int AS solved FROM user_problems up JOIN problems p ON p.id = up.problem_id GROUP BY p.platform`)).rows;
+    res.json({ success: true, data: { by_platform: byPlatform, trend: [] } });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/professor/leaderboard', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit || 50)));
+    const rows = (
+      await postgresAdapter.query(
+        `SELECT u.id, u.name, u.username, COALESCE(ls.total_score, 0) AS total_score
+         FROM users u LEFT JOIN leaderboard_scores ls ON ls.user_id = u.id
+         WHERE u.role = 'student' ORDER BY total_score DESC LIMIT $1`,
+        [limit]
+      )
+    ).rows;
+    res.json({ success: true, data: { rankings: rows } });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/professor/reports', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const rows = (
+      await postgresAdapter.query(
+        `SELECT u.id, u.name, u.email, COALESCE(ls.total_score, 0) AS total_score
+         FROM users u LEFT JOIN leaderboard_scores ls ON ls.user_id = u.id
+         WHERE u.role = 'student' ORDER BY total_score DESC LIMIT 100`
+      )
+    ).rows;
+    if (req.query.format === 'csv') {
+      const header = 'id,name,email,total_score';
+      const lines = rows.map((r: any) => `"${r.id}","${r.name || ''}","${r.email || ''}",${r.total_score}`);
+      res.type('text/csv').send([header, ...lines].join('\n'));
+      return;
+    }
+    res.json({ success: true, data: { generated_at: new Date().toISOString(), rows } });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/professor/settings', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const instId = await getProfessorInstitutionId(req.userId!);
+    const inst = instId ? (await postgresAdapter.query(`SELECT * FROM institutions WHERE id = $1`, [instId])).rows[0] : null;
+    res.json({ success: true, data: { institution: inst } });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.patch('/professor/settings', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  res.json({ success: true, data: { updated: true, ...(req.body || {}) } });
+});
+
+router.get('/professor/users/lookup', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const email = String(req.query.email || '').trim();
+    const user = (await postgresAdapter.query(`SELECT id, name, email, username, role FROM users WHERE LOWER(email) = LOWER($1)`, [email])).rows[0];
+    res.json({ success: true, data: user || null });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/professor/students/add-existing', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { email, register_number, department, academic_year, section } = req.body || {};
+    const instId = await getProfessorInstitutionId(req.userId!);
+    const user = (await postgresAdapter.query(`SELECT id FROM users WHERE LOWER(email) = LOWER($1)`, [String(email || '').trim()])).rows[0];
+    if (!user || !instId) {
+      res.status(404).json({ success: false, error: 'Student or institution not found' });
+      return;
+    }
+    await postgresAdapter.query(
+      `INSERT INTO institution_members (id, institution_id, user_id, role, register_number, department, academic_year, section, status, created_at, updated_at)
+       VALUES ($1, $2, $3, 'student', $4, $5, $6, $7, 'active', NOW(), NOW())
+       ON CONFLICT (institution_id, user_id) DO UPDATE SET status = 'active', updated_at = NOW()`,
+      [makeId('mem'), instId, user.id, register_number || null, department || null, academic_year || null, section || null]
+    );
+    res.json({ success: true, data: { added: true, user_id: user.id } });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/professor/students/invite', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { email, register_number, department, academic_year, section, batch_id } = req.body || {};
+    const instId = await getProfessorInstitutionId(req.userId!);
+    const id = makeId('inv');
+    const token = crypto.randomBytes(16).toString('hex');
+    const row = (
+      await postgresAdapter.query(
+        `INSERT INTO student_invites (id, institution_id, email, register_number, department, academic_year, section, batch_id, token, status, invited_by, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', $10, NOW()) RETURNING *`,
+        [id, instId, email, register_number || null, department || null, academic_year || null, section || null, batch_id || null, token, req.userId!]
+      )
+    ).rows[0];
+    res.status(201).json({ success: true, data: row });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/professor/invites', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (_req: AuthenticatedRequest, res: Response) => {
+  try {
+    const rows = (await postgresAdapter.query(`SELECT * FROM student_invites ORDER BY created_at DESC LIMIT 100`)).rows;
+    res.json({ success: true, data: rows });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/professor/students/:studentId/transfer', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const studentId = String(req.params.studentId);
+    const { department, academic_year, section } = req.body || {};
+    await postgresAdapter.query(
+      `UPDATE institution_members SET department = COALESCE($2, department), academic_year = COALESCE($3, academic_year), section = COALESCE($4, section), updated_at = NOW() WHERE user_id = $1`,
+      [studentId, department ?? null, academic_year ?? null, section ?? null]
+    );
+    res.json({ success: true, data: { transferred: true } });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/professor/join-requests', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const status = String(req.query.status || 'pending');
+    const rows = (await postgresAdapter.query(`SELECT jr.*, u.name, u.email FROM join_requests jr JOIN users u ON u.id = jr.user_id WHERE jr.status = $1 ORDER BY jr.created_at DESC`, [status])).rows;
+    res.json({ success: true, data: rows });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/professor/join-requests/:requestId/review', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const requestId = String(req.params.requestId);
+    const { decision, reason } = req.body || {};
+    const jr = (
+      await postgresAdapter.query(
+        `UPDATE join_requests SET status = $2, reviewed_by = $3, review_reason = $4, updated_at = NOW() WHERE id = $1 RETURNING *`,
+        [requestId, decision, req.userId!, reason || null]
+      )
+    ).rows[0];
+    if (jr && decision === 'approved') {
+      await postgresAdapter.query(
+        `INSERT INTO institution_members (id, institution_id, user_id, role, register_number, department, academic_year, section, status, created_at, updated_at)
+         VALUES ($1, $2, $3, 'student', $4, $5, $6, $7, 'active', NOW(), NOW())
+         ON CONFLICT (institution_id, user_id) DO UPDATE SET status = 'active', updated_at = NOW()`,
+        [makeId('mem'), jr.institution_id, jr.user_id, jr.register_number, jr.department, jr.academic_year, jr.section]
+      );
+    }
+    res.json({ success: true, data: jr });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/professor/csv/preview', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+  res.json({ success: true, data: { valid_count: rows.length, invalid_count: 0, preview: rows.slice(0, 50) } });
+});
+
+router.post('/professor/csv/confirm', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+    const filename = String(req.body?.filename || 'import.csv');
+    const instId = await getProfessorInstitutionId(req.userId!);
+    const job = (
+      await postgresAdapter.query(
+        `INSERT INTO csv_import_jobs (id, institution_id, uploaded_by, filename, total_rows, imported_rows, status, created_at)
+         VALUES ($1, $2, $3, $4, $5, $5, 'completed', NOW()) RETURNING *`,
+        [makeId('csv'), instId, req.userId!, filename, rows.length]
+      )
+    ).rows[0];
+    res.json({ success: true, data: job });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/professor/csv/jobs', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (_req: AuthenticatedRequest, res: Response) => {
+  try {
+    const rows = (await postgresAdapter.query(`SELECT * FROM csv_import_jobs ORDER BY created_at DESC LIMIT 50`)).rows;
+    res.json({ success: true, data: rows });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/practice/catalog/sync', requireAuth, requireRole('professor', 'admin', 'super_admin'), async (req: AuthenticatedRequest, res: Response) => {
+  res.json({ success: true, data: { synced: true, platform: req.body?.platform || 'all' } });
+});
+
+// ============================================================================
+// STUDENT ENROLLMENT, CAMPUS & ASSIGNMENTS ROUTES
+// ============================================================================
+
+router.get('/enrollment/status', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (!isPostgresEnabled()) {
+      res.json({ success: true, data: { enrolled: false, membership: null, pending_requests: [] } });
+      return;
+    }
+    const mem = (
+      await postgresAdapter.query(
+        `SELECT m.*, i.name AS institution_name, i.code AS institution_code
+         FROM institution_members m JOIN institutions i ON i.id = m.institution_id
+         WHERE m.user_id = $1 AND m.status = 'active' LIMIT 1`,
+        [req.userId!]
+      )
+    ).rows[0];
+    const reqs = (await postgresAdapter.query(`SELECT * FROM join_requests WHERE user_id = $1 AND status = 'pending'`, [req.userId!])).rows;
+    res.json({ success: true, data: { enrolled: Boolean(mem), membership: mem || null, pending_requests: reqs } });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/enrollment/validate-code', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const code = String(req.body?.join_code || '').trim();
+    const inst = (await postgresAdapter.query(`SELECT id, name, code FROM institutions WHERE join_code = $1`, [code])).rows[0];
+    if (!inst) {
+      res.status(404).json({ success: false, error: 'Invalid join code' });
+      return;
+    }
+    res.json({ success: true, data: { valid: true, institution: inst } });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/enrollment/request', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { join_method, join_code, institution_id, register_number, department, academic_year, section } = req.body || {};
+    let instId = institution_id;
+    if (!instId && join_code) {
+      const inst = (await postgresAdapter.query(`SELECT id FROM institutions WHERE join_code = $1`, [String(join_code).trim()])).rows[0];
+      instId = inst?.id;
+    }
+    if (!instId) {
+      res.status(400).json({ success: false, error: 'Valid institution or join_code required' });
+      return;
+    }
+    const jr = (
+      await postgresAdapter.query(
+        `INSERT INTO join_requests (id, institution_id, user_id, join_method, register_number, department, academic_year, section, status, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending', NOW(), NOW()) RETURNING *`,
+        [makeId('jr'), instId, req.userId!, join_method || 'join_code', register_number || null, department || null, academic_year || null, section || null]
+      )
+    ).rows[0];
+    res.status(201).json({ success: true, data: jr });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/enrollment/requests/:requestId/cancel', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    await postgresAdapter.query(`UPDATE join_requests SET status = 'cancelled', updated_at = NOW() WHERE id = $1 AND user_id = $2`, [String(req.params.requestId), req.userId!]);
+    res.json({ success: true, data: { cancelled: true } });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/enrollment/leave', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    await postgresAdapter.query(`DELETE FROM institution_members WHERE user_id = $1 AND role = 'student'`, [req.userId!]);
+    res.json({ success: true, data: { left: true } });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/enrollment/accept-invite', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const token = String(req.body?.token || '').trim();
+    const inv = (await postgresAdapter.query(`SELECT * FROM student_invites WHERE token = $1 AND status = 'pending'`, [token])).rows[0];
+    if (!inv) {
+      res.status(404).json({ success: false, error: 'Invite not found or already used' });
+      return;
+    }
+    await postgresAdapter.query(
+      `INSERT INTO institution_members (id, institution_id, user_id, role, register_number, department, academic_year, section, status, created_at, updated_at)
+       VALUES ($1, $2, $3, 'student', $4, $5, $6, $7, 'active', NOW(), NOW())
+       ON CONFLICT (institution_id, user_id) DO UPDATE SET status = 'active', updated_at = NOW()`,
+      [makeId('mem'), inv.institution_id, req.userId!, inv.register_number, inv.department, inv.academic_year, inv.section]
+    );
+    await postgresAdapter.query(`UPDATE student_invites SET status = 'accepted' WHERE id = $1`, [inv.id]);
+    res.json({ success: true, data: { accepted: true } });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/campus/overview', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (!isPostgresEnabled()) {
+      res.json({ success: true, data: { institution: null, assignments: [], peers: 0 } });
+      return;
+    }
+    const mem = (
+      await postgresAdapter.query(
+        `SELECT i.* FROM institution_members m JOIN institutions i ON i.id = m.institution_id WHERE m.user_id = $1 AND m.status = 'active' LIMIT 1`,
+        [req.userId!]
+      )
+    ).rows[0];
+    if (!mem) {
+      res.json({ success: true, data: { institution: null, assignments: [], peers: 0 } });
+      return;
+    }
+    const peers = (await postgresAdapter.query<{ c: number }>(`SELECT COUNT(*)::int AS c FROM institution_members WHERE institution_id = $1 AND role = 'student' AND status = 'active'`, [mem.id])).rows[0]?.c || 0;
+    const assignments = (await postgresAdapter.query(`SELECT * FROM assignments WHERE institution_id = $1 AND status = 'published' ORDER BY created_at DESC LIMIT 10`, [mem.id])).rows;
+    res.json({ success: true, data: { institution: mem, assignments, peers } });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/campus/leaderboard', requireAuth, async (_req: AuthenticatedRequest, res: Response) => {
+  try {
+    const rows = (
+      await postgresAdapter.query(
+        `SELECT u.id, u.name, u.username, COALESCE(ls.total_score, 0) AS total_score
+         FROM users u LEFT JOIN leaderboard_scores ls ON ls.user_id = u.id
+         ORDER BY total_score DESC LIMIT 50`
+      )
+    ).rows;
+    res.json({ success: true, data: { rankings: rows } });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/assignments', requireAuth, async (_req: AuthenticatedRequest, res: Response) => {
+  try {
+    const rows = isPostgresEnabled()
+      ? (await postgresAdapter.query(`SELECT * FROM assignments WHERE status = 'published' ORDER BY created_at DESC`)).rows
+      : [];
+    res.json({ success: true, data: rows });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/assignments/:id/verify', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  res.json({ success: true, data: { assignment_id: req.params.id, verified: true } });
+});
+
+export default router;

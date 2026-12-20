@@ -169,12 +169,33 @@ export async function renewPostgresOwnership(
  * 5. Insert transactional outbox event in the same transaction
  * 6. COMMIT while FOR UPDATE lock is held
  */
+export function isActiveActiveMode(): boolean {
+  return (
+    process.env.DEPLOYMENT_MODE === 'active-active' ||
+    (process.env.NODE_ROLE || '').toLowerCase() === 'active'
+  );
+}
+
 export async function withPostgresFencedTransaction<T>(
   pool: Pool,
   context: ReplicationContext,
   event: Omit<OutboxEvent, 'transactionId' | 'sequenceNumber' | 'sourceNodeId' | 'leadershipEpoch'>,
   work: (client: PoolClient) => Promise<T>
 ): Promise<T> {
+  if (isActiveActiveMode()) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await work(client);
+      await client.query('COMMIT');
+      return result;
+    } catch (err) {
+      try { await client.query('ROLLBACK'); } catch { /* ignore */ }
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
   if (!context.nodeId || context.leadershipEpoch < 1 || !context.fencingToken) {
     throw new Error('WRITE_AUTHORITY_UNAVAILABLE');
   }
@@ -274,6 +295,12 @@ export async function withAuthoritativeTransaction<T = void>(
     (process.env.VITEST === 'true' || process.env.NODE_ENV === 'test') &&
     Boolean(process.env.DATABASE_PATH) &&
     process.env.DB_DIALECT !== 'postgres';
+  if (isActiveActiveMode()) {
+    if (process.env.NODE_ROLE === 'standby') {
+      throw new Error('STANDBY_READ_ONLY');
+    }
+    return withPostgresFencedTransaction(postgresAdapter.getPool(), ctx, event, pgWork);
+  }
   if (!isSqliteTestFixture && (process.env.DATABASE_URL || process.env.DB_DIALECT === 'postgres')) {
     if (!primaryWriteEnabled) {
       throw new Error('WRITE_AUTHORITY_UNAVAILABLE');
@@ -444,6 +471,7 @@ async function assertOwnershipInTransaction(client: PoolClient, context: Replica
 }
 
 function isAuthFencingRequired(): boolean {
+  if (isActiveActiveMode()) return false;
   return (
     Boolean(process.env.REPLICATION_FENCING_TOKEN) ||
     process.env.WRITE_AUTHORITY_REQUIRED === 'true' ||

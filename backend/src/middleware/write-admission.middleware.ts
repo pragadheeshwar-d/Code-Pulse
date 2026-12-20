@@ -2,7 +2,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { getDb } from '../db/database.js';
 import { requireWriteAuthorityIfConfigured } from '../db/ownership.js';
 import { validateExternalOwnershipAuthority } from '../db/ownership-authority.js';
-import { isPrimaryWriteEnabled, recordApplicationActivity } from '../db/postgres-fencing.js';
+import { isActiveActiveMode, isPrimaryWriteEnabled, recordApplicationActivity } from '../db/postgres-fencing.js';
 
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -16,6 +16,11 @@ export async function writeAdmissionMiddleware(req: Request, res: Response, next
 
   if (process.env.NODE_ROLE === 'standby') {
     res.status(503).json({ success: false, error: 'Standby node is read-only.', code: 'STANDBY_READ_ONLY' });
+    return;
+  }
+
+  if (isActiveActiveMode()) {
+    next();
     return;
   }
 

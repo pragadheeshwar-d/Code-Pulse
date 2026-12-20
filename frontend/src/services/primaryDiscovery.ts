@@ -12,10 +12,7 @@ export interface DiscoveryOptions {
   fetchImpl?: typeof fetch;
 }
 
-export const DEFAULT_PRIMARY_CANDIDATES = [
-  'https://5000-agre7msxrcxknqzzduw3xatolm.instabox.tech',
-  'https://5000-agrggxims3std4aztn4zclmmly.instabox.tech'
-];
+export const DEFAULT_PRIMARY_CANDIDATES: string[] = [];
 
 export function parseCandidateUrls(raw?: string): string[] {
   if (!raw || !raw.trim()) return [...DEFAULT_PRIMARY_CANDIDATES];

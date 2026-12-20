@@ -267,3 +267,45 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
     code: 'UNAUTHENTICATED'
   });
 }
+
+export async function getUserRole(userId: string): Promise<string> {
+  const isSqliteTestFixture =
+    (process.env.VITEST === 'true' || process.env.NODE_ENV === 'test') &&
+    Boolean(process.env.DATABASE_PATH) &&
+    process.env.DB_DIALECT !== 'postgres';
+
+  if (!isSqliteTestFixture && (process.env.DATABASE_URL || process.env.DB_DIALECT === 'postgres')) {
+    const res = await postgresAdapter.query<{ role: string }>('SELECT role FROM users WHERE id = $1', [userId]);
+    return res.rows[0]?.role || 'student';
+  }
+  const db = getDb();
+  const row = db.prepare('SELECT role FROM users WHERE id = ?').get(userId) as { role?: string } | undefined;
+  return row?.role || 'student';
+}
+
+export function requireRole(...allowedRoles: string[]) {
+  return async (req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> => {
+    if (!req.userId) {
+      res.status(401).json({
+        success: false,
+        error: 'Authentication required. Please sign in.',
+        code: 'UNAUTHENTICATED'
+      });
+      return;
+    }
+    try {
+      const role = await getUserRole(req.userId);
+      if (!allowedRoles.includes(role)) {
+        res.status(403).json({
+          success: false,
+          error: 'Forbidden: insufficient role permissions.',
+          code: 'FORBIDDEN'
+        });
+        return;
+      }
+      next();
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || 'Role check failed' });
+    }
+  };
+}

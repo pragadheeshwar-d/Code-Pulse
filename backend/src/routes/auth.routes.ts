@@ -210,6 +210,9 @@ router.get('/me', requireAuth, async (req: AuthenticatedRequest, res: Response) 
     }
 
     // Clean user object (never return password hashes or sensitive fields)
+    const roleRow = isPostgresEnabled()
+      ? (await postgresAdapter.query('SELECT role FROM users WHERE id = $1', [userId])).rows[0]
+      : (db.prepare('SELECT role FROM users WHERE id = ?').get(userId) as any);
     const safeUser = {
       id: user.id,
       name: user.name,
@@ -217,6 +220,7 @@ router.get('/me', requireAuth, async (req: AuthenticatedRequest, res: Response) 
       emailVerified: Boolean(user.emailVerified),
       image: user.image || null,
       headline: user.headline || '',
+      role: roleRow?.role || user.role || 'student',
       created_at: user.created_at,
       updated_at: user.updated_at
     };

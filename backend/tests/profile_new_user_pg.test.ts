@@ -56,11 +56,13 @@ describe('GET /api/profile PostgreSQL New-User Default Settings Regression', () 
 
   afterAll(async () => {
     if (server) server.close();
-    await postgresAdapter.disconnect();
+    await postgresAdapter.disconnect().catch(() => {});
     process.env = { ...origEnv };
-    if (pg) await pg.stop();
+    if (pg) {
+      await Promise.race([pg.stop().catch(() => {}), new Promise((r) => setTimeout(r, 5000))]);
+    }
     if (dataDir && fs.existsSync(dataDir)) {
-      fs.rmSync(dataDir, { recursive: true, force: true });
+      try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch { /* ignore */ }
     }
   });
 

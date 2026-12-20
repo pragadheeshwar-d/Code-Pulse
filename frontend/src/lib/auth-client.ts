@@ -2,12 +2,16 @@ import { createAuthClient } from 'better-auth/react';
 import { primaryDiscovery } from '../services/primaryDiscovery';
 
 const USE_PRIMARY_DISCOVERY =
-  import.meta.env.VITE_ENABLE_PRIMARY_DISCOVERY === 'true' ||
-  Boolean(import.meta.env.VITE_API_CANDIDATES);
+  !import.meta.env.VITE_API_GATEWAY_URL &&
+  (import.meta.env.VITE_ENABLE_PRIMARY_DISCOVERY === 'true' ||
+    Boolean(import.meta.env.VITE_API_CANDIDATES));
 
 // Use same-origin Vite proxy in development (port 5173 -> :5000) so cookies and OAuth redirects share origin
 const getAuthBaseUrl = () => {
-  const envUrl = import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL;
+  const envUrl =
+    import.meta.env.VITE_API_GATEWAY_URL ||
+    import.meta.env.VITE_API_URL ||
+    import.meta.env.VITE_API_BASE_URL;
   if (envUrl) {
     const stripped = envUrl.replace(/\/api\/?$/, '').trim();
     if (stripped) {
@@ -32,7 +36,9 @@ export const authClient = createAuthClient({
           return fetch(targetUrl, { ...init, credentials: 'include' });
         }
       }
-    : undefined
+    : {
+        credentials: 'include'
+      }
 });
 
 export const signIn = authClient.signIn;

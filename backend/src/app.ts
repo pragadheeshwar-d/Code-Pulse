@@ -9,13 +9,14 @@ import { auth } from './auth/auth.js';
 import apiRouter from './routes/api.routes.js';
 import authRouter from './routes/auth.routes.js';
 import domainRouter from './routes/domain.routes.js';
+import portalRouter from './routes/portal.routes.js';
 import { errorHandler, notFoundHandler } from './middleware/error.middleware.js';
 import { writeAdmissionMiddleware } from './middleware/write-admission.middleware.js';
 import { initializeOwnershipSchema, isPromotionEligible, readOwnership } from './db/ownership.js';
 import { getReplicationStatus } from './db/replication.js';
 import { hasIncompleteRecoveryMarker } from './db/snapshot.js';
 import { getDb } from './db/database.js';
-import { isPostgresEnabled } from './db/postgres-fencing.js';
+import { isActiveActiveMode, isPostgresEnabled } from './db/postgres-fencing.js';
 import { createReplicationTransport } from './replication/transport.js';
 import { createReplicationHandlers } from './replication/handlers.js';
 import { standbyLifecycle } from './replication/standby-lifecycle.js';
@@ -152,8 +153,10 @@ export function createApp() {
       timestamp: new Date().toISOString(),
       uptime: Math.floor(process.uptime()),
       version: process.env.APP_VERSION || process.env.GIT_SHA || '1.0.0',
-      nodeRole: process.env.NODE_ROLE || 'primary',
-      autoSyncEnabled,
+      nodeRole: isActiveActiveMode() ? 'active' : (process.env.NODE_ROLE || 'primary'),
+      deploymentMode: isActiveActiveMode() ? 'active-active' : 'active-passive',
+      nodeId: process.env.NODE_ID || process.env.SERVER_ID || 'codepulse',
+      autoSyncEnabled: isActiveActiveMode() ? process.env.ENABLE_AUTO_SYNC === 'true' : autoSyncEnabled,
       dbMode,
       auth: 'better-auth',
       environment: process.env.NODE_ENV || 'development'
@@ -176,8 +179,18 @@ export function createApp() {
     }
     try {
       const { postgresAdapter } = await import('./db/adapter/postgres.adapter.js');
-      const { isPrimaryWriteEnabled } = await import('./db/postgres-fencing.js');
       const pool = postgresAdapter.getPool();
+      if (isActiveActiveMode()) {
+        await pool.query('SELECT 1');
+        return res.status(200).json({
+          ready: true,
+          mode: 'active-active',
+          role: 'active',
+          nodeId: process.env.NODE_ID || process.env.SERVER_ID || 'codepulse',
+          source: 'postgresql'
+        });
+      }
+      const { isPrimaryWriteEnabled } = await import('./db/postgres-fencing.js');
       const { rows } = await pool.query(
         'SELECT holder_node_id, leadership_epoch, lease_expires_at FROM ownership_state WHERE id = 1'
       );
@@ -340,6 +353,7 @@ export function createApp() {
 
   // 8. Domain & Application API Routers
   app.use('/api', domainRouter);
+  app.use('/api', portalRouter);
   app.use('/api', apiRouter);
 
   // 8b. Optional Single-Port Static Frontend Serving (for InstaBox / VPS / Docker)
