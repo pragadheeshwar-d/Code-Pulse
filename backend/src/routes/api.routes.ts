@@ -231,14 +231,20 @@ router.patch('/profile', requireAuth, async (req: Request, res: Response) => {
     }
   });
 
-  let updatedUser = db.prepare('SELECT id, name, email, "emailVerified", image, createdAt as created_at, updatedAt as updated_at FROM "user" WHERE id = ?').get(userId) as any;
-  const updatedLegacy = db.prepare('SELECT id, name, username, email, headline, created_at, updated_at FROM users WHERE id = ?').get(userId) as any;
+  let updatedUser = isPostgresEnabled()
+    ? (await postgresAdapter.query('SELECT id, name, email, "emailVerified", image, "createdAt" as created_at, "updatedAt" as updated_at FROM "user" WHERE id = $1', [userId])).rows[0] as any
+    : db.prepare('SELECT id, name, email, "emailVerified", image, createdAt as created_at, updatedAt as updated_at FROM "user" WHERE id = ?').get(userId) as any;
+  const updatedLegacy = isPostgresEnabled()
+    ? (await postgresAdapter.query('SELECT id, name, username, email, headline, created_at, updated_at FROM users WHERE id = $1', [userId])).rows[0] as any
+    : db.prepare('SELECT id, name, username, email, headline, created_at, updated_at FROM users WHERE id = ?').get(userId) as any;
   if (!updatedUser) {
     updatedUser = updatedLegacy;
   } else if (updatedLegacy) {
     updatedUser.username = updatedLegacy.username ?? null;
   }
-  const updatedSettings = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId);
+  const updatedSettings = isPostgresEnabled()
+    ? (await postgresAdapter.query('SELECT * FROM user_settings WHERE user_id = $1', [userId])).rows[0]
+    : db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId);
 
   res.json({ success: true, data: { user: updatedUser, settings: updatedSettings } });
 });
