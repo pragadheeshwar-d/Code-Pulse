@@ -228,7 +228,7 @@ export class GoalService {
   }
 
   async deleteGoal(userId: string, goalId: string): Promise<boolean> {
-    const db = getDb();
+    const db = isPostgresEnabled() ? (null as any) : getDb();
     const info = await withAuthoritativeTransaction(
       { operationType: 'delete', entityType: 'goal', entityId: goalId, payload: { userId }, schemaVersion: 1 },
       async (client) => {
