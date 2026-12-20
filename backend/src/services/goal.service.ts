@@ -199,7 +199,7 @@ export class GoalService {
     start_date: string;
     end_date: string;
   }): Promise<Goal> {
-    const db = getDb();
+    const db = isPostgresEnabled() ? (null as any) : getDb();
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
 
