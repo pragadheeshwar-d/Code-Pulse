@@ -143,7 +143,34 @@ export class VerificationService {
     // 7. Store challenge securely
     await withAuthoritativeTransaction(
       { operationType: 'custom', entityType: 'verification-challenge', entityId: challengeId, payload: { userId, platform, username: trimmedUsername, action: 'create' }, schemaVersion: 1 },
-      async (_client) => {},
+      async (client) => {
+        await client.query(
+          `DELETE FROM verification_challenges
+           WHERE user_id = $1 AND platform = $2 AND consumed_at IS NULL`,
+          [userId, platform]
+        );
+        await client.query(
+          `INSERT INTO verification_challenges (
+            id, user_id, platform, username, token, token_hash, token_preview,
+            expected_field, instructions, profile_url, expires_at,
+            attempts, max_attempts, consumed_at, created_at
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 0, 5, NULL, $12)`,
+          [
+            challengeId,
+            userId,
+            platform,
+            trimmedUsername,
+            token,
+            hash,
+            token,
+            expectedField,
+            instructions,
+            profileUrl,
+            expiresAt,
+            now.toISOString()
+          ]
+        );
+      },
       () => {
     db.prepare(`
       DELETE FROM verification_challenges
@@ -264,17 +291,50 @@ export class VerificationService {
     await withAuthoritativeTransaction(
       { operationType: 'update', entityType: 'verified-platform-account', entityId: challenge.id, payload: { userId, platform, username: challenge.username, action: 'confirm' }, schemaVersion: 1 },
       async (client) => {
-        await client.query(
-          `INSERT INTO platform_accounts (id, user_id, platform, username, connected, verification_status, verified_at, created_at, updated_at)
-           VALUES ($1, $2, $3, $4, 1, 'verified', $5, $6, $7)
-           ON CONFLICT (user_id, platform) DO UPDATE SET
-             username = EXCLUDED.username,
-             connected = 1,
-             verification_status = 'verified',
-             verified_at = EXCLUDED.verified_at,
-             updated_at = EXCLUDED.updated_at`,
-          [challenge.id, userId, platform, challenge.username, now, now, now]
+        const conflictRes = await client.query(
+          `SELECT user_id FROM platform_accounts
+           WHERE platform = $1 AND LOWER(username) = LOWER($2) AND is_verified = 1 AND user_id != $3`,
+          [platform, challenge.username, userId]
         );
+        if (conflictRes.rows[0]) {
+          throw new Error(`The profile '@${challenge.username}' was verified by another user during your challenge window.`);
+        }
+
+        await client.query(
+          `UPDATE verification_challenges SET consumed_at = $1 WHERE id = $2`,
+          [now, challenge.id]
+        );
+
+        const existingRes = await client.query(
+          `SELECT id FROM platform_accounts WHERE user_id = $1 AND platform = $2`,
+          [userId, platform]
+        );
+        if (existingRes.rows[0]) {
+          accountId = existingRes.rows[0].id;
+          await client.query(
+            `UPDATE platform_accounts
+             SET username = $1,
+                 profile_url = $2,
+                 is_verified = 1,
+                 verified_at = $3,
+                 connection_status = 'connected',
+                 connected = 1,
+                 verification_status = 'verified',
+                 last_error = NULL,
+                 updated_at = $3
+             WHERE id = $4`,
+            [challenge.username, challenge.profile_url, now, accountId]
+          );
+        } else {
+          accountId = crypto.randomUUID();
+          await client.query(
+            `INSERT INTO platform_accounts (
+              id, user_id, platform, username, profile_url, connection_status,
+              connected, is_verified, verification_status, verified_at, created_at, updated_at
+            ) VALUES ($1, $2, $3, $4, $5, 'connected', 1, 1, 'verified', $6, $6, $6)`,
+            [accountId, userId, platform, challenge.username, challenge.profile_url, now]
+          );
+        }
       },
       () => {
       // Double-check no other user verified this platform account while challenge was active
@@ -332,9 +392,9 @@ export class VerificationService {
       console.warn(`[Verification] Initial sync warning for ${platform}:`, syncErr.message);
     }
 
-    const updatedAccount = db.prepare(`
-      SELECT * FROM platform_accounts WHERE id = ?
-    `).get(accountId);
+    const updatedAccount = isPostgresEnabled()
+      ? (await postgresAdapter.query(`SELECT * FROM platform_accounts WHERE id = $1`, [accountId])).rows[0]
+      : db.prepare(`SELECT * FROM platform_accounts WHERE id = ?`).get(accountId);
 
     return {
       success: true,
