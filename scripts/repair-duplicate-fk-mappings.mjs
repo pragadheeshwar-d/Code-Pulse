@@ -23,6 +23,33 @@ if (!sqlitePath || !pgUrl) {
 const snap = new DatabaseSync(sqlitePath, { readOnly: true });
 const pool = new Pool({ connectionString: pgUrl });
 
+async function insertMatchingCols(client, table, rows) {
+  if (rows.length === 0) return 0;
+  const colInfo = await client.query(
+    `SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1`,
+    [table]
+  );
+  const colTypeMap = new Map(colInfo.rows.map((r) => [r.column_name, r.data_type]));
+  const cols = Object.keys(rows[0]).filter((c) => colTypeMap.has(c));
+  const quotedCols = cols.map((c) => `"${c}"`).join(', ');
+  const placeholders = cols.map((_, i) => `$${i + 1}`).join(', ');
+  let inserted = 0;
+  for (const r of rows) {
+    const vals = cols.map((c) => {
+      const v = r[c];
+      if (v === null || v === undefined) return null;
+      if (colTypeMap.get(c) === 'boolean') return Boolean(v === true || v === 1 || v === '1' || v === 'true');
+      return v;
+    });
+    const res = await client.query(
+      `INSERT INTO "${table}" (${quotedCols}) VALUES (${placeholders}) ON CONFLICT DO NOTHING`,
+      vals
+    );
+    inserted += res.rowCount ?? 0;
+  }
+  return inserted;
+}
+
 try {
   const pgProbs = (await pool.query('SELECT id, platform, slug FROM problems')).rows;
   const pgProbIdSet = new Set(pgProbs.map((r) => r.id));
@@ -63,22 +90,10 @@ try {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      for (const r of upToInsert) {
-        await client.query(
-          `INSERT INTO user_problems (id, user_id, problem_id, status, solved_at, attempts, runtime_ms, memory_kb, language, updated_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT DO NOTHING`,
-          [r.id, r.user_id, r.problem_id, r.status || 'solved', r.solved_at || null, r.attempts ?? 1, r.runtime_ms ?? null, r.memory_kb ?? null, r.language ?? null, r.updated_at || new Date().toISOString()]
-        );
-      }
-      for (const r of crToInsert) {
-        await client.query(
-          `INSERT INTO contest_results (id, user_id, platform, contest_id, rank, score, rating_before, rating_after, rating_delta, problems_solved, total_problems, participated_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) ON CONFLICT DO NOTHING`,
-          [r.id, r.user_id, r.platform, r.contest_id, r.rank ?? null, r.score ?? null, r.rating_before ?? null, r.rating_after ?? null, r.rating_delta ?? null, r.problems_solved ?? 0, r.total_problems ?? null, r.participated_at || new Date().toISOString()]
-        );
-      }
+      const upInserted = await insertMatchingCols(client, 'user_problems', upToInsert);
+      const crInserted = await insertMatchingCols(client, 'contest_results', crToInsert);
       await client.query('COMMIT');
-      console.log('REPAIR_APPLIED_OK');
+      console.log(JSON.stringify({ status: 'REPAIR_APPLIED_OK', upInserted, crInserted }));
     } catch (err) {
       await client.query('ROLLBACK');
       throw err;
