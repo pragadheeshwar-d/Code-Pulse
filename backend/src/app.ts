@@ -15,6 +15,7 @@ import { initializeOwnershipSchema, isPromotionEligible, readOwnership } from '.
 import { getReplicationStatus } from './db/replication.js';
 import { hasIncompleteRecoveryMarker } from './db/snapshot.js';
 import { getDb } from './db/database.js';
+import { isPostgresEnabled } from './db/postgres-fencing.js';
 import { createReplicationTransport } from './replication/transport.js';
 import { createReplicationHandlers } from './replication/handlers.js';
 import { standbyLifecycle } from './replication/standby-lifecycle.js';
@@ -23,8 +24,10 @@ import { sqliteAdapter } from './db/adapter/index.js';
 
 export function createApp() {
   const app = express();
-  sqliteAdapter.connect();
-  initializeOwnershipSchema();
+  if (!isPostgresEnabled()) {
+    sqliteAdapter.connect();
+    initializeOwnershipSchema();
+  }
   const isProduction = process.env.NODE_ENV === 'production';
 
   // Enable trust proxy for reverse proxies & Cloudflare CDN
