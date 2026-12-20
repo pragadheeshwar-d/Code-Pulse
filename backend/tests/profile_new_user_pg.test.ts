@@ -103,5 +103,32 @@ describe('GET /api/profile PostgreSQL New-User Default Settings Regression', () 
     expect(meBody.success).toBe(true);
     expect(meBody.data.user.id).toBe(userId);
     expect(meBody.data.settings.user_id).toBe(userId);
+
+    // Also verify GET /api/platforms with a connected platform + snapshot + activity record
+    await pool.query(
+      `INSERT INTO platform_accounts (id, user_id, platform, username, connection_status, is_verified, created_at, updated_at)
+       VALUES ($1, $2, 'leetcode', 'newpg_lc', 'connected', 1, $3, $3)`,
+      ['pa_new_pg_1', userId, now]
+    );
+    await pool.query(
+      `INSERT INTO stat_snapshots (id, user_id, platform_account_id, platform, total_solved, easy_solved, medium_solved, hard_solved, recorded_at)
+       VALUES ($1, $2, $3, 'leetcode', 42, 20, 15, 7, $4)`,
+      ['snap_new_pg_1', userId, 'pa_new_pg_1', now]
+    );
+    await pool.query(
+      `INSERT INTO activity_records (id, user_id, platform, activity_date, problems_solved, submissions)
+       VALUES ($1, $2, 'leetcode', '2026-12-20', 2, 3)`,
+      ['act_new_pg_1', userId]
+    );
+
+    const platRes = await fetch(`http://127.0.0.1:${port}/api/platforms`, {
+      headers: { Authorization: `Bearer ${sessionToken}` }
+    });
+    expect(platRes.status).toBe(200);
+    const platBody = await platRes.json();
+    expect(platBody.success).toBe(true);
+    const lc = platBody.data.find((p: any) => p.platform === 'leetcode');
+    expect(lc?.connected).toBe(true);
+    expect(lc?.stats?.total_solved).toBe(42);
   });
 });

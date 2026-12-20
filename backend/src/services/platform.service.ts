@@ -181,7 +181,9 @@ export class PlatformService {
     // Trigger initial sync immediately
     const syncResult = await this.syncService.syncPlatform(userId, platform);
 
-    const account = db.prepare(`SELECT * FROM platform_accounts WHERE id = ?`).get(accountId) as unknown as PlatformAccount;
+    const account = isPostgresEnabled()
+      ? (await postgresAdapter.query(`SELECT * FROM platform_accounts WHERE id = $1`, [accountId])).rows[0] as unknown as PlatformAccount
+      : db.prepare(`SELECT * FROM platform_accounts WHERE id = ?`).get(accountId) as unknown as PlatformAccount;
     return { account, syncResult };
   }
 
@@ -243,7 +245,7 @@ export class PlatformService {
       accountMap.set(acc.platform, acc);
     }
 
-    return platforms.map(platform => {
+    return Promise.all(platforms.map(async (platform) => {
       const acc = accountMap.get(platform);
       if (!acc) {
         return {
@@ -260,21 +262,36 @@ export class PlatformService {
       }
 
       // Get latest snapshot for this account
-      const latestSnapshot = db.prepare(`
-        SELECT * FROM stat_snapshots
-        WHERE platform_account_id = ?
-        ORDER BY recorded_at DESC
-        LIMIT 1
-      `).get(acc.id) as StatSnapshot | undefined;
+      const latestSnapshot = isPostgresEnabled()
+        ? (await postgresAdapter.query(
+            `SELECT * FROM stat_snapshots
+             WHERE platform_account_id = $1
+             ORDER BY recorded_at DESC
+             LIMIT 1`,
+            [acc.id]
+          )).rows[0] as unknown as StatSnapshot | undefined
+        : db.prepare(`
+            SELECT * FROM stat_snapshots
+            WHERE platform_account_id = ?
+            ORDER BY recorded_at DESC
+            LIMIT 1
+          `).get(acc.id) as StatSnapshot | undefined;
 
       let currentStreak = latestSnapshot?.current_streak || 0;
       let longestStreak = latestSnapshot?.longest_streak || 0;
 
-      const accDates = db.prepare(`
-        SELECT DISTINCT activity_date FROM activity_records
-        WHERE user_id = ? AND platform = ? AND (problems_solved > 0 OR submissions > 0)
-        ORDER BY activity_date ASC
-      `).all(userId, platform) as { activity_date: string }[];
+      const accDates = isPostgresEnabled()
+        ? (await postgresAdapter.query(
+            `SELECT DISTINCT activity_date FROM activity_records
+             WHERE user_id = $1 AND platform = $2 AND (problems_solved > 0 OR submissions > 0)
+             ORDER BY activity_date ASC`,
+            [userId, platform]
+          )).rows as unknown as { activity_date: string }[]
+        : db.prepare(`
+            SELECT DISTINCT activity_date FROM activity_records
+            WHERE user_id = ? AND platform = ? AND (problems_solved > 0 OR submissions > 0)
+            ORDER BY activity_date ASC
+          `).all(userId, platform) as { activity_date: string }[];
 
       if (accDates && accDates.length > 0) {
         const streakCalc = calculateStreaksFromDates(accDates.map(d => d.activity_date));
@@ -323,6 +340,6 @@ export class PlatformService {
           recorded_at: latestSnapshot.recorded_at
         } : null
       };
-    });
+    }));
   }
 }
