@@ -93,5 +93,15 @@ describe('GET /api/profile PostgreSQL New-User Default Settings Regression', () 
     expect(b1.success).toBe(true);
     expect(b1.data.settings.user_id).toBe(userId);
     expect(b2.data.settings.user_id).toBe(userId);
+
+    // Also verify GET /api/auth/me works cleanly in PostgreSQL mode
+    const meRes = await fetch(`http://127.0.0.1:${port}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${sessionToken}` }
+    });
+    expect(meRes.status).toBe(200);
+    const meBody = await meRes.json();
+    expect(meBody.success).toBe(true);
+    expect(meBody.data.user.id).toBe(userId);
+    expect(meBody.data.settings.user_id).toBe(userId);
   });
 });

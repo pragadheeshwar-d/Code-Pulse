@@ -221,7 +221,9 @@ router.get('/me', requireAuth, async (req: AuthenticatedRequest, res: Response) 
       updated_at: user.updated_at
     };
 
-    let settings = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId) as any;
+    let settings = isPostgresEnabled()
+      ? (await postgresAdapter.query('SELECT * FROM user_settings WHERE user_id = $1', [userId])).rows[0]
+      : (db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId) as any);
     if (!settings) {
       const now = new Date().toISOString();
       await withAuthoritativeTransaction(
@@ -234,17 +236,30 @@ router.get('/me', requireAuth, async (req: AuthenticatedRequest, res: Response) 
         },
         async (client) => {
           await client.query(
+            `INSERT INTO users (id, name, email, password_hash, created_at, updated_at)
+             VALUES ($1, $2, $3, '', $4, $4) ON CONFLICT (id) DO NOTHING`,
+            [userId, safeUser.name || 'CodePulse User', safeUser.email || `${userId}@codepulse.local`, now]
+          );
+          await client.query(
             `INSERT INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at)
              VALUES ($1, $2, '12h', 'dark', 1, $3) ON CONFLICT (user_id) DO NOTHING`,
             [`set_${userId}`, userId, now]
           );
         },
-        () => db.prepare(`
-          INSERT INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at)
-          VALUES (?, ?, '12h', 'dark', 1, ?)
-        `).run(`set_${userId}`, userId, now)
+        () => {
+          db.prepare(`
+            INSERT OR IGNORE INTO users (id, name, email, password_hash, created_at, updated_at)
+            VALUES (?, ?, ?, '', ?, ?)
+          `).run(userId, safeUser.name || 'CodePulse User', safeUser.email || `${userId}@codepulse.local`, now, now);
+          db.prepare(`
+            INSERT OR IGNORE INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at)
+            VALUES (?, ?, '12h', 'dark', 1, ?)
+          `).run(`set_${userId}`, userId, now);
+        }
       );
-      settings = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId);
+      settings = isPostgresEnabled()
+        ? (await postgresAdapter.query('SELECT * FROM user_settings WHERE user_id = $1', [userId])).rows[0]
+        : db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId);
     }
 
     res.json({
