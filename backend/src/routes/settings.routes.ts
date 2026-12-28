@@ -6,6 +6,7 @@ import { getDb } from '../db/database.js';
 import { postgresAdapter } from '../db/adapter/postgres.adapter.js';
 import { isPostgresEnabled, withAuthoritativeTransaction } from '../db/postgres-fencing.js';
 import { AuthenticatedRequest, requireAuth } from '../middleware/auth.middleware.js';
+import { sendSanitizedError } from '../middleware/error.middleware.js';
 import { sendEmailChangeSecurityNotice, sendEmailChangeVerification } from '../email/brevo.js';
 import { LeaderboardService } from '../services/leaderboard.service.js';
 
@@ -257,7 +258,7 @@ router.get('/all', requireAuth, async (req: Request, res: Response) => {
       }
     });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message || 'Failed to load settings' });
+    sendSanitizedError(res, req, err, 500);
   }
 });
 
@@ -1190,9 +1191,9 @@ const changePasswordSchema = z.object({
   current_password: z.string().optional(),
   new_password: z
     .string()
-    .min(8, 'New password must be at least 8 characters')
-    .regex(/[A-Za-z]/, 'Password must contain at least one letter')
-    .regex(/[0-9]/, 'Password must contain at least one number')
+    .min(15, 'New password must be at least 15 characters')
+    .max(64, 'New password must be at most 64 characters')
+    .refine((val) => Buffer.byteLength(val, 'utf8') <= 72, 'New password exceeds 72-byte bcrypt limit')
 });
 
 /**
@@ -1289,7 +1290,7 @@ router.delete('/security/sessions/:id', requireAuth, async (req: Request, res: R
     }
     res.json({ success: true, data: { revoked: true } });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendSanitizedError(res, req, err, 500);
   }
 });
 

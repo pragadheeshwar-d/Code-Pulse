@@ -151,16 +151,16 @@ describe('Full-Stack PostgreSQL Integration (Settings, Leaderboard, Maintenance,
     await lb.unfollowDeveloper(userId, 'pgtwo');
   });
 
-  it('runs maintenance and scheduled sync cycle safely on PostgreSQL and skips on standby', async () => {
+  it('runs maintenance and scheduled sync cycle safely on PostgreSQL', async () => {
     const report = await runDatabaseMaintenance();
     expect(report.timestamp).toBeTruthy();
 
-    process.env.NODE_ROLE = 'standby';
-    const standbySync = await runAutoSyncCycle();
-    expect(standbySync).toEqual({ skipped: true, reason: 'standby_or_unowned' });
+    process.env.ENABLE_AUTO_SYNC = 'false';
+    const manualSync = await runAutoSyncCycle();
+    expect(manualSync).toEqual({ skipped: true, reason: 'manual_only' });
 
-    process.env.NODE_ROLE = 'primary';
-    const primarySync = await runAutoSyncCycle();
-    expect(primarySync).toEqual({ skipped: false });
+    process.env.ENABLE_AUTO_SYNC = 'true';
+    const enabledSync = await runAutoSyncCycle();
+    expect(enabledSync).toEqual({ skipped: false });
   });
 });

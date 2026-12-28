@@ -19,7 +19,7 @@ export class GeeksforGeeksCollector extends BaseCollector {
 
   async fetchProfile(username: string): Promise<NormalizedProfileData> {
     const url = `https://www.geeksforgeeks.org/profile/${encodeURIComponent(username)}`;
-    const res = await this.fetchWithTimeout(url);
+    const res = await this.fetchWithRetry(url);
 
     if (!res.ok) {
       throw new Error(`GeeksforGeeks profile request failed: HTTP ${res.status}`);

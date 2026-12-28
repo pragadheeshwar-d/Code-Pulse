@@ -209,7 +209,7 @@ export const PlatformCard: React.FC<PlatformCardProps> = ({
           <button
             onClick={() => onConnect(data.platform)}
             aria-label={`Verify ownership for ${config.name}`}
-            className="liquid-btn w-full h-8 sm:h-9 px-3 rounded-xl text-xs font-bold bg-[#00F0FF]/15 hover:bg-[#00F0FF]/25 text-[#00F0FF] border border-[#00F0FF]/40 transition-all flex items-center justify-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            className="liquid-btn w-full h-8 sm:h-9 px-3 rounded-xl text-xs font-bold bg-[var(--warning-muted)] hover:opacity-90 text-[var(--warning)] border border-[var(--warning)]/40 transition-all flex items-center justify-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
           >
             <ShieldAlert className="w-3.5 h-3.5" />
             <span>Verify Ownership →</span>

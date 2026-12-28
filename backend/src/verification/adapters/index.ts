@@ -7,7 +7,7 @@ import { CodeChefVerificationAdapter } from './codechef.adapter.js';
 import { GeeksforGeeksVerificationAdapter } from './geeksforgeeks.adapter.js';
 import { AtCoderVerificationAdapter } from './atcoder.adapter.js';
 
-const adapters: Record<PlatformType, IVerificationAdapter> = {
+const adapters: Partial<Record<PlatformType, IVerificationAdapter>> = {
   leetcode: new LeetCodeVerificationAdapter(),
   codeforces: new CodeforcesVerificationAdapter(),
   codechef: new CodeChefVerificationAdapter(),

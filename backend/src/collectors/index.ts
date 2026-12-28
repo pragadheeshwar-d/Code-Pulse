@@ -4,6 +4,7 @@ import { CodeforcesCollector } from './codeforces.collector.js';
 import { CodeChefCollector } from './codechef.collector.js';
 import { GeeksforGeeksCollector } from './geeksforgeeks.collector.js';
 import { AtCoderCollector } from './atcoder.collector.js';
+import { GitHubCollector } from './github.collector.js';
 import { PlatformType } from '../types/index.js';
 
 const collectors: Record<PlatformType, BaseCollector> = {
@@ -11,7 +12,8 @@ const collectors: Record<PlatformType, BaseCollector> = {
   codeforces: new CodeforcesCollector(),
   codechef: new CodeChefCollector(),
   geeksforgeeks: new GeeksforGeeksCollector(),
-  atcoder: new AtCoderCollector()
+  atcoder: new AtCoderCollector(),
+  github: new GitHubCollector()
 };
 
 export function getCollector(platform: PlatformType): BaseCollector {
@@ -28,5 +30,6 @@ export {
   CodeforcesCollector,
   CodeChefCollector,
   GeeksforGeeksCollector,
-  AtCoderCollector
+  AtCoderCollector,
+  GitHubCollector
 };

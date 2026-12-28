@@ -2,10 +2,32 @@ name = "codepulse-api-gateway"
 main = "src/index.ts"
 compatibility_date = "2026-09-28"
 
+[durable_objects]
+bindings = [
+  { name = "ROUTING_COORDINATOR", class_name = "RoutingCoordinatorDO" }
+]
+
+[[migrations]]
+tag = "v1"
+new_classes = ["RoutingCoordinatorDO"]
+
+[triggers]
+crons = ["*/15 * * * *"]
+
 [vars]
-# Configure the three active-active InstaBox backend origins at deploy time or via Cloudflare dashboard/secrets:
-# BACKEND_ORIGINS = "https://5000-<id-a>.instabox.sh,https://5000-<id-b>.instabox.sh,https://5000-<id-c>.instabox.sh"
-BACKEND_ORIGINS = ""
-ALLOWED_ORIGINS = "https://codepulse-tracker.vercel.app,http://localhost:5173"
-UNHEALTHY_TTL_SECONDS = "30"
-REQUEST_TIMEOUT_MS = "25000"
+ROTATION_MODE = "hybrid"
+ROTATION_ENABLED = "false"
+FAILOVER_ENABLED = "false"
+SERVER_LIFECYCLE_MODE = "manual"
+ROTATION_INTERVAL_SECONDS = "25200"
+SERVER_RUNTIME_BUDGET_SECONDS = "28800"
+RUNTIME_RESERVE_SECONDS = "3600"
+QUOTA_MODEL = "DAILY_QUOTA"
+COOLDOWN_TTL_SECONDS = "600"
+HEALTH_CHECK_TIMEOUT_MS = "3000"
+HEALTH_CHECK_INTERVAL_SECONDS = "60"
+FAILURE_THRESHOLD = "2"
+REQUEST_TIMEOUT_MS = "15000"
+MAX_FAILOVER_ATTEMPTS = "1"
+DRAIN_TIMEOUT_SECONDS = "30"
+ALLOWED_ORIGINS = "https://codepulse-tracker.vercel.app"

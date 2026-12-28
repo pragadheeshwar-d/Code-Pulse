@@ -1,19 +1,14 @@
 import { createAuthClient } from 'better-auth/react';
-import { primaryDiscovery } from '../services/primaryDiscovery';
+import { twoFactorClient } from 'better-auth/client/plugins';
 
-const USE_PRIMARY_DISCOVERY =
-  !import.meta.env.VITE_API_GATEWAY_URL &&
-  (import.meta.env.VITE_ENABLE_PRIMARY_DISCOVERY === 'true' ||
-    Boolean(import.meta.env.VITE_API_CANDIDATES));
-
-// Use same-origin Vite proxy in development (port 5173 -> :5000) so cookies and OAuth redirects share origin
+// Use same-origin Vite proxy in development (port 5173 -> :5000) when VITE_API_BASE_URL is unset,
+// or the authoritative InstaBox backend origin in production.
 const getAuthBaseUrl = () => {
   const envUrl =
-    import.meta.env.VITE_API_GATEWAY_URL ||
-    import.meta.env.VITE_API_URL ||
-    import.meta.env.VITE_API_BASE_URL;
+    import.meta.env.VITE_API_BASE_URL ||
+    import.meta.env.VITE_API_URL;
   if (envUrl) {
-    const stripped = envUrl.replace(/\/api\/?$/, '').trim();
+    const stripped = envUrl.replace(/\/api\/?$/, '').replace(/\/+$/, '').trim();
     if (stripped) {
       return stripped;
     }
@@ -26,19 +21,10 @@ const getAuthBaseUrl = () => {
 
 export const authClient = createAuthClient({
   baseURL: getAuthBaseUrl(),
-  fetchOptions: USE_PRIMARY_DISCOVERY
-    ? {
-        customFetchImpl: async (input, init) => {
-          const primaryOrigin = await primaryDiscovery.discoverPrimary();
-          const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-          const parsed = new URL(rawUrl, primaryOrigin);
-          const targetUrl = `${primaryOrigin}${parsed.pathname}${parsed.search}`;
-          return fetch(targetUrl, { ...init, credentials: 'include' });
-        }
-      }
-    : {
-        credentials: 'include'
-      }
+  plugins: [twoFactorClient()],
+  fetchOptions: {
+    credentials: 'include'
+  }
 });
 
 export const signIn = authClient.signIn;

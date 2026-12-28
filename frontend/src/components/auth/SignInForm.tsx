@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Lock, Mail, Eye, EyeOff, AlertCircle, ArrowRight, RefreshCw, CheckCircle2 } from 'lucide-react';
-import { signIn, sendVerificationEmail } from '../../lib/auth-client';
+import { Lock, Mail, Eye, EyeOff, AlertCircle, ArrowRight, RefreshCw, CheckCircle2, ShieldCheck, KeyRound } from 'lucide-react';
+import { authClient, getSession, signIn, sendVerificationEmail } from '../../lib/auth-client';
 import { GoogleButton } from './GoogleButton';
 import { setAuthToken } from '../../services/api';
 import { UserProfile } from '../../types';
@@ -26,6 +26,11 @@ export const SignInForm: React.FC<SignInFormProps> = ({
   const [needsVerification, setNeedsVerification] = useState(false);
   const [resending, setResending] = useState(false);
   const [resendSent, setResendSent] = useState(false);
+
+  // Better Auth 2FA challenge state
+  const [twoFactorRequired, setTwoFactorRequired] = useState(false);
+  const [mfaCode, setMfaCode] = useState('');
+  const [useBackupCode, setUseBackupCode] = useState(false);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -71,6 +76,11 @@ export const SignInForm: React.FC<SignInFormProps> = ({
         throw new Error(errorMsg);
       }
 
+      if ((res?.data as any)?.twoFactorRedirect) {
+        setTwoFactorRequired(true);
+        return;
+      }
+
       if (res?.data?.token) {
         setAuthToken(res.data.token);
       }
@@ -80,6 +90,37 @@ export const SignInForm: React.FC<SignInFormProps> = ({
       }
     } catch (err: any) {
       setError(err?.message || 'Invalid email or password.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleTwoFactorSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!mfaCode.trim()) {
+      setError('Please enter your verification code.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const twoFactorApi = (authClient as any).twoFactor;
+      const res = useBackupCode
+        ? await twoFactorApi.verifyBackupCode({ code: mfaCode.trim(), trustDevice: false })
+        : await twoFactorApi.verifyTotp({ code: mfaCode.trim(), trustDevice: false });
+
+      if (res?.error) {
+        throw new Error(res.error.message || 'Invalid verification code.');
+      }
+
+      const sess = await getSession();
+      if (sess?.data?.user) {
+        onSuccess(sess.data.user as any);
+      } else {
+        onSuccess({ email: email.trim() } as any);
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Two-factor verification failed.');
     } finally {
       setLoading(false);
     }
@@ -105,6 +146,72 @@ export const SignInForm: React.FC<SignInFormProps> = ({
       setResending(false);
     }
   };
+
+  if (twoFactorRequired) {
+    return (
+      <div className="space-y-5">
+        <div className="text-center space-y-1">
+          <div className="w-10 h-10 rounded-xl bg-[var(--accent-muted)] border border-[var(--accent)]/30 flex items-center justify-center mx-auto">
+            <ShieldCheck className="w-5 h-5 text-[var(--accent)]" />
+          </div>
+          <h2 className="text-xl font-bold text-[var(--text)] tracking-tight font-sans">
+            Two-Factor Verification
+          </h2>
+          <p className="text-xs text-[var(--muted)]">
+            {useBackupCode
+              ? 'Enter one of your single-use recovery backup codes.'
+              : 'Enter the 6-digit code from your authenticator app.'}
+          </p>
+        </div>
+
+        {error && (
+          <div role="alert" className="flex items-start gap-2.5 p-3 rounded-xl bg-[var(--danger)]/10 border border-[var(--danger)]/25 text-[var(--danger)] text-xs">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        <form onSubmit={handleTwoFactorSubmit} className="space-y-3.5">
+          <div>
+            <label htmlFor="signin-mfa-code" className="block text-xs font-semibold text-[var(--text)] mb-1">
+              {useBackupCode ? 'Recovery Backup Code' : 'Authenticator Code'}
+            </label>
+            <div className="relative">
+              <KeyRound className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--muted)] pointer-events-none" />
+              <input
+                id="signin-mfa-code"
+                type="text"
+                autoComplete="one-time-code"
+                value={mfaCode}
+                onChange={(e) => setMfaCode(e.target.value)}
+                placeholder={useBackupCode ? 'Enter backup code' : '000000'}
+                required
+                className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-xl pl-10 pr-3.5 py-2.5 text-sm font-mono text-[var(--text)] min-h-[44px]"
+              />
+            </div>
+          </div>
+          <button
+            type="submit"
+            disabled={loading}
+            className="liquid-btn border-chase w-full py-2.5 px-4 bg-gradient-to-r from-[var(--accent)] to-[var(--neon-violet)] disabled:opacity-50 text-white rounded-xl text-xs font-bold min-h-[44px]"
+          >
+            {loading ? 'Verifying...' : 'Verify & Sign In'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setUseBackupCode(!useBackupCode);
+              setMfaCode('');
+              setError(null);
+            }}
+            className="w-full text-xs text-[var(--accent)] hover:underline"
+          >
+            {useBackupCode ? 'Use authenticator TOTP code instead' : 'Use a recovery backup code instead'}
+          </button>
+        </form>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">

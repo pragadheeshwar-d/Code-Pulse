@@ -1,0 +1,17 @@
+# 12 — Feature Completeness Matrix
+
+| Feature | Frontend | Backend | Database | Auth / RBAC | Tests | Runtime Status | Status |
+|---|---|---|---|---|---|---|---|
+| User Registration & Login | `SignInForm`, `SignUpForm`, `AuthModal` | Better Auth + `/api/auth/register`, `/login` | `"user"`, `"session"`, `users` | Public + `authLimiter` | `auth.system.test.ts`, `better_auth_postgres_init.test.ts` | Legacy `/login` skips `emailVerified` | **PARTIALLY IMPLEMENTED** |
+| Google OAuth | `GoogleButton`, `auth-client.ts` | Better Auth `socialProviders.google` | `"account"`, `"user"` | OAuth callback | Config/protocol tests | Live Google OAuth requires prod creds | **UNVERIFIED** |
+| Password Reset & Email Verify | `ForgotPasswordForm`, `ResetPasswordForm`, `VerifyEmailLanding` | Better Auth + Brevo | `"verification"` | Token-based | `auth.system.test.ts` | Real Brevo 401 in test env | **PARTIALLY IMPLEMENTED** |
+| Dashboard & Analytics | `DashboardPage`, `AnalyticsPage`, `ActivityPage` | `api.routes.ts`, `AnalyticsService` | `stat_snapshots`, `activity_records` | **Missing `requireAuth` on GETs (P0)** | `postgres.full_stack.test.ts` | `GET /api/stats` leaks `user_default` | **BROKEN** |
+| Platform Linking & Verification | `PlatformsPage`, `ConnectModal` | `PlatformService`, `VerificationService` | `platform_accounts`, `verification_challenges` | `requireAuth` + `verificationLimiter` | `verification.ownership.test.ts`, `gfg.verification.test.ts` | Working | **COMPLETE** |
+| Background Sync Engine | `DashboardPage` / `PlatformsPage` polling | `SyncJobService`, `SyncService` | `sync_jobs`, `sync_job_platforms` | `requireAuth` | `syncJob.test.ts`, `pg_sync_stale_and_rbac.test.ts` | Unhandled rejection on shutdown (P0) | **BROKEN** |
+| Goals Tracking | `GoalsPage`, `GoalsWidget`, `CreateGoalModal` | `GoalService`, `/api/goals` | `goals` | `POST`/`DELETE` `requireAuth`; `GET` missing `requireAuth` | `postgres.full_stack.test.ts` | `GET /api/goals` unauthenticated | **PARTIALLY IMPLEMENTED** |
+| Leaderboards | `LeaderboardPage`, `CampusLeaderboardPage` | `LeaderboardService`, `leaderboard.routes.ts` | `leaderboard_*` | Public/privacy-filtered; `/me` & `/friends` `requireAuth` | `leaderboard.test.ts` | Working (500 leaks `err.message`) | **COMPLETE** |
+| Public Profile & Card | `ProfilePage`, `CodePulseCardPage` | `GET /api/public/profile/:handle` | `users`, `user_settings` | Public (`is_public` check) | `settings.test.ts` | `ProfilePage.tsx` chunk warning | **COMPLETE** |
+| Settings (9 Sections) | `SettingsPage` | `settings.routes.ts` | `user_settings`, `user_education`, `user_social_links`, etc. | `requireAuth` | `settings.test.ts` | Working | **COMPLETE** |
+| Professor Portal | `professor/*` (8 pages) | `portal.routes.ts` (`/api/professor/*`) | `institutions`, `batches`, `assignments`, etc. | `requireRole('professor','admin','super_admin')` + inst scope | `portal_rbac.test.ts`, `pg_sync_stale_and_rbac.test.ts` | Working | **COMPLETE** |
+| Admin Portal | `admin/*` (2 pages) | `portal.routes.ts` (`/api/admin/*`) | `institutions`, `audit_logs` | `requireRole('super_admin')` | `portal_rbac.test.ts` | Working | **COMPLETE** |
+| Student Campus & Assignments | `CampusDashboardPage`, `StudentAssignmentsPage` | `portal.routes.ts` (`/api/enrollment/*`, `/assignments*`) | `join_requests`, `assignments` | `requireAuth` | `portal_rbac.test.ts` | Working | **COMPLETE** |

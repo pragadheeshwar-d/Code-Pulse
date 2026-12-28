@@ -1,0 +1,21 @@
+# 13 — Changed Files Register (Phase 1)
+
+## Modified / Created Application & Config Files
+- `.gitignore` (ignore `Server SSH.txt`, `*SSH*.txt`, `*.dump`, `*.dump.gpg`, `*.sql.gz`)
+- `backend/src/middleware/auth.middleware.ts` (removed `DEFAULT_USER_ID` fallback in `resolveAuth`)
+- `backend/src/middleware/error.middleware.ts` (added `sendSanitizedError`)
+- `backend/src/routes/api.routes.ts` (added `requireAuth` to 11 private `GET` routes, sanitized 500s)
+- `backend/src/routes/domain.routes.ts` (added `requireAuth` to 10 private `GET` routes, sanitized 500s)
+- `backend/src/routes/auth.routes.ts` (15–64 char password policy, `emailVerified` check on `/login`)
+- `backend/src/routes/portal.routes.ts`, `leaderboard.routes.ts`, `settings.routes.ts` (sanitized 500s)
+- `backend/src/auth/auth.ts` (skip `.env` load in tests, `15–64` char password policy, gate localhost origins behind `!isProduction`)
+- `backend/src/app.ts` (gate localhost CORS behind `!isProduction`, enable API Helmet CSP)
+- `backend/src/email/brevo.ts` (force mock mode in test environments)
+- `backend/src/db/adapter/postgres.adapter.ts` (added `isConnected()`)
+- `backend/src/services/syncJob.service.ts` (lifecycle state machine, tracked `activeJobPromises`, `drain()`, pool-connected guards)
+- `backend/src/server.ts` (await `syncJobService.drain(8000)` before `postgresAdapter.disconnect()`)
+- `backend/package.json`, `backend/package-lock.json` (`better-auth@^1.7.32`)
+- `frontend/package.json`, `frontend/package-lock.json` (`better-auth@^1.7.32`)
+- `frontend/src/components/auth/SignUpForm.tsx`, `ResetPasswordForm.tsx` (15–64 char password validation)
+- `scripts/audit-backend-writes.mjs` (cross-platform Node `fs` scan replacing `rg`)
+- `backend/vitest.config.ts`, `backend/tests/setup.ts`, `backend/tests/phase1_security_reliability.test.ts`, `backend/tests/single_backend_architecture.test.ts`, and 15 test files updated to 15+ char test registration passwords.

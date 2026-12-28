@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { PlatformService } from '../services/platform.service.js';
 import { SyncService } from '../services/sync.service.js';
-import { syncJobService } from '../services/syncJob.service.js';
+import { syncJobService, SyncAdmissionError } from '../services/syncJob.service.js';
 import { AnalyticsService } from '../services/analytics.service.js';
 import { GoalService } from '../services/goal.service.js';
 import { VerificationService } from '../verification/verification.service.js';
@@ -13,7 +13,9 @@ import { PlatformType } from '../types/index.js';
 import { isPostgresEnabled, withAuthoritativeTransaction } from '../db/postgres-fencing.js';
 import { postgresAdapter } from '../db/adapter/postgres.adapter.js';
 
-import { AuthenticatedRequest, resolveAuth, requireAuth, DEFAULT_USER_ID } from '../middleware/auth.middleware.js';
+import { AuthenticatedRequest, resolveAuth, requireAuth } from '../middleware/auth.middleware.js';
+import { sendSanitizedError } from '../middleware/error.middleware.js';
+import { layeredCache } from '../cache/layered-cache.js';
 
 const router = Router();
 const platformService = new PlatformService();
@@ -22,14 +24,20 @@ const analyticsService = new AnalyticsService();
 const goalService = new GoalService();
 const verificationService = new VerificationService();
 
-// Resolve active user (Bearer JWT if present, or user_default)
+// Resolve active user (Better Auth session or Bearer JWT); anonymous requests have req.userId === undefined
 router.use(resolveAuth);
-const getUserId = (req: Request): string => (req as AuthenticatedRequest).userId || DEFAULT_USER_ID;
+const getUserId = (req: Request): string => {
+  const userId = (req as AuthenticatedRequest).userId;
+  if (!userId) {
+    throw Object.assign(new Error('Authentication required'), { statusCode: 401 });
+  }
+  return userId;
+};
 
 /**
  * GET /api/profile
  */
-router.get('/profile', async (req: Request, res: Response, next) => {
+router.get('/profile', requireAuth, async (req: Request, res: Response, next) => {
   try {
     const userId = getUserId(req);
     const db = isPostgresEnabled() ? (null as any) : getDb();
@@ -47,9 +55,9 @@ router.get('/profile', async (req: Request, res: Response, next) => {
       : db.prepare('SELECT id, name, username, email, headline, role, created_at, updated_at FROM users WHERE id = ?').get(userId) as any;
     if (!user) {
       user = legacyUser;
-    } else if (legacyUser) {
-      user.username = legacyUser.username ?? null;
-      user.role = legacyUser.role ?? 'student';
+    } else {
+      user.username = legacyUser?.username ?? null;
+      user.role = legacyUser?.role ?? 'student';
     }
     let settings = isPostgresEnabled()
       ? (await postgresAdapter.query('SELECT * FROM user_settings WHERE user_id = $1', [userId])).rows[0]
@@ -247,6 +255,12 @@ router.patch('/profile', requireAuth, async (req: Request, res: Response) => {
     ? (await postgresAdapter.query('SELECT * FROM user_settings WHERE user_id = $1', [userId])).rows[0]
     : db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId);
 
+  await Promise.all([
+    layeredCache.bumpScopeVersion(`student:${userId}`),
+    layeredCache.bumpScopeVersion(`public_profile:${userId}`),
+    layeredCache.bumpScopeVersion('leaderboard:global')
+  ]).catch(() => {});
+
   res.json({ success: true, data: { user: updatedUser, settings: updatedSettings } });
 });
 
@@ -311,14 +325,21 @@ router.get('/public/profile/:handle', async (req: Request, res: Response) => {
     }
 
     try {
-      const appUsers = db
-        .prepare(`
-          SELECT id, name, username, email, headline, bio, location, website,
-                 profession, organization, industry, interests, image, avatar_url,
-                 is_public, created_at, updated_at
-          FROM users
-        `)
-        .all() as any[];
+      const appUsers = isPostgresEnabled()
+        ? (await postgresAdapter.query(`
+            SELECT id, name, username, email, headline, bio, location, website,
+                   profession, organization, industry, interests, image, avatar_url,
+                   is_public, created_at, updated_at
+            FROM users
+          `)).rows as any[]
+        : db
+            .prepare(`
+              SELECT id, name, username, email, headline, bio, location, website,
+                     profession, organization, industry, interests, image, avatar_url,
+                     is_public, created_at, updated_at
+              FROM users
+            `)
+            .all() as any[];
       for (const appUser of appUsers) {
         const existing = candidates.find((c) => c.id === appUser.id);
         if (existing) {
@@ -359,13 +380,19 @@ router.get('/public/profile/:handle', async (req: Request, res: Response) => {
     let showEducation = true;
 
     try {
-      const settings = db
-        .prepare(`
-          SELECT is_public, show_coding_stats, show_activity_history,
-                 show_social_links, show_professional_info, show_education
-          FROM user_settings WHERE user_id = ?
-        `)
-        .get(matched.id) as any;
+      const settings = isPostgresEnabled()
+        ? (await postgresAdapter.query(`
+            SELECT is_public, show_coding_stats, show_activity_history,
+                   show_social_links, show_professional_info, show_education
+            FROM user_settings WHERE user_id = $1
+          `, [matched.id])).rows[0] as any
+        : db
+            .prepare(`
+              SELECT is_public, show_coding_stats, show_activity_history,
+                     show_social_links, show_professional_info, show_education
+              FROM user_settings WHERE user_id = ?
+            `)
+            .get(matched.id) as any;
       if (settings) {
         if (settings.is_public === 0) isPublic = false;
         showCodingStats = settings.show_coding_stats !== 0;
@@ -384,7 +411,8 @@ router.get('/public/profile/:handle', async (req: Request, res: Response) => {
     const period = (req.query.period as string) || '30d';
     const platformFilter = req.query.platform as string | undefined;
 
-    const platforms = showCodingStats ? await platformService.getPlatformAccountsWithStats(matched.id) : [];
+    const rawPlatforms = showCodingStats ? await platformService.getPlatformAccountsWithStats(matched.id) : [];
+    const platforms = rawPlatforms.filter((p) => p.connected && p.is_verified);
     const overview = showCodingStats
       ? await analyticsService.getDashboardOverview(matched.id)
       : { total_solved: 0, easy_solved: 0, medium_solved: 0, hard_solved: 0, current_streak: 0, longest_streak: 0, active_days: 0, platforms_connected: 0 };
@@ -403,10 +431,14 @@ router.get('/public/profile/:handle', async (req: Request, res: Response) => {
     }
 
     const education = showEducation
-      ? db.prepare('SELECT id, education_level, degree, field_of_study, institution, graduation_year FROM user_education WHERE user_id = ?').all(matched.id)
+      ? (isPostgresEnabled()
+          ? (await postgresAdapter.query('SELECT id, education_level, degree, field_of_study, institution, graduation_year FROM user_education WHERE user_id = $1', [matched.id])).rows
+          : db.prepare('SELECT id, education_level, degree, field_of_study, institution, graduation_year FROM user_education WHERE user_id = ?').all(matched.id))
       : [];
     const socialLinks = showSocialLinks
-      ? db.prepare('SELECT id, platform, label, url FROM user_social_links WHERE user_id = ? ORDER BY display_order ASC').all(matched.id)
+      ? (isPostgresEnabled()
+          ? (await postgresAdapter.query('SELECT id, platform, label, url FROM user_social_links WHERE user_id = $1 ORDER BY display_order ASC', [matched.id])).rows
+          : db.prepare('SELECT id, platform, label, url FROM user_social_links WHERE user_id = ? ORDER BY display_order ASC').all(matched.id))
       : [];
 
     res.json({
@@ -454,20 +486,20 @@ router.get('/public/profile/:handle', async (req: Request, res: Response) => {
       }
     });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendSanitizedError(res, req, err, 500);
   }
 });
 
 /**
  * GET /api/platforms
  */
-router.get('/platforms', async (req: Request, res: Response) => {
+router.get('/platforms', requireAuth, async (req: Request, res: Response) => {
   try {
     const userId = getUserId(req);
     const platforms = await platformService.getPlatformAccountsWithStats(userId);
     res.json({ success: true, data: platforms });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendSanitizedError(res, req, err, 500);
   }
 });
 
@@ -488,6 +520,31 @@ router.post('/platforms/connect', requireAuth, async (req: Request, res: Respons
     };
     const validated = ConnectSchema.parse(body);
     const result = await platformService.connectPlatform(userId, validated.platform, validated.username);
+    await Promise.all([
+      layeredCache.bumpScopeVersion(`student:${userId}`),
+      layeredCache.bumpScopeVersion(`public_profile:${userId}`),
+      layeredCache.bumpScopeVersion('leaderboard:global'),
+    ]);
+    res.json({ success: true, data: result });
+  } catch (err: any) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+/**
+ * POST /api/platforms/link
+ * Links a platform immediately as Unverified (Option B) and fetches personal dashboard stats.
+ */
+router.post('/platforms/link', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const userId = getUserId(req);
+    const body = {
+      platform: req.body.platform,
+      username: req.body.username || req.body.url || req.body.profileUrl || req.body.profile_url
+    };
+    const validated = ConnectSchema.parse(body);
+    const result = await platformService.linkUnverifiedPlatform(userId, validated.platform, validated.username);
+    await layeredCache.bumpScopeVersion(`student:${userId}`);
     res.json({ success: true, data: result });
   } catch (err: any) {
     res.status(400).json({ success: false, error: err.message });
@@ -535,6 +592,11 @@ const handleConfirmVerification = async (req: Request, res: Response) => {
       res.status(400).json({ success: false, error: result.message, data: result });
       return;
     }
+    await Promise.all([
+      layeredCache.bumpScopeVersion(`student:${userId}`),
+      layeredCache.bumpScopeVersion(`public_profile:${userId}`),
+      layeredCache.bumpScopeVersion('leaderboard:global'),
+    ]);
     res.json({ success: true, data: result });
   } catch (err: any) {
     res.status(400).json({ success: false, error: err.message });
@@ -667,6 +729,11 @@ router.delete('/platforms/atcoder/disconnect', requireAuth, async (req: Request,
   try {
     const userId = getUserId(req);
     const removed = await platformService.disconnectPlatform(userId, 'atcoder');
+    await Promise.all([
+      layeredCache.bumpScopeVersion(`student:${userId}`),
+      layeredCache.bumpScopeVersion(`public_profile:${userId}`),
+      layeredCache.bumpScopeVersion('leaderboard:global'),
+    ]);
     res.json({ success: true, data: { removed, message: 'Disconnected atcoder successfully' } });
   } catch (err: any) {
     res.status(400).json({ success: false, error: err.message || 'Failed to disconnect AtCoder' });
@@ -681,9 +748,27 @@ router.delete('/platforms/:platform', requireAuth, async (req: Request, res: Res
     const userId = getUserId(req);
     const platform = req.params.platform as PlatformType;
     const removed = await platformService.disconnectPlatform(userId, platform);
+    await Promise.all([
+      layeredCache.bumpScopeVersion(`student:${userId}`),
+      layeredCache.bumpScopeVersion(`public_profile:${userId}`),
+      layeredCache.bumpScopeVersion('leaderboard:global'),
+    ]);
     res.json({ success: true, data: { removed } });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendSanitizedError(res, req, err, 500);
+  }
+});
+
+/**
+ * GET /api/sync/eligibility
+ */
+router.get('/sync/eligibility', requireAuth, async (req: Request, res: Response) => {
+  try {
+    res.setHeader('Cache-Control', 'private, no-store');
+    const eligibility = await syncJobService.getSyncEligibility(getUserId(req));
+    res.json({ success: true, data: eligibility });
+  } catch (err: any) {
+    sendSanitizedError(res, req, err, 500);
   }
 });
 
@@ -692,14 +777,34 @@ router.delete('/platforms/:platform', requireAuth, async (req: Request, res: Res
  */
 router.post('/sync', requireAuth, async (req: Request, res: Response) => {
   try {
-    const job = await syncJobService.enqueueSyncJob(getUserId(req));
+    const userId = getUserId(req);
+    const job = await syncJobService.enqueueSyncJob(userId, {
+      requestType: 'regular',
+      strictPlatformCheck: true
+    });
     res.status(202).json({
       success: true,
-      message: 'Sync started',
+      message: job.alreadyActive ? 'Sync already in progress' : 'Sync started',
       jobId: job.jobId,
-      status: job.status
+      status: job.status,
+      alreadyActive: job.alreadyActive,
+      platforms: job.platforms
     });
   } catch (err: any) {
+    if (err instanceof SyncAdmissionError) {
+      if (err.retryAfterSeconds && err.retryAfterSeconds > 0) {
+        res.setHeader('Retry-After', String(err.retryAfterSeconds));
+      }
+      const eligibility = err.eligibility ?? (await syncJobService.getSyncEligibility(getUserId(req)).catch(() => undefined));
+      res.status(err.httpStatus).json({
+        success: false,
+        code: err.code,
+        error: err.message,
+        retryAfterSeconds: err.retryAfterSeconds ?? 0,
+        eligibility
+      });
+      return;
+    }
     const status = err?.message === 'STANDBY_READ_ONLY' || err?.message === 'WRITE_AUTHORITY_UNAVAILABLE' ? 503 : 500;
     res.status(status).json({ success: false, error: err.message });
   }
@@ -717,7 +822,7 @@ router.get('/sync/:jobId', requireAuth, async (req: Request, res: Response) => {
     }
     res.json({ success: true, job });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendSanitizedError(res, req, err, 500);
   }
 });
 
@@ -726,90 +831,193 @@ router.get('/sync/:jobId', requireAuth, async (req: Request, res: Response) => {
  */
 router.post('/sync/:platform', requireAuth, async (req: Request, res: Response) => {
   try {
-    const platform = req.params.platform as PlatformType;
-    const result = await syncService.syncPlatform(getUserId(req), platform);
-    if (!result.success) {
-      res.status(400).json({ success: false, error: result.error });
+    const userId = getUserId(req);
+    const platform = String(req.params.platform).toLowerCase() as PlatformType;
+    const job = await syncJobService.enqueueSyncJob(userId, {
+      requestType: 'regular',
+      platform,
+      strictPlatformCheck: true
+    });
+    res.status(202).json({
+      success: true,
+      message: job.alreadyActive ? 'Sync already in progress' : 'Sync started',
+      jobId: job.jobId,
+      status: job.status,
+      alreadyActive: job.alreadyActive,
+      platforms: job.platforms
+    });
+  } catch (err: any) {
+    if (err instanceof SyncAdmissionError) {
+      if (err.retryAfterSeconds && err.retryAfterSeconds > 0) {
+        res.setHeader('Retry-After', String(err.retryAfterSeconds));
+      }
+      res.status(err.httpStatus).json({
+        success: false,
+        code: err.code,
+        error: err.message,
+        retryAfterSeconds: err.retryAfterSeconds ?? 0
+      });
       return;
     }
-    res.json({ success: true, data: result });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendSanitizedError(res, req, err, 500);
   }
 });
 
 /**
  * GET /api/stats
  */
-router.get('/stats', async (req: Request, res: Response) => {
+/**
+ * GET /api/dashboard/summary
+ * Consolidated student dashboard endpoint backed by L2a/L2b layered cache.
+ */
+router.get('/dashboard/summary', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const userId = getUserId(req);
+    const period = (req.query.period as string) || '30d';
+    const activityPlatform = (req.query.platform as string) || 'all';
+    res.setHeader('Cache-Control', 'private, no-store');
+
+    const { data, cacheHit, cachedAt } = await layeredCache.readThrough({
+      resource: 'student_dashboard',
+      scope: 'student',
+      scopeId: userId,
+      params: `${period}:${activityPlatform}`,
+      loader: async () => {
+        const [
+          userRes,
+          settingsRes,
+          platforms,
+          overview,
+          chartHistory,
+          activity,
+          goals,
+          recentProblems,
+          difficulty,
+          topics,
+          insights,
+          contests
+        ] = await Promise.all([
+          isPostgresEnabled()
+            ? postgresAdapter.query(
+                'SELECT id, name, username, email, headline, image, role, is_public, created_at, updated_at FROM users WHERE id = $1',
+                [userId]
+              ).then((r) => r.rows[0] || null)
+            : Promise.resolve(
+                getDb().prepare('SELECT id, name, username, email, headline, image, role, is_public, created_at, updated_at FROM users WHERE id = ?').get(userId) || null
+              ),
+          isPostgresEnabled()
+            ? postgresAdapter.query('SELECT * FROM user_settings WHERE user_id = $1', [userId]).then((r) => r.rows[0] || null)
+            : Promise.resolve(getDb().prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId) || null),
+          platformService.getPlatformAccountsWithStats(userId),
+          analyticsService.getDashboardOverview(userId),
+          analyticsService.getProblemsSolvedHistory(userId, period),
+          analyticsService.getCodingActivity(userId, activityPlatform === 'all' ? undefined : activityPlatform),
+          goalService.getGoals(userId),
+          analyticsService.getRecentActivity(userId, 50),
+          analyticsService.getDifficultyDistribution(userId),
+          analyticsService.getTopicDistribution(userId),
+          analyticsService.getSmartInsights(userId),
+          analyticsService.getContests(userId)
+        ]);
+
+        return {
+          profile: { user: userRes, settings: settingsRes },
+          codingSummary: overview,
+          platformSummaries: platforms,
+          chartHistory,
+          activity,
+          recentActivity: recentProblems,
+          goalsSummary: { total: goals.length, items: goals },
+          analytics: { difficulty, topics, insights },
+          contests,
+          syncStatus: {
+            last_synced_at: overview.last_synced_at || null
+          },
+          freshness: {
+            cachedAt: new Date().toISOString(),
+            source: 'postgresql-snapshot'
+          }
+        };
+      }
+    });
+
+    res.setHeader('X-Cache', cacheHit === 'miss' ? 'MISS' : `HIT-${cacheHit.toUpperCase()}`);
+    res.json({ success: true, data: { ...data, freshness: { ...data.freshness, cacheHit, servedAt: cachedAt } } });
+  } catch (err: any) {
+    sendSanitizedError(res, req, err, 500);
+  }
+});
+
+router.get('/stats', requireAuth, async (req: Request, res: Response) => {
   try {
     const overview = await analyticsService.getDashboardOverview(getUserId(req));
     res.json({ success: true, data: overview });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendSanitizedError(res, req, err, 500);
   }
 });
 
 /**
  * GET /api/stats/history
  */
-router.get('/stats/history', async (req: Request, res: Response) => {
+router.get('/stats/history', requireAuth, async (req: Request, res: Response) => {
   try {
     const period = (req.query.period as string) || '30d';
     const history = await analyticsService.getProblemsSolvedHistory(getUserId(req), period);
     res.json({ success: true, data: history });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendSanitizedError(res, req, err, 500);
   }
 });
 
 /**
  * GET /api/problems
  */
-router.get('/problems', async (req: Request, res: Response) => {
+router.get('/problems', requireAuth, async (req: Request, res: Response) => {
   try {
-    const limit = parseInt(req.query.limit as string, 10) || 50;
+    const parsedLimit = parseInt(req.query.limit as string, 10);
+    const limit = Number.isFinite(parsedLimit) ? Math.min(200, Math.max(1, parsedLimit)) : 50;
     const problems = await analyticsService.getRecentActivity(getUserId(req), limit);
     res.json({ success: true, data: problems });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendSanitizedError(res, req, err, 500);
   }
 });
 
 /**
  * GET /api/problems/atcoder-categories
  */
-router.get('/problems/atcoder-categories', async (req: Request, res: Response) => {
+router.get('/problems/atcoder-categories', requireAuth, async (req: Request, res: Response) => {
   try {
     const data = await analyticsService.getAtCoderIndexCounts(getUserId(req));
     res.json({ success: true, data });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendSanitizedError(res, req, err, 500);
   }
 });
 
 /**
  * GET /api/activity
  */
-router.get('/activity', async (req: Request, res: Response) => {
+router.get('/activity', requireAuth, async (req: Request, res: Response) => {
   try {
     const platform = req.query.platform as string | undefined;
     const activity = await analyticsService.getCodingActivity(getUserId(req), platform);
     res.json({ success: true, data: activity });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendSanitizedError(res, req, err, 500);
   }
 });
 
 /**
  * GET /api/goals
  */
-router.get('/goals', async (req: Request, res: Response) => {
+router.get('/goals', requireAuth, async (req: Request, res: Response) => {
   try {
     const goals = await goalService.getGoals(getUserId(req));
     res.json({ success: true, data: goals });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendSanitizedError(res, req, err, 500);
   }
 });
 
@@ -829,6 +1037,7 @@ router.post('/goals', requireAuth, async (req: Request, res: Response) => {
   try {
     const validated = GoalSchema.parse(req.body);
     const created = await goalService.createGoal(getUserId(req), validated);
+    await layeredCache.bumpScopeVersion(`student:${getUserId(req)}`);
     res.json({ success: true, data: created });
   } catch (err: any) {
     res.status(400).json({ success: false, error: err.message });
@@ -841,28 +1050,29 @@ router.post('/goals', requireAuth, async (req: Request, res: Response) => {
 router.delete('/goals/:id', requireAuth, async (req: Request, res: Response) => {
   try {
     const deleted = await goalService.deleteGoal(getUserId(req), req.params.id);
+    await layeredCache.bumpScopeVersion(`student:${getUserId(req)}`);
     res.json({ success: true, data: { deleted } });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendSanitizedError(res, req, err, 500);
   }
 });
 
 /**
  * GET /api/contests
  */
-router.get('/contests', async (req: Request, res: Response) => {
+router.get('/contests', requireAuth, async (req: Request, res: Response) => {
   try {
     const contests = await analyticsService.getContests(getUserId(req));
     res.json({ success: true, data: contests });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendSanitizedError(res, req, err, 500);
   }
 });
 
 /**
  * GET /api/analytics
  */
-router.get('/analytics', async (req: Request, res: Response) => {
+router.get('/analytics', requireAuth, async (req: Request, res: Response) => {
   try {
     const difficulty = await analyticsService.getDifficultyDistribution(getUserId(req));
     const topics = await analyticsService.getTopicDistribution(getUserId(req));
@@ -877,14 +1087,14 @@ router.get('/analytics', async (req: Request, res: Response) => {
       }
     });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendSanitizedError(res, req, err, 500);
   }
 });
 
 /**
  * GET /api/sync-logs
  */
-router.get('/sync-logs', async (req: Request, res: Response) => {
+router.get('/sync-logs', requireAuth, async (req: Request, res: Response) => {
   try {
     const userId = getUserId(req);
     const logs = isPostgresEnabled()
@@ -897,7 +1107,7 @@ router.get('/sync-logs', async (req: Request, res: Response) => {
         `).all(userId);
     res.json({ success: true, data: logs });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendSanitizedError(res, req, err, 500);
   }
 });
 

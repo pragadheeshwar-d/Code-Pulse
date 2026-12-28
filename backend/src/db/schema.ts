@@ -14,6 +14,7 @@ export function initializeDatabase() {
       password_hash TEXT,
       headline TEXT,
       image TEXT,
+      role TEXT NOT NULL DEFAULT 'student',
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -745,6 +746,12 @@ export function initializeDatabase() {
     CREATE INDEX IF NOT EXISTS idx_email_change_user ON email_change_requests(user_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_email_change_token ON email_change_requests(token_hash);
   `);
+
+  // Ensure users.role column exists on existing SQLite databases
+  const usersInfo = db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;
+  if (!usersInfo.some((c) => c.name === 'role')) {
+    db.exec(`ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'student';`);
+  }
 
   // Ensure default user profile exists
   const user = db.prepare('SELECT id FROM users LIMIT 1').get();

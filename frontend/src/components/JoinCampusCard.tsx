@@ -66,10 +66,15 @@ export const JoinCampusCard: React.FC<JoinCampusCardProps> = ({ onMembershipChan
         academic_year: form.academic_year,
         section: form.section || undefined
       });
+      const instName =
+        res.institution?.name ||
+        validatedInst?.name ||
+        statusData?.verified_email_match?.institution?.name ||
+        'the institution';
       setSuccessMsg(
         res.enrolled
-          ? `Successfully enrolled in ${res.institution.name}! Refreshing campus workspace...`
-          : `Enrollment request submitted to ${res.institution.name} (awaiting approval).`
+          ? `Successfully enrolled in ${instName}! Refreshing campus workspace...`
+          : `Enrollment request submitted to ${instName} (awaiting approval).`
       );
       setValidatedInst(null);
       setJoinCode('');

@@ -23,8 +23,12 @@ export const ResetPasswordForm: React.FC<ResetPasswordFormProps> = ({ token, onS
       setError('Password is required');
       return;
     }
-    if (newPassword.length < 6) {
-      setError('Password must be at least 6 characters');
+    if (newPassword.length < 15) {
+      setError('Password must be at least 15 characters');
+      return;
+    }
+    if (newPassword.length > 64) {
+      setError('Password must be at most 64 characters');
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -106,7 +110,7 @@ export const ResetPasswordForm: React.FC<ResetPasswordFormProps> = ({ token, onS
             <label className="block text-xs font-semibold text-[var(--text)]">
               New Password
             </label>
-            <span className="text-[10px] text-[var(--muted)] font-mono">Min. 6 characters</span>
+            <span className="text-[10px] text-[var(--muted)] font-mono">15–64 characters</span>
           </div>
           <div className="relative">
             <Lock className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--muted)] pointer-events-none" />
@@ -151,8 +155,8 @@ export const ResetPasswordForm: React.FC<ResetPasswordFormProps> = ({ token, onS
         {/* Requirements Checklist */}
         <div className="p-3 bg-[var(--bg)] border border-[var(--border)] rounded-xl text-[11px] space-y-1.5 text-[var(--muted)]">
           <div className="flex items-center gap-2">
-            <span className={`w-1.5 h-1.5 rounded-full ${newPassword.length >= 6 ? 'bg-[var(--accent)]' : 'bg-[var(--muted)]'}`} />
-            <span className={newPassword.length >= 6 ? 'text-[var(--text)]' : ''}>At least 6 characters</span>
+            <span className={`w-1.5 h-1.5 rounded-full ${newPassword.length >= 15 && newPassword.length <= 64 ? 'bg-[var(--accent)]' : 'bg-[var(--muted)]'}`} />
+            <span className={newPassword.length >= 15 && newPassword.length <= 64 ? 'text-[var(--text)]' : ''}>15–64 characters</span>
           </div>
           <div className="flex items-center gap-2">
             <span className={`w-1.5 h-1.5 rounded-full ${newPassword && newPassword === confirmPassword ? 'bg-[var(--accent)]' : 'bg-[var(--muted)]'}`} />

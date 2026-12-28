@@ -28,110 +28,274 @@ import {
   SecurityInfoResponse
 } from '../types';
 
-const rawApiBase =
-  import.meta.env.VITE_API_GATEWAY_URL ||
-  import.meta.env.VITE_API_URL ||
-  import.meta.env.VITE_API_BASE_URL ||
-  '/api';
-const API_BASE = rawApiBase.replace(/\/+$/, '');
+function resolveApiBase(): string {
+  const raw = (
+    import.meta.env.VITE_API_BASE_URL ||
+    import.meta.env.VITE_API_URL ||
+    ''
+  )
+    .trim()
+    .replace(/\/+$/, '');
+
+  if (!raw) return '/api';
+  if (raw === '/api' || raw.endsWith('/api')) return raw;
+  return `${raw}/api`;
+}
+
+const API_BASE = resolveApiBase();
+const REQUEST_TIMEOUT_MS = 25000;
 const TOKEN_KEY = 'codepulse_session_token';
 const LEGACY_TOKEN_KEY = 'codepulse_token';
+
+const inflightGets = new Map<string, Promise<unknown>>();
+const shortGetCache = new Map<string, { expiresAt: number; data: unknown }>();
+const SHORT_GET_CACHE_TTL_MS = 4000;
+const MAX_CACHE_ENTRIES = 100;
+let cacheEpoch = 0;
+
+export function clearApiCache(): void {
+  cacheEpoch++;
+  inflightGets.clear();
+  shortGetCache.clear();
+  void clearAllBrowserCaches();
+}
 
 export function getAuthToken(): string | null {
   return sessionStorage.getItem(TOKEN_KEY);
 }
 
 export function setAuthToken(token: string): void {
+  clearApiCache();
   sessionStorage.setItem(TOKEN_KEY, token);
   localStorage.removeItem(LEGACY_TOKEN_KEY);
 }
 
 export function removeAuthToken(): void {
+  clearApiCache();
   sessionStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(LEGACY_TOKEN_KEY);
 }
 
 import { authClient } from '../lib/auth-client';
-import { primaryDiscovery, isIdempotentMethod } from './primaryDiscovery';
+import { clearAllBrowserCaches } from '../utils/browserCache';
 
-const USE_PRIMARY_DISCOVERY =
-  !import.meta.env.VITE_API_GATEWAY_URL &&
-  (import.meta.env.VITE_ENABLE_PRIMARY_DISCOVERY === 'true' ||
-    Boolean(import.meta.env.VITE_API_CANDIDATES));
-
-async function resolveApiBase(): Promise<string> {
-  if (!USE_PRIMARY_DISCOVERY) return API_BASE;
-  const primaryOrigin = await primaryDiscovery.discoverPrimary();
-  return `${primaryOrigin}/api`;
-}
-
-async function request<T>(endpoint: string, options: RequestInit = {}, allowRetry = true): Promise<T> {
+async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  const method = (options.method || 'GET').toUpperCase();
   const token = getAuthToken();
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    ...((options.headers as Record<string, string>) || {})
+  const cacheScope = token ? token.slice(-12) : 'cookie-or-anon';
+  const cacheKey = `${cacheScope}:${endpoint}`;
+
+  if (method !== 'GET') {
+    clearApiCache();
+  } else if (!options.signal) {
+    const cached = shortGetCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data as T;
+    }
+    const existingInflight = inflightGets.get(cacheKey);
+    if (existingInflight) {
+      return existingInflight as Promise<T>;
+    }
+  }
+
+  const requestEpoch = cacheEpoch;
+  const execute = async (): Promise<T> => {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...((options.headers as Record<string, string>) || {})
+    };
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    if (options.signal) {
+      if (options.signal.aborted) {
+        controller.abort();
+      } else {
+        options.signal.addEventListener('abort', () => controller.abort(), { once: true });
+      }
+    }
+
+    let res: Response;
+    const isSafeGet = method === 'GET' || method === 'HEAD';
+    let attempt = 0;
+    while (true) {
+      try {
+        res = await fetch(`${API_BASE}${endpoint}`, {
+          ...options,
+          credentials: 'include',
+          headers,
+          signal: controller.signal
+        });
+        if (isSafeGet && (res.status === 502 || res.status === 503 || res.status === 504) && attempt < 1 && !options.signal) {
+          attempt++;
+          const retryAfterSec = Number(res.headers.get('Retry-After'));
+          const waitMs = Number.isFinite(retryAfterSec) && retryAfterSec > 0
+            ? Math.min(retryAfterSec * 1000, 3000)
+            : Math.round(350 + Math.random() * 250);
+          await new Promise((r) => setTimeout(r, waitMs));
+          continue;
+        }
+        break;
+      } catch (err: any) {
+        if (isSafeGet && err?.name !== 'AbortError' && attempt < 1 && !options.signal) {
+          attempt++;
+          await new Promise((r) => setTimeout(r, Math.round(350 + Math.random() * 250)));
+          continue;
+        }
+        clearTimeout(timeoutId);
+        if (err?.name === 'AbortError') {
+          throw new Error('Request timed out while waiting for the CodePulse backend. Please try again.');
+        }
+        throw new Error('Unable to reach the CodePulse backend server. Please verify the backend is running and accessible.');
+      }
+    }
+    clearTimeout(timeoutId);
+
+    if (res.status === 204) {
+      return {} as T;
+    }
+
+    const rawText = await res.text().catch(() => '');
+    let json: any = null;
+    if (rawText) {
+      try {
+        json = JSON.parse(rawText);
+      } catch {
+        json = null;
+      }
+    }
+
+    if (!res.ok || (json && json.success === false)) {
+      let errMsg = json?.error || json?.message || '';
+      if (!errMsg) {
+        if (res.status === 502 || res.status === 503 || res.status === 504) {
+          errMsg = 'CodePulse backend is temporarily unavailable. Please try again in a moment.';
+        } else if (rawText.includes('Internal Server Error')) {
+          errMsg = 'Server encountered an issue connecting to this platform profile. Please verify the handle and ensure profile is public.';
+        } else {
+          errMsg = rawText.trim() || `Request failed with status ${res.status}`;
+        }
+      }
+      if (errMsg.toLowerCase().includes('invalid username') || errMsg.toLowerCase().includes('not found')) {
+        errMsg = `${errMsg}. Please ensure the handle is spelled correctly and public on the platform.`;
+      }
+      throw new Error(errMsg);
+    }
+
+    const result = json !== null ? (json.data !== undefined ? json.data : json) : (rawText as unknown as T);
+    if (method === 'GET' && !options.signal && requestEpoch === cacheEpoch) {
+      if (shortGetCache.size >= MAX_CACHE_ENTRIES) {
+        const oldestKey = shortGetCache.keys().next().value;
+        if (oldestKey) shortGetCache.delete(oldestKey);
+      }
+      shortGetCache.set(cacheKey, { expiresAt: Date.now() + SHORT_GET_CACHE_TTL_MS, data: result });
+    }
+    return result;
   };
 
-  const base = await resolveApiBase();
-  let res: Response;
-  try {
-    res = await fetch(`${base}${endpoint}`, {
-      ...options,
-      credentials: 'include',
-      headers
+  if (method === 'GET' && !options.signal) {
+    const promise = execute().finally(() => {
+      inflightGets.delete(cacheKey);
     });
-  } catch (err) {
-    if (USE_PRIMARY_DISCOVERY) {
-      primaryDiscovery.invalidate();
-      if (allowRetry && isIdempotentMethod(options.method)) {
-        return request<T>(endpoint, options, false);
-      }
+    inflightGets.set(cacheKey, promise);
+    return promise;
+  }
+
+  return execute();
+}
+
+export interface SyncEligibility {
+  eligible: boolean;
+  reason:
+    | 'ELIGIBLE'
+    | 'COOLDOWN_ACTIVE'
+    | 'DAILY_QUOTA_EXHAUSTED'
+    | 'SYNC_ALREADY_RUNNING'
+    | 'NO_VERIFIED_PLATFORMS'
+    | 'QUEUE_CAPACITY_REACHED'
+    | 'ACCOUNT_RESTRICTED'
+    | 'SERVICE_UNAVAILABLE';
+  lastAcceptedSyncAt: string | null;
+  lastSuccessfulSyncAt: string | null;
+  nextEligibleAt: string | null;
+  remainingDailyQuota: number;
+  dailyQuotaLimit: number;
+  cooldownSeconds: number;
+  activeJobId: string | null;
+  connectedPlatforms: PlatformType[];
+  retryAfterSeconds: number;
+}
+
+export interface SyncJobStatusResponse {
+  id: string;
+  status: 'queued' | 'running' | 'completed' | 'partially_completed' | 'failed';
+  requestType?: 'regular' | 'initial';
+  requestedAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
+  attempts: number;
+  errorMessage: string | null;
+  platforms: Record<string, string>;
+  platformErrors?: Record<string, string | null>;
+}
+
+async function pollSyncJobToCompletion(
+  jobId: string,
+  onProgress?: (job: SyncJobStatusResponse) => void,
+  signal?: AbortSignal
+): Promise<SyncJobStatusResponse> {
+  let delayMs = 1500;
+  let lastSnapshot = '';
+  const maxPolls = 45;
+  for (let i = 0; i < maxPolls; i++) {
+    if (signal?.aborted) {
+      throw new Error('Sync polling cancelled');
     }
-    throw err;
-  }
-
-  if (res.status === 503 && USE_PRIMARY_DISCOVERY) {
-    primaryDiscovery.invalidate();
-    if (allowRetry && isIdempotentMethod(options.method)) {
-      return request<T>(endpoint, options, false);
+    await new Promise((r) => setTimeout(r, delayMs));
+    if (typeof document !== 'undefined' && document.hidden) {
+      delayMs = Math.min(8000, delayMs + 1500);
+      continue;
+    }
+    const jobRes = await request<{ job?: SyncJobStatusResponse } & Partial<SyncJobStatusResponse>>(
+      `/sync/${encodeURIComponent(jobId)}`,
+      { signal }
+    );
+    const job = (jobRes.job || jobRes) as SyncJobStatusResponse;
+    onProgress?.(job);
+    if (job.status === 'completed' || job.status === 'partially_completed' || job.status === 'failed') {
+      return job;
+    }
+    const snap = `${job.status}:${JSON.stringify(job.platforms || {})}`;
+    if (snap === lastSnapshot) {
+      delayMs = Math.min(6000, Math.round(delayMs * 1.5));
+    } else {
+      delayMs = 1500;
+      lastSnapshot = snap;
     }
   }
+  throw new Error('Sync job timed out while polling for completion.');
+}
 
-  if (res.status === 204) {
-    return {} as T;
-  }
 
-  const rawText = await res.text().catch(() => '');
-  let json: any = null;
-  if (rawText) {
-    try {
-      json = JSON.parse(rawText);
-    } catch {
-      json = null;
-    }
-  }
+export interface OnboardingState {
+  current_step: string;
+  completed_steps: string[];
+  skipped_institution: boolean;
+  is_completed: boolean;
+  completed_at?: string | null;
+}
 
-  if (!res.ok || (json && json.success === false)) {
-    let errMsg = json?.error || json?.message || '';
-    if (!errMsg) {
-      if (rawText.includes('Internal Server Error')) {
-        errMsg = 'Server encountered an issue connecting to this platform profile. Please verify the handle and ensure profile is public.';
-      } else {
-        errMsg = rawText.trim() || `Request failed with status ${res.status}`;
-      }
-    }
-    if (errMsg.toLowerCase().includes('invalid username') || errMsg.toLowerCase().includes('not found')) {
-      errMsg = `${errMsg}. Please ensure the handle is spelled correctly and public on the platform.`;
-    }
-    throw new Error(errMsg);
-  }
-
-  if (json !== null) {
-    return json.data !== undefined ? json.data : json;
-  }
-
-  return rawText as unknown as T;
+export interface NotificationItem {
+  id: string;
+  user_id: string;
+  category: string;
+  title: string;
+  message: string;
+  link?: string | null;
+  is_read: boolean;
+  created_at: string;
+  read_at?: string | null;
 }
 
 export const api = {
@@ -192,6 +356,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ platform, username })
     }),
+  linkPlatform: (platform: PlatformType, username: string) =>
+    request<{ account: any; syncResult: any }>('/platforms/link', {
+      method: 'POST',
+      body: JSON.stringify({ platform, username })
+    }),
   disconnectPlatform: (platform: PlatformType) =>
     request<{ removed: boolean }>(`/platforms/${platform}`, {
       method: 'DELETE'
@@ -221,43 +390,51 @@ export const api = {
       body: JSON.stringify({ platform })
     }),
 
-  syncAll: async (): Promise<Record<PlatformType, { success: boolean; error?: string }>> => {
-    const startRes = await request<{ jobId?: string; status?: string } & Record<string, any>>('/sync', { method: 'POST' });
+  getSyncEligibility: () => request<SyncEligibility>('/sync/eligibility'),
+  getSyncJobStatus: (jobId: string) =>
+    request<{ job?: SyncJobStatusResponse } & Partial<SyncJobStatusResponse>>(`/sync/${encodeURIComponent(jobId)}`).then(
+      (res) => (res.job || res) as SyncJobStatusResponse
+    ),
+  syncAll: async (
+    onProgress?: (job: SyncJobStatusResponse) => void,
+    signal?: AbortSignal
+  ): Promise<Record<PlatformType, { success: boolean; error?: string }>> => {
+    const startRes = await request<{ jobId?: string; status?: string } & Record<string, any>>('/sync', {
+      method: 'POST',
+      signal
+    });
     if (!startRes?.jobId) {
       return startRes as unknown as Record<PlatformType, { success: boolean; error?: string }>;
     }
-    const maxPolls = 60;
-    for (let i = 0; i < maxPolls; i++) {
-      await new Promise((r) => setTimeout(r, 1500));
-      const jobRes = await request<{
-        job?: {
-          id: string;
-          status: 'queued' | 'running' | 'completed' | 'partially_completed' | 'failed';
-          platforms: Record<string, string>;
-          platformErrors?: Record<string, string | null>;
-        };
-        id?: string;
-        status?: 'queued' | 'running' | 'completed' | 'partially_completed' | 'failed';
-        platforms?: Record<string, string>;
-        platformErrors?: Record<string, string | null>;
-      }>(`/sync/${encodeURIComponent(startRes.jobId)}`);
-      const job = jobRes.job || jobRes;
-      if (job.status === 'completed' || job.status === 'partially_completed' || job.status === 'failed') {
-        const out: Record<string, { success: boolean; error?: string }> = {};
-        for (const [plat, st] of Object.entries(job.platforms || {})) {
-          out[plat] = {
-            success: st === 'completed',
-            error: job.platformErrors?.[plat] || undefined
-          };
-        }
-        return out as Record<PlatformType, { success: boolean; error?: string }>;
-      }
+    const job = await pollSyncJobToCompletion(startRes.jobId, onProgress, signal);
+    const out: Record<string, { success: boolean; error?: string }> = {};
+    for (const [plat, st] of Object.entries(job.platforms || {})) {
+      out[plat] = {
+        success: st === 'completed',
+        error: job.platformErrors?.[plat] || undefined
+      };
     }
-    throw new Error('Sync job timed out while polling for completion.');
+    return out as Record<PlatformType, { success: boolean; error?: string }>;
   },
-  syncPlatform: (platform: PlatformType) => request<{ success: boolean; data?: any }>(`/sync/${platform}`, { method: 'POST' }),
+  syncPlatform: async (
+    platform: PlatformType,
+    onProgress?: (job: SyncJobStatusResponse) => void,
+    signal?: AbortSignal
+  ) => {
+    const res = await request<{ success: boolean; jobId?: string; data?: any }>(`/sync/${platform}`, {
+      method: 'POST',
+      signal
+    });
+    if (res?.jobId) {
+      const job = await pollSyncJobToCompletion(res.jobId, onProgress, signal);
+      return { success: job.status === 'completed', data: job };
+    }
+    return res;
+  },
 
   // Stats & Visualizations
+  getDashboardSummary: (period = '30d', platform = 'all') =>
+    request<any>(`/dashboard/summary?period=${encodeURIComponent(period)}&platform=${encodeURIComponent(platform)}`),
   getStats: () => request<DashboardOverview>('/stats'),
   getStatsHistory: (period: string = '30d') => request<ChartPoint[]>(`/stats/history?period=${period}`),
   getProblems: (limit: number = 500) => request<RecentProblem[]>(`/problems?limit=${limit}`),
@@ -669,5 +846,157 @@ export const api = {
     getSystemHealth: () => request<any>('/admin/system-health'),
     triggerCatalogSync: (platform: string = 'all') =>
       request<any>('/admin/catalog/sync', { method: 'POST', body: JSON.stringify({ platform }) })
+  },
+
+  // Phase 5: Direct Enrollment (D-04), Onboarding, Courses & Notifications
+  joinInstitutionDirect: (data: {
+    join_code: string;
+    register_number?: string;
+    department?: string;
+    academic_year?: string;
+    section?: string;
+  }) =>
+    request<{ enrolled: boolean; membership: any; institution: { id: string; name: string; code: string } }>(
+      '/enrollment/join',
+      { method: 'POST', body: JSON.stringify(data) }
+    ),
+  getOnboarding: () => request<OnboardingState>('/student/onboarding'),
+  updateOnboarding: (data: Partial<OnboardingState>) =>
+    request<OnboardingState>('/student/onboarding', { method: 'PATCH', body: JSON.stringify(data) }),
+  getStudentCourses: () =>
+    request<{ enrolled: boolean; courses: any[]; phase6Pending?: boolean; message?: string }>('/student/courses'),
+  getNotifications: () =>
+    request<{ items: NotificationItem[]; unreadCount: number }>('/notifications'),
+  markNotificationRead: (id: string) =>
+    request<{ read: boolean }>(`/notifications/${encodeURIComponent(id)}/read`, { method: 'PATCH' }),
+  markAllNotificationsRead: () =>
+    request<{ readAll: boolean }>('/notifications/read-all', { method: 'POST' }),
+
+  // Phase 6: Institution, Departments, Courses, Evaluations & Announcements
+  phase6: {
+    getProfessorDashboardSummary: () => request<any>('/professor/dashboard/summary'),
+    listDepartments: () => request<any[]>('/professor/departments'),
+    createDepartment: (data: { code: string; name: string }) =>
+      request<any>('/professor/departments', { method: 'POST', body: JSON.stringify(data) }),
+    rotateJoinCode: (data: { max_uses?: number; expires_in_days?: number } = {}) =>
+      request<any>('/professor/enrollment/codes', { method: 'POST', body: JSON.stringify(data) }),
+    revokeJoinCode: () =>
+      request<any>('/professor/enrollment/codes/revoke', { method: 'POST' }),
+    listCourses: () => request<any[]>('/professor/courses'),
+    createCourse: (data: { title: string; description?: string; audience_type?: string }) =>
+      request<any>('/professor/courses', { method: 'POST', body: JSON.stringify(data) }),
+    publishCourse: (courseId: string) =>
+      request<any>(`/professor/courses/${encodeURIComponent(courseId)}/publish`, { method: 'POST' }),
+    archiveCourse: (courseId: string) =>
+      request<any>(`/professor/courses/${encodeURIComponent(courseId)}/archive`, { method: 'POST' }),
+    listEvaluations: (status?: string) =>
+      request<any[]>(`/professor/evaluations${status ? `?status=${encodeURIComponent(status)}` : ''}`),
+    evaluateAssignment: (assignmentId: string) =>
+      request<any>(`/professor/assignments/${encodeURIComponent(assignmentId)}/evaluate`, { method: 'POST' }),
+    recordManualEvaluation: (data: {
+      assignment_id: string;
+      assignment_problem_id: string;
+      student_id: string;
+      status: 'MANUALLY_VERIFIED' | 'REJECTED' | 'MANUAL_REVIEW_REQUIRED';
+      marks_awarded: number;
+      feedback?: string;
+      reason?: string;
+    }) =>
+      request<any>('/professor/evaluations/manual', { method: 'POST', body: JSON.stringify(data) }),
+    listAnnouncements: () => request<any[]>('/professor/announcements'),
+    createAnnouncement: (data: { title: string; body: string; audience_type?: string }) =>
+      request<any>('/professor/announcements', { method: 'POST', body: JSON.stringify(data) }),
+    publishAnnouncement: (id: string) =>
+      request<any>(`/professor/announcements/${encodeURIComponent(id)}/publish`, { method: 'POST' }),
+    getStudentCoursesV6: () =>
+      request<{ enrolled: boolean; courses: any[] }>('/student/courses/v6'),
+    getStudentCourseDetail: (courseId: string) =>
+      request<any>(`/student/courses/${encodeURIComponent(courseId)}`),
+    getStudentAssignmentsDetailed: () =>
+      request<any[]>('/student/assignments/detailed')
+  },
+
+  // Phase 7: Super Admin Portal
+  phase7: {
+    getDashboardSummary: () => request<any>('/admin/dashboard/summary'),
+    updateInstitutionLifecycle: (id: string, status: 'active' | 'suspended' | 'archived', reason: string) =>
+      request<any>(`/admin/institutions/${encodeURIComponent(id)}/lifecycle`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status, reason })
+      }),
+    suspendUser: (id: string, reason: string) =>
+      request<any>(`/admin/users/${encodeURIComponent(id)}/suspend`, {
+        method: 'POST',
+        body: JSON.stringify({ reason })
+      }),
+    restoreUser: (id: string, reason: string) =>
+      request<any>(`/admin/users/${encodeURIComponent(id)}/restore`, {
+        method: 'POST',
+        body: JSON.stringify({ reason })
+      }),
+    revokeUserSessions: (id: string, reason: string) =>
+      request<any>(`/admin/users/${encodeURIComponent(id)}/revoke-sessions`, {
+        method: 'POST',
+        body: JSON.stringify({ reason })
+      }),
+    listSyncJobs: (status?: string) =>
+      request<any>(`/admin/sync/jobs${status ? `?status=${encodeURIComponent(status)}` : ''}`),
+    recoverSyncJob: (jobId: string, reason: string) =>
+      request<any>(`/admin/sync/jobs/${encodeURIComponent(jobId)}/recover`, {
+        method: 'POST',
+        body: JSON.stringify({ reason })
+      }),
+    getIntegrationsStatus: () => request<any[]>('/admin/integrations/status'),
+    getInfrastructureServers: () => request<any>('/admin/infrastructure/servers'),
+    controlRotation: (action: 'rotate' | 'pause' | 'resume', reason: string) =>
+      request<any>(`/admin/infrastructure/rotation/${action}`, {
+        method: 'POST',
+        body: JSON.stringify({ reason })
+      }),
+    listSecurityEvents: () => request<any[]>('/admin/security-events'),
+    searchAuditLogs: () => request<any[]>('/admin/audit-logs/search'),
+    getConfiguration: () => request<any>('/admin/configuration'),
+    updateConfiguration: (config_key: string, config_value: unknown) =>
+      request<any>('/admin/configuration', {
+        method: 'PATCH',
+        body: JSON.stringify({ config_key, config_value })
+      })
+  },
+  mfa: {
+    getStatus: () =>
+      request<{
+        isSuperAdmin: boolean;
+        mfaRequired: boolean;
+        mfaEnrolled: boolean;
+        mfaVerified: boolean;
+        reauthenticated: boolean;
+        reauthExpiresInSeconds: number;
+        adminReauthTtlSeconds: number;
+      }>('/admin/mfa/status'),
+    startEnroll: (password: string) =>
+      request<{ totpURI: string; backupCodes: string[] }>('/admin/mfa/enroll/start', {
+        method: 'POST',
+        body: JSON.stringify({ password })
+      }),
+    verifyEnroll: (code: string) =>
+      request<{ mfaEnrolled: boolean; mfaVerified: boolean }>('/admin/mfa/enroll/verify', {
+        method: 'POST',
+        body: JSON.stringify({ code })
+      }),
+    verifyChallenge: (code: string, isBackupCode = false) =>
+      request<{ mfaVerified: boolean; reauthenticated: boolean }>('/admin/mfa/verify', {
+        method: 'POST',
+        body: JSON.stringify({ code, isBackupCode })
+      }),
+    reauth: (code: string, isBackupCode = false) =>
+      request<{ reauthenticated: boolean; reauthExpiresInSeconds: number }>('/admin/mfa/reauth', {
+        method: 'POST',
+        body: JSON.stringify({ code, isBackupCode })
+      }),
+    regenerateBackupCodes: (password: string) =>
+      request<{ backupCodes: string[] }>('/admin/mfa/backup-codes/regenerate', {
+        method: 'POST',
+        body: JSON.stringify({ password })
+      })
   }
 };

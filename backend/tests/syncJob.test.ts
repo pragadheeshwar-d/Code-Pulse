@@ -45,9 +45,11 @@ describe('SyncJobService (Durable Background Sync)', () => {
     spy.mockRestore();
   });
 
-  it('rejects enqueue on standby node', async () => {
-    process.env.NODE_ROLE = 'standby';
-    await expect(syncJobService.enqueueSyncJob('user_1')).rejects.toThrow('STANDBY_READ_ONLY');
+  it('deduplicates concurrent active sync job enqueues for the same user', async () => {
+    const first = await syncJobService.enqueueSyncJob('user_concurrent_2');
+    const second = await syncJobService.enqueueSyncJob('user_concurrent_2');
+    expect(second.jobId).toBe(first.jobId);
+    expect(second.alreadyActive).toBe(true);
   });
 
   it('replays sync_job events idempotently without overwriting newer authoritative state', async () => {

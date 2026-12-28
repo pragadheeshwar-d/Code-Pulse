@@ -1,9 +1,36 @@
-import { readFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
-const output = execFileSync('rg', ['-n', '\\.run\\(|\\.exec\\(|\\.batch\\(', 'backend/src', '-g', '*.ts'], { encoding: 'utf8' });
-const rows = output.trim() ? output.trim().split(/\r?\n/) : [];
-const infrastructure = new Set(['backend/src/db/replication.ts', 'backend/src/db/ownership.ts', 'backend/src/db/schema.ts', 'backend/src/db/database.ts', 'backend/src/db/adapter/sqlite.adapter.ts', 'backend/src/db/replication-receiver.ts']);
+function walkTs(dir) {
+  const out = [];
+  for (const ent of readdirSync(dir, { withFileTypes: true })) {
+    if (ent.name === 'node_modules' || ent.name === 'dist') continue;
+    const p = join(dir, ent.name);
+    if (ent.isDirectory()) out.push(...walkTs(p));
+    else if (ent.name.endsWith('.ts')) out.push(p);
+  }
+  return out;
+}
+
+const rows = [];
+const pattern = /\.run\(|\.exec\(|\.batch\(/;
+for (const file of walkTs('backend/src')) {
+  const lines = readFileSync(file, 'utf8').split(/\r?\n/);
+  lines.forEach((line, idx) => {
+    if (pattern.test(line)) {
+      rows.push(`${file.replaceAll('\\', '/')}:${idx + 1}:${line.trim()}`);
+    }
+  });
+}
+
+const infrastructure = new Set([
+  'backend/src/db/replication.ts',
+  'backend/src/db/ownership.ts',
+  'backend/src/db/schema.ts',
+  'backend/src/db/database.ts',
+  'backend/src/db/adapter/sqlite.adapter.ts',
+  'backend/src/db/replication-receiver.ts'
+]);
 const direct = rows.filter((row) => {
   const file = row.split(':', 1)[0].replaceAll('\\', '/');
   return !infrastructure.has(file);

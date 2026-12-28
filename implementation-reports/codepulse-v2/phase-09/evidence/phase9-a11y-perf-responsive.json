@@ -1,0 +1,69 @@
+{
+  "a11yReport": [
+    {
+      "label": "landing-light",
+      "totalViolations": 0,
+      "criticalOrSerious": []
+    },
+    {
+      "label": "student-dashboard-light",
+      "totalViolations": 0,
+      "criticalOrSerious": []
+    },
+    {
+      "label": "professor-dashboard",
+      "totalViolations": 0,
+      "criticalOrSerious": []
+    },
+    {
+      "label": "super-admin-operations",
+      "totalViolations": 0,
+      "criticalOrSerious": []
+    }
+  ],
+  "perfReport": [
+    {
+      "route": "/",
+      "domContentLoadedMs": 229,
+      "loadMs": 231,
+      "jsTransferBytes": 3644276
+    }
+  ],
+  "responsiveReport": [
+    {
+      "route": "/dashboard",
+      "width": 320,
+      "overflow": 0
+    },
+    {
+      "route": "/dashboard",
+      "width": 360,
+      "overflow": 0
+    },
+    {
+      "route": "/dashboard",
+      "width": 390,
+      "overflow": 0
+    },
+    {
+      "route": "/dashboard",
+      "width": 768,
+      "overflow": 0
+    },
+    {
+      "route": "/dashboard",
+      "width": 1024,
+      "overflow": 0
+    },
+    {
+      "route": "/dashboard",
+      "width": 1440,
+      "overflow": 0
+    },
+    {
+      "route": "/dashboard",
+      "width": 1920,
+      "overflow": 0
+    }
+  ]
+}

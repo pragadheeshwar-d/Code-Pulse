@@ -1,5 +1,7 @@
+import { createHash } from 'node:crypto';
 import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from 'pg';
 import { POSTGRES_MIGRATIONS } from '../postgres-schema.js';
+import { recordDbQueryMetric } from '../../utils/runtimeMetrics.js';
 
 const MIGRATION_LOCK_KEY = 84729103;
 
@@ -20,7 +22,7 @@ export class PostgresDatabaseAdapter {
       connectionString,
       max: Math.max(1, Number(process.env.PG_POOL_MAX || 10)),
       idleTimeoutMillis: Number(process.env.PG_IDLE_TIMEOUT_MS || 30_000),
-      connectionTimeoutMillis: Number(process.env.PG_CONNECT_TIMEOUT_MS || 5_000),
+      connectionTimeoutMillis: Number(process.env.PG_CONNECT_TIMEOUT_MS || 10_000),
       statement_timeout: Number(process.env.PG_STATEMENT_TIMEOUT_MS || 10_000),
       ssl: useSsl ? { rejectUnauthorized: process.env.PG_SSL_REJECT_UNAUTHORIZED !== 'false' } : undefined
     });
@@ -37,6 +39,10 @@ export class PostgresDatabaseAdapter {
     }
   }
 
+  public isConnected(): boolean {
+    return this.pool !== null;
+  }
+
   public getPool(): Pool {
     return this.pool ?? this.connect();
   }
@@ -45,7 +51,15 @@ export class PostgresDatabaseAdapter {
     sql: string,
     params: unknown[] = []
   ): Promise<QueryResult<T>> {
-    return this.getPool().query<T>(sql, params);
+    const startNs = process.hrtime.bigint();
+    try {
+      const res = await this.getPool().query<T>(sql, params);
+      recordDbQueryMetric(sql, Number(process.hrtime.bigint() - startNs) / 1e6, true);
+      return res;
+    } catch (err) {
+      recordDbQueryMetric(sql, Number(process.hrtime.bigint() - startNs) / 1e6, false);
+      throw err;
+    }
   }
 
   public async withTransaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
@@ -79,6 +93,28 @@ export class PostgresDatabaseAdapter {
     }
   }
 
+  public async verifyRequiredSchema(): Promise<{ ok: boolean; missingTables: string[] }> {
+    const requiredTables = [
+      'users',
+      'platform_accounts',
+      'sync_jobs',
+      'user',
+      'session',
+      'account',
+      'verification'
+    ];
+    const res = await this.getPool().query<{ table_name: string }>(
+      `SELECT table_name
+       FROM information_schema.tables
+       WHERE table_schema = 'public'
+         AND table_name = ANY($1::text[])`,
+      [requiredTables]
+    );
+    const present = new Set(res.rows.map((r) => r.table_name));
+    const missingTables = requiredTables.filter((t) => !present.has(t));
+    return { ok: missingTables.length === 0, missingTables };
+  }
+
   public async runMigrations(): Promise<{ applied: string[] }> {
     const client = await this.getPool().connect();
     const applied: string[] = [];
@@ -87,20 +123,35 @@ export class PostgresDatabaseAdapter {
       await client.query(`
         CREATE TABLE IF NOT EXISTS schema_migrations (
           version TEXT PRIMARY KEY,
-          applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          checksum TEXT
         )
       `);
+      await client.query(`ALTER TABLE schema_migrations ADD COLUMN IF NOT EXISTS checksum TEXT`);
 
       for (const migration of POSTGRES_MIGRATIONS) {
-        const existing = await client.query('SELECT version FROM schema_migrations WHERE version = $1', [
-          migration.version
-        ]);
-        if (existing.rowCount && existing.rowCount > 0) continue;
+        const checksum = createHash('sha256').update(migration.sql).digest('hex').slice(0, 16);
+        const existing = await client.query<{ version: string; checksum: string | null }>(
+          'SELECT version, checksum FROM schema_migrations WHERE version = $1',
+          [migration.version]
+        );
+        if (existing.rowCount && existing.rowCount > 0) {
+          if (!existing.rows[0].checksum) {
+            await client.query('UPDATE schema_migrations SET checksum = $2 WHERE version = $1', [
+              migration.version,
+              checksum
+            ]);
+          }
+          continue;
+        }
 
         await client.query('BEGIN');
         try {
           await client.query(migration.sql);
-          await client.query('INSERT INTO schema_migrations (version) VALUES ($1)', [migration.version]);
+          await client.query('INSERT INTO schema_migrations (version, checksum) VALUES ($1, $2)', [
+            migration.version,
+            checksum
+          ]);
           await client.query('COMMIT');
           applied.push(migration.version);
         } catch (err) {

@@ -1,14 +1,25 @@
-name: CodePulse Production Deployment
+name: CodePulse Production Deployment (Rolling Two-Server)
 
 on:
-  push:
-    branches: [ master, main ]
   workflow_dispatch:
+    inputs:
+      confirm_release:
+        description: 'Type DEPLOY to confirm rolling production release after CI passes'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
 
 jobs:
-  deploy-frontend:
-    name: Deploy Frontend to Cloudflare Pages
+  verify-release:
+    name: Pre-Release Build & Regression Gate
     runs-on: ubuntu-latest
+    if: github.event.inputs.confirm_release == 'DEPLOY'
 
     steps:
       - name: Checkout Code
@@ -20,39 +31,58 @@ jobs:
           node-version: 22
           cache: 'npm'
 
-      - name: Install Frontend Dependencies
-        working-directory: frontend
-        run: npm ci || npm install
+      - name: Install & Test Gateway Worker
+        working-directory: gateway-worker
+        run: npm ci && npm run typecheck && npm test
 
-      - name: Build Frontend for Production
+      - name: Install & Test Backend
+        working-directory: backend
+        run: npm ci && npm run build && npm test
+
+      - name: Install & Build Frontend
         working-directory: frontend
         env:
-          VITE_API_URL: ${{ secrets.VITE_API_URL || '/api' }}
-        run: npm run build
+          VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL }}
+        run: npm ci && npx tsc --noEmit && npm run build
 
-      - name: Deploy to Cloudflare Pages
-        uses: cloudflare/pages-action@v1
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          projectName: 'codepulse'
-          directory: 'frontend/dist'
-          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
-
-  deploy-backend:
-    name: Deploy Backend API
+  deploy-standby-b:
+    name: Rolling Step 1 — Deploy Standby Server B (codepulse1)
     runs-on: ubuntu-latest
-    needs: [ deploy-frontend ]
-    if: github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main'
-
+    needs: [ verify-release ]
+    environment: production
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Trigger Backend Deployment Webhook (e.g. Render/Railway/Fly.io/VPS)
-        if: env.BACKEND_DEPLOY_WEBHOOK != ''
+      - name: Trigger Server B Deployment (if configured)
+        if: env.SERVER_B_DEPLOY_WEBHOOK != ''
         env:
-          BACKEND_DEPLOY_WEBHOOK: ${{ secrets.BACKEND_DEPLOY_WEBHOOK }}
+          SERVER_B_DEPLOY_WEBHOOK: ${{ secrets.SERVER_B_DEPLOY_WEBHOOK }}
+        run: curl -fsS -X POST "$SERVER_B_DEPLOY_WEBHOOK" > /dev/null
+
+  deploy-gateway:
+    name: Rolling Step 2 — Deploy Cloudflare Gateway Worker
+    runs-on: ubuntu-latest
+    needs: [ deploy-standby-b ]
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Dry-Run / Deploy Gateway Worker
+        working-directory: gateway-worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          curl -s -X POST "$BACKEND_DEPLOY_WEBHOOK"
-          echo "Production backend deployment trigger dispatched."
+          npm ci && npm run typecheck
+          if [ -n "$CLOUDFLARE_API_TOKEN" ]; then npx wrangler deploy; else echo "CLOUDFLARE_API_TOKEN not set; dry-run only."; fi
+
+  deploy-primary-a:
+    name: Rolling Step 3 — Deploy Server A (codepulse)
+    runs-on: ubuntu-latest
+    needs: [ deploy-gateway ]
+    environment: production
+    steps:
+      - name: Trigger Server A Deployment (if configured)
+        if: env.SERVER_A_DEPLOY_WEBHOOK != ''
+        env:
+          SERVER_A_DEPLOY_WEBHOOK: ${{ secrets.SERVER_A_DEPLOY_WEBHOOK }}
+        run: curl -fsS -X POST "$SERVER_A_DEPLOY_WEBHOOK" > /dev/null

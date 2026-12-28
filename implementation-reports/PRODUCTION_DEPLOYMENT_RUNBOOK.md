@@ -1,36 +1,46 @@
-# CodePulse — Final Production Runbook & Demo Guide
+# CodePulse — Final Production Deployment Runbook (Single-Backend Architecture)
 
-## 1. Live Production Infrastructure
-- **Frontend (Vercel)**: `https://codepulse-tracker.vercel.app`
-- **Server A (Primary — `codepulse`)**: `https://5000-agre7msxrcxknqzzduw3xatolm.instabox.tech`
-- **Server B (Standby — `codepulse1`)**: `https://5000-agrggxims3std4aztn4zclmmly.instabox.tech`
-- **Database**: Shared Neon PostgreSQL (`001`–`008` applied)
-- **Current Deployed Commit**: `0c0eaf18b5a5a222c55a6d68e9501a77c6d9c485`
+## 1. Architecture
+- **Frontend**: Vercel (`React + TypeScript + Vite`)
+- **Backend**: Single InstaBox Server (`Node.js + Express`)
+- **Database**: Neon PostgreSQL (`DB_DIALECT=postgres`)
 
-## 2. InstaBox Runtime & Cooldown (Provider-Verified)
-- **`maxRunMinutes`**: `120` (2 hours per active run)
-- **`autoSuspendAfterSeconds`**: `1800` (30 minutes inactivity)
-- **`processesPreserved`**: `true`, **`persistentDiskGiB`**: `20` (`/data`)
-- **Manual Startup**: Start suspended standby machine from InstaBox dashboard/CLI before promoting.
+Request flow: `Vercel Frontend -> InstaBox Backend -> Neon PostgreSQL`
 
-## 3. Health Verification Commands
+## 2. Environment Configuration
+
+### Vercel Frontend
+- `VITE_API_BASE_URL=https://<instabox-backend-origin>`
+
+### InstaBox Backend (`.env`)
+- `NODE_ENV=production`
+- `PORT=5000`
+- `DB_DIALECT=postgres`
+- `DATABASE_URL=postgresql://USER:PASSWORD@HOST/DB?sslmode=require`
+- `BETTER_AUTH_SECRET=<32+ char secret>`
+- `BETTER_AUTH_URL=https://<instabox-backend-origin>`
+- `FRONTEND_URL=https://<vercel-frontend-origin>`
+- `BACKEND_URL=https://<instabox-backend-origin>`
+- `CORS_ORIGIN=https://<vercel-frontend-origin>`
+- `ENABLE_AUTO_SYNC=false`
+- `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (Authorized Redirect URI: `https://<instabox-backend-origin>/api/auth/callback/google`)
+
+## 3. Build & Startup Commands
+
+### Frontend (Vercel)
 ```bash
-curl -s https://5000-agre7msxrcxknqzzduw3xatolm.instabox.tech/health/ready
-curl -s https://5000-agre7msxrcxknqzzduw3xatolm.instabox.tech/health/ownership
-curl -s https://5000-agrggxims3std4aztn4zclmmly.instabox.tech/health/ready
+cd frontend && npm install && npm run build
 ```
 
-## 4. Safe Manual Failover (Server A -> Server B)
-1. Start `codepulse1` on InstaBox if suspended.
-2. Acquire/transfer ownership in Neon (`transferPostgresOwnership` / `acquirePostgresOwnership`).
-3. Update Server B `.env`: `NODE_ROLE=primary`, `NODE_ID=codepulse1`, `ENABLE_AUTO_SYNC=true`, `REPLICATION_LEADERSHIP_EPOCH=<newEpoch>`, and restart `node dist/server.js`.
-4. Verify `GET /health/ready` on Server B returns `200` with `role: "primary"` and `leaseValid: true`.
+### Backend (InstaBox)
+```bash
+cd backend && npm install && npm run build && npm start
+```
+Migrations (`001`–`009`) and expired sync-job recovery run automatically on backend startup.
 
-## 5. Neon Post-Demo Free-Tier Optimization
-After the professor demo, set `OWNERSHIP_IDLE_SUSPEND_MS=120000` in Server A `.env` and restart so Neon can auto-suspend during genuine inactivity.
-
-## 6. Professor Demo Checklist
-1. Open `https://codepulse-tracker.vercel.app` and sign in.
-2. Show Dashboard overview, connected platforms, difficulty/activity charts, and Leaderboard (`/api/leaderboard/global`).
-3. Click **Sync** (`POST /api/sync` -> `202 Accepted` + background job polling).
-4. Explain shared Neon PostgreSQL + Active-Passive `FOR UPDATE` fencing + `503 STANDBY_READ_ONLY` on Server B.
+## 4. Health Verification
+```bash
+curl -s https://<instabox-backend-origin>/health
+curl -s https://<instabox-backend-origin>/health/ready
+curl -s https://<instabox-backend-origin>/health/database
+```

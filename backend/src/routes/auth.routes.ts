@@ -14,7 +14,11 @@ const jsonParser = express.json({ limit: '1mb' });
 const RegisterSchema = z.object({
   name: z.string().min(2, 'Name must be at least 2 characters').max(100),
   email: z.string().email('Invalid email address'),
-  password: z.string().min(6, 'Password must be at least 6 characters'),
+  password: z
+    .string()
+    .min(15, 'Password must be at least 15 characters')
+    .max(64, 'Password must be at most 64 characters')
+    .refine((val) => Buffer.byteLength(val, 'utf8') <= 72, 'Password exceeds 72-byte bcrypt limit'),
   headline: z.string().max(200).optional()
 });
 
@@ -136,6 +140,19 @@ router.post('/login', jsonParser, async (req: AuthenticatedRequest, res: Respons
     const isMatch = await bcrypt.compare(validated.password, user.password_hash);
     if (!isMatch) {
       res.status(401).json({ success: false, error: 'Invalid email or password' });
+      return;
+    }
+
+    const baUser = isPostgresEnabled()
+      ? (await postgresAdapter.query('SELECT "emailVerified" FROM "user" WHERE id = $1 OR email = $2 LIMIT 1', [user.id, validated.email])).rows[0] as any
+      : getDb().prepare('SELECT emailVerified FROM "user" WHERE id = ? OR email = ? LIMIT 1').get(user.id, validated.email) as any;
+
+    if (baUser && !baUser.emailVerified) {
+      res.status(403).json({
+        success: false,
+        error: 'Please verify your email before signing in.',
+        code: 'EMAIL_NOT_VERIFIED'
+      });
       return;
     }
 

@@ -1,4 +1,6 @@
-# CodePulse V2 — Three-Server Active-Active Architecture & Runbook
+# CodePulse V2 — Three-Server Active-Active Architecture & Runbook [SUPERSEDED]
+
+> **SUPERSEDED**: This multi-server Cloudflare Gateway architecture is permanently cancelled. See `implementation-reports/FINAL_SINGLE_BACKEND_ARCHITECTURE.md` and `implementation-reports/PRODUCTION_DEPLOYMENT_RUNBOOK.md` for the active single-backend architecture (`Vercel Frontend -> Single InstaBox Backend -> Neon PostgreSQL`).
 
 ## 1. Architecture Diagram
 ```mermaid

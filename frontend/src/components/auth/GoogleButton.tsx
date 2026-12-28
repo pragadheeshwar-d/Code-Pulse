@@ -19,7 +19,8 @@ export const GoogleButton: React.FC<GoogleButtonProps> = ({
     try {
       const res = await signIn.social({
         provider: 'google',
-        callbackURL: `${window.location.origin}/`
+        callbackURL: `${window.location.origin}/`,
+        errorCallbackURL: `${window.location.origin}/?auth_error=oauth_error`
       });
 
       if (res?.error) {

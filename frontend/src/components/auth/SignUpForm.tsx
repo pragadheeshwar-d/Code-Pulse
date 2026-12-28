@@ -36,8 +36,12 @@ export const SignUpForm: React.FC<SignUpFormProps> = ({
       setError('Password is required');
       return;
     }
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters');
+    if (password.length < 15) {
+      setError('Password must be at least 15 characters');
+      return;
+    }
+    if (password.length > 64) {
+      setError('Password must be at most 64 characters');
       return;
     }
     if (password !== confirmPassword) {
@@ -133,7 +137,7 @@ export const SignUpForm: React.FC<SignUpFormProps> = ({
             <label className="block text-xs font-semibold text-[var(--text)]">
               Password
             </label>
-            <span className="text-[10px] text-[var(--muted)] font-mono">Min. 6 chars</span>
+            <span className="text-[10px] text-[var(--muted)] font-mono">15–64 chars</span>
           </div>
           <div className="relative">
             <Lock className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--muted)] pointer-events-none" />

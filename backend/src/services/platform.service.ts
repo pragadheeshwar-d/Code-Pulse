@@ -1,6 +1,7 @@
 import { getDb } from '../db/database.js';
 import { getCollector } from '../collectors/index.js';
 import { SyncService } from './sync.service.js';
+import { syncJobService } from './syncJob.service.js';
 import { PlatformType, PlatformAccount, StatSnapshot } from '../types/index.js';
 import crypto from 'crypto';
 import { isPostgresEnabled, withAuthoritativeTransaction } from '../db/postgres-fencing.js';
@@ -57,6 +58,8 @@ export function getCanonicalProfileUrl(platform: PlatformType, username: string)
       return `https://www.geeksforgeeks.org/profile/${handle}`;
     case 'atcoder':
       return `https://atcoder.jp/users/${handle}`;
+    case 'github':
+      return `https://github.com/${handle}`;
     default:
       return `https://${platform}.com/${handle}`;
   }
@@ -178,8 +181,99 @@ export class PlatformService {
       );
     }
 
-    // Trigger initial sync immediately
-    const syncResult = await this.syncService.syncPlatform(userId, platform);
+    // Trigger bounded initial sync via shared queue (does not bypass unlink/relink controls)
+    let syncResult: any = null;
+    try {
+      syncResult = await syncJobService.enqueueSyncJob(userId, {
+        requestType: 'initial',
+        platform
+      });
+    } catch (syncErr: any) {
+      syncResult = { skipped: true, reason: syncErr?.code || syncErr?.message || 'INITIAL_SYNC_NOT_ELIGIBLE' };
+    }
+
+    const account = isPostgresEnabled()
+      ? (await postgresAdapter.query(`SELECT * FROM platform_accounts WHERE id = $1`, [accountId])).rows[0] as unknown as PlatformAccount
+      : db.prepare(`SELECT * FROM platform_accounts WHERE id = ?`).get(accountId) as unknown as PlatformAccount;
+    return { account, syncResult };
+  }
+
+  /**
+   * Option B (Link First, Verify Later):
+   * Links an external platform handle immediately with is_verified = 0 for personal dashboard preview,
+   * and fetches personal stats once. Excluded from leaderboards, public profiles, and evaluations until verified.
+   */
+  async linkUnverifiedPlatform(userId: string, platform: PlatformType, username: string) {
+    const trimmedUsername = extractUsername(platform, username);
+    if (!trimmedUsername) {
+      throw new Error('Valid username or profile link is required');
+    }
+
+    const db = isPostgresEnabled() ? (null as any) : getDb();
+    const now = new Date().toISOString();
+    const profileUrl = getCanonicalProfileUrl(platform, trimmedUsername);
+    const existing = isPostgresEnabled()
+      ? (await postgresAdapter.query(
+          'SELECT * FROM platform_accounts WHERE user_id = $1 AND platform = $2',
+          [userId, platform]
+        )).rows[0] as unknown as PlatformAccount | undefined
+      : db.prepare(`SELECT * FROM platform_accounts WHERE user_id = ? AND platform = ?`).get(userId, platform) as PlatformAccount | undefined;
+
+    const keepVerified = Boolean(
+      existing &&
+      existing.is_verified === 1 &&
+      existing.username.toLowerCase() === trimmedUsername.toLowerCase()
+    );
+
+    let accountId: string;
+    if (existing) {
+      accountId = existing.id;
+      await withAuthoritativeTransaction(
+        { operationType: 'update', entityType: 'platform_account', entityId: accountId, payload: { userId, platform, username: trimmedUsername, connected: true, is_verified: keepVerified ? 1 : 0 }, schemaVersion: 1 },
+        async (client) => {
+          await client.query(
+            `UPDATE platform_accounts
+             SET username = $1, profile_url = $2, connection_status = 'connected', connected = 1,
+                 is_verified = $3, verified_at = CASE WHEN $3 = 1 THEN verified_at ELSE NULL END,
+                 last_error = NULL, updated_at = $4
+             WHERE id = $5`,
+            [trimmedUsername, profileUrl, keepVerified ? 1 : 0, now, accountId]
+          );
+        },
+        () => db.prepare(`
+          UPDATE platform_accounts
+          SET username = ?, profile_url = ?, connection_status = 'connected',
+              is_verified = ?, verified_at = CASE WHEN ? = 1 THEN verified_at ELSE NULL END,
+              last_error = NULL, updated_at = ?
+          WHERE id = ?
+        `).run(trimmedUsername, profileUrl, keepVerified ? 1 : 0, keepVerified ? 1 : 0, now, accountId)
+      );
+    } else {
+      accountId = crypto.randomUUID();
+      await withAuthoritativeTransaction(
+        { operationType: 'insert', entityType: 'platform_account', entityId: accountId, payload: { userId, platform, username: trimmedUsername, connected: true, is_verified: 0 }, schemaVersion: 1 },
+        async (client) => {
+          await client.query(
+            `INSERT INTO platform_accounts (id, user_id, platform, username, profile_url, connection_status, connected, is_verified, created_at, updated_at)
+             VALUES ($1, $2, $3, $4, $5, 'connected', 1, 0, $6, $7)`,
+            [accountId, userId, platform, trimmedUsername, profileUrl, now, now]
+          );
+        },
+        () => db.prepare(`
+          INSERT INTO platform_accounts (
+            id, user_id, platform, username, profile_url, connection_status, is_verified, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, 'connected', 0, ?, ?)
+        `).run(accountId, userId, platform, trimmedUsername, profileUrl, now, now)
+      );
+    }
+
+    let syncResult: any = null;
+    try {
+      const syncService = new SyncService();
+      syncResult = await syncService.syncPlatform(userId, platform, { allowUnverified: true });
+    } catch (syncErr: any) {
+      syncResult = { success: false, error: syncErr?.message || 'Initial stats fetch failed' };
+    }
 
     const account = isPostgresEnabled()
       ? (await postgresAdapter.query(`SELECT * FROM platform_accounts WHERE id = $1`, [accountId])).rows[0] as unknown as PlatformAccount

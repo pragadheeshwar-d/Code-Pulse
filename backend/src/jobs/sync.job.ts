@@ -1,15 +1,15 @@
-import cron from 'node-cron';
+import cron, { type ScheduledTask } from 'node-cron';
 import { SyncService } from '../services/sync.service.js';
 import { getDb } from '../db/database.js';
 import { runDatabaseMaintenance } from '../db/maintenance.js';
 import { LeaderboardService } from '../services/leaderboard.service.js';
 import { postgresAdapter } from '../db/adapter/postgres.adapter.js';
-import { isPostgresEnabled, isPrimaryWriteEnabled } from '../db/postgres-fencing.js';
+import { isPostgresEnabled } from '../db/postgres-fencing.js';
 
 const leaderboardService = new LeaderboardService();
 
-let cronTask: cron.ScheduledTask | null = null;
-let maintenanceTask: cron.ScheduledTask | null = null;
+let cronTask: ScheduledTask | null = null;
+let maintenanceTask: ScheduledTask | null = null;
 let isSyncCycleRunning = false;
 let isMaintenanceRunning = false;
 const syncService = new SyncService();
@@ -52,19 +52,14 @@ async function syncUserWithRetry(userId: string): Promise<void> {
 const SYNC_ADVISORY_LOCK_KEY = 99112233;
 
 export async function runAutoSyncCycle(): Promise<{ skipped: boolean; reason?: string }> {
-  if (process.env.DEPLOYMENT_MODE === 'active-active' || (process.env.NODE_ROLE || '').toLowerCase() === 'active') {
-    if (process.env.ENABLE_AUTO_SYNC !== 'true') {
-      return { skipped: true, reason: 'manual_only' };
-    }
+  if (process.env.ENABLE_AUTO_SYNC !== 'true') {
+    return { skipped: true, reason: 'manual_only' };
   }
   if (isSyncCycleRunning) {
     console.warn('[AutoSync] Skipping scheduled cycle because a previous sync cycle is still running.');
     return { skipped: true, reason: 'already_running' };
   }
   const pgEnabled = isPostgresEnabled();
-  if (pgEnabled && (process.env.NODE_ROLE === 'standby' || !isPrimaryWriteEnabled())) {
-    return { skipped: true, reason: 'standby_or_unowned' };
-  }
 
   let lockClient: any = null;
   if (pgEnabled) {
@@ -167,9 +162,6 @@ export function startAutoSyncJob() {
   maintenanceTask = cron.schedule('0 3 * * *', async () => {
     if (isMaintenanceRunning) {
       console.warn('[AutoSync] Skipping maintenance because a previous run is still active.');
-      return;
-    }
-    if (isPostgresEnabled() && (process.env.NODE_ROLE === 'standby' || !isPrimaryWriteEnabled())) {
       return;
     }
     isMaintenanceRunning = true;

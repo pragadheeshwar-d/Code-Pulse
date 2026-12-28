@@ -1,14 +1,17 @@
 import dotenv from 'dotenv';
 import path from 'path';
-dotenv.config();
-dotenv.config({ path: path.resolve(process.cwd(), '../.env') });
+if (process.env.VITEST !== 'true' && process.env.NODE_ENV !== 'test') {
+  dotenv.config();
+  dotenv.config({ path: path.resolve(process.cwd(), '../.env') });
+}
 
 import { betterAuth } from 'better-auth';
-import { bearer } from 'better-auth/plugins';
+import { bearer, twoFactor } from 'better-auth/plugins';
+import { createAuthMiddleware } from 'better-auth/api';
 import { getDb } from '../db/database.js';
 import { postgresAdapter } from '../db/adapter/postgres.adapter.js';
-import { createFencedAuthPool } from '../db/postgres-fencing.js';
 import { sendVerificationEmail, sendPasswordResetEmail } from '../email/brevo.js';
+import { ensureDomainUserProfile, syncDomainUserUpdate } from '../services/identity.service.js';
 
 function resolveAuthDatabase() {
   const isSqliteTestFixture =
@@ -16,7 +19,7 @@ function resolveAuthDatabase() {
     Boolean(process.env.DATABASE_PATH) &&
     process.env.DB_DIALECT !== 'postgres';
   if (!isSqliteTestFixture && (process.env.DATABASE_URL || process.env.DB_DIALECT === 'postgres')) {
-    return createFencedAuthPool(postgresAdapter.getPool());
+    return postgresAdapter.getPool();
   }
   return getDb();
 }
@@ -46,15 +49,21 @@ const extraCorsOrigins = (process.env.CORS_ORIGIN || '')
   .map((o) => o.trim())
   .filter(Boolean);
 
+const devOrigins = isProduction
+  ? []
+  : [
+      'http://localhost:5173',
+      'http://localhost:3000',
+      'http://127.0.0.1:5173',
+      'http://127.0.0.1:3000'
+    ];
+
 const trustedOrigins = Array.from(
   new Set([
     frontendUrl,
     backendUrl,
     ...extraCorsOrigins,
-    'http://localhost:5173',
-    'http://localhost:3000',
-    'http://127.0.0.1:5173',
-    'http://127.0.0.1:3000'
+    ...devOrigins
   ].filter(Boolean) as string[])
 );
 
@@ -64,13 +73,18 @@ export const auth = betterAuth({
   secret: authSecret,
   database: resolveAuthDatabase(),
   plugins: [
-    bearer()
+    bearer(),
+    twoFactor({
+      issuer: 'CodePulse',
+      skipVerificationOnEnable: false
+    })
   ],
   trustedOrigins,
   emailAndPassword: {
     enabled: true,
     requireEmailVerification: true,
-    minPasswordLength: 6,
+    minPasswordLength: 15,
+    maxPasswordLength: 64,
     sendResetPassword: async ({ user, url, token }) => {
       // Direct user to the frontend reset password screen with their token
       const resetLink = `${frontendUrl.replace(/\/$/, '')}/reset-password?token=${encodeURIComponent(token)}`;
@@ -113,6 +127,7 @@ export const auth = betterAuth({
     } : {})
   },
   account: {
+    storeStateStrategy: 'database',
     accountLinking: {
       enabled: true,
       trustedProviders: ['google']
@@ -125,5 +140,50 @@ export const auth = betterAuth({
       secure: isProduction,
       httpOnly: true
     }
+  },
+  databaseHooks: {
+    user: {
+      create: {
+        after: async (user) => {
+          await ensureDomainUserProfile({
+            userId: user.id,
+            name: user.name,
+            email: user.email,
+            image: user.image
+          });
+        }
+      },
+      update: {
+        after: async (user) => {
+          await syncDomainUserUpdate({
+            userId: user.id,
+            name: user.name,
+            email: user.email,
+            image: user.image
+          });
+        }
+      }
+    }
+  },
+  hooks: {
+    after: createAuthMiddleware(async (ctx) => {
+      if (ctx.path === '/two-factor/verify-totp' || ctx.path === '/two-factor/verify-backup-code') {
+        const s = ctx.context.newSession?.session || ctx.context.session?.session;
+        const u = ctx.context.newSession?.user || ctx.context.session?.user;
+        if (s?.id && u?.id && (process.env.DATABASE_URL || process.env.DB_DIALECT === 'postgres')) {
+          try {
+            await postgresAdapter.query(
+              `INSERT INTO session_mfa_assurance (session_id, user_id, mfa_verified_at, reauthenticated_at, created_at, updated_at)
+               VALUES ($1, $2, NOW(), NOW(), NOW(), NOW())
+               ON CONFLICT (session_id) DO UPDATE SET
+                 mfa_verified_at = NOW(),
+                 reauthenticated_at = NOW(),
+                 updated_at = NOW()`,
+              [s.id, u.id]
+            );
+          } catch {}
+        }
+      }
+    })
   }
 });

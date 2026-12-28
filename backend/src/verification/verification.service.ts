@@ -2,6 +2,7 @@ import { getDb } from '../db/database.js';
 import { getCollector } from '../collectors/index.js';
 import { extractUsername, getCanonicalProfileUrl } from '../services/platform.service.js';
 import { SyncService } from '../services/sync.service.js';
+import { syncJobService } from '../services/syncJob.service.js';
 import { getVerificationAdapter } from './adapters/index.js';
 import {
   VerificationPlatform,
@@ -384,12 +385,16 @@ export class VerificationService {
 
     });
 
-    // 6. Perform initial synchronization for newly verified account
+    // 6. Enqueue bounded initial synchronization for newly verified account ONLY
     let syncResult: any = null;
     try {
-      syncResult = await this.syncService.syncPlatform(userId, platform);
+      syncResult = await syncJobService.enqueueSyncJob(userId, {
+        requestType: 'initial',
+        platform: platform as any
+      });
     } catch (syncErr: any) {
-      console.warn(`[Verification] Initial sync warning for ${platform}:`, syncErr.message);
+      console.warn(`[Verification] Initial sync notice for ${platform}:`, syncErr?.message);
+      syncResult = { skipped: true, reason: syncErr?.code || syncErr?.message || 'INITIAL_SYNC_NOT_ELIGIBLE' };
     }
 
     const updatedAccount = isPostgresEnabled()

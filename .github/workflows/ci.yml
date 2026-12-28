@@ -6,9 +6,12 @@ on:
   pull_request:
     branches: [ master, main ]
 
+permissions:
+  contents: read
+
 jobs:
   validate:
-    name: Build, Lint & Test
+    name: Build, Typecheck & Test
     runs-on: ubuntu-latest
 
     steps:
@@ -22,33 +25,49 @@ jobs:
           cache: 'npm'
 
       - name: Install Root Dependencies
-        run: npm ci || npm install
+        run: npm ci
 
       - name: Install Backend Dependencies
         working-directory: backend
-        run: npm ci || npm install
+        run: npm ci
 
       - name: Install Frontend Dependencies
         working-directory: frontend
-        run: npm ci || npm install
+        run: npm ci
 
-      - name: Apply Database Migrations
-        run: node database/migrations/migrate.js
+      - name: Install AtCoder Verifier Dependencies
+        working-directory: services/atcoder-verifier
+        run: npm ci
 
-      - name: Run Backend Unit & Integration Tests
+      - name: Install Gateway Worker Dependencies
+        working-directory: gateway-worker
+        run: npm ci
+
+      - name: Typecheck & Test Gateway Worker
+        working-directory: gateway-worker
+        run: npm run typecheck && npm test
+
+      - name: Typecheck & Build Backend
         working-directory: backend
+        run: npm run build
+
+      - name: Typecheck & Build Frontend
+        working-directory: frontend
+        run: npx tsc --noEmit && npm run build
+
+      - name: Typecheck & Test AtCoder Verifier
+        working-directory: services/atcoder-verifier
+        run: npm run build && npm test
+
+      - name: Run Backend Regression & Isolated PostgreSQL Suite
+        working-directory: backend
+        env:
+          NODE_ENV: test
+          ENABLE_AUTO_SYNC: 'false'
         run: npm test
 
-      - name: Compile Backend TypeScript
-        working-directory: backend
-        run: npm run build
-
-      - name: Build Production Frontend
-        working-directory: frontend
-        run: npm run build
-
-      - name: Verify Frontend Artifacts
+      - name: Verify Production Artifacts
         run: |
           test -f frontend/dist/index.html || exit 1
-          test -f frontend/dist/_headers || exit 1
+          test -f backend/dist/server.js || exit 1
           echo "All production distribution artifacts validated successfully."

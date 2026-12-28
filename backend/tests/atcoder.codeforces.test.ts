@@ -654,7 +654,7 @@ describe('AtCoder & Codeforces Integration Suite', () => {
         const regRes = await fetch(`http://localhost:${port}/api/auth/register`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: 'AC HTTP', email, password: 'Password123!' })
+          body: JSON.stringify({ name: 'AC HTTP', email, password: 'Password123!Secure15' })
         });
         expect(regRes.status).toBe(201);
         const regJson: any = await regRes.json();

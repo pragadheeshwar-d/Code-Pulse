@@ -711,3 +711,64 @@ kbd {
     transform: none !important;
   }
 }
+
+/* Phase 9 Unified Design System Tokens */
+:root,
+html.light {
+  --success: #047857;
+  --success-muted: rgba(4, 120, 87, 0.1);
+  --warning: #B45309;
+  --warning-muted: rgba(180, 83, 9, 0.12);
+  --info: #0369A1;
+  --info-muted: rgba(3, 105, 161, 0.1);
+  --focus-ring: #005FCC;
+  --radius-card: 16px;
+  --radius-control: 10px;
+  --chart-1: #007AFF;
+  --chart-2: #047857;
+  --chart-3: #B45309;
+  --chart-4: #6366F1;
+  --chart-5: #DC2626;
+  --chart-6: #0F766E;
+}
+
+html.dark {
+  --success: #34D399;
+  --success-muted: rgba(52, 211, 153, 0.14);
+  --warning: #FBBF24;
+  --warning-muted: rgba(251, 191, 36, 0.14);
+  --info: #38BDF8;
+  --info-muted: rgba(56, 189, 248, 0.14);
+  --focus-ring: #60A5FA;
+  --chart-1: #38BDF8;
+  --chart-2: #34D399;
+  --chart-3: #FBBF24;
+  --chart-4: #818CF8;
+  --chart-5: #FB7185;
+  --chart-6: #2DD4BF;
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 100;
+  padding: 0.625rem 1rem;
+  border-radius: var(--radius-control);
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.skip-link:focus {
+  left: 1rem;
+  top: 1rem;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}

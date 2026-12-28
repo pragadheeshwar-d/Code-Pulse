@@ -53,8 +53,8 @@ describe('Portal RBAC & Admin/Super-Admin API Suite', () => {
     ];
     for (const u of seed) {
       await pool.query(
-        `INSERT INTO "user" (id, name, email, "emailVerified", "createdAt", "updatedAt") VALUES ($1, $2, $3, TRUE, $4, $4)`,
-        [u.id, u.role, u.email, now]
+        `INSERT INTO "user" (id, name, email, "emailVerified", "twoFactorEnabled", "createdAt", "updatedAt") VALUES ($1, $2, $3, TRUE, $4, $5, $5)`,
+        [u.id, u.role, u.email, u.role === 'super_admin', now]
       );
       await pool.query(
         `INSERT INTO users (id, name, email, password_hash, role, created_at, updated_at) VALUES ($1, $2, $3, '', $4, $5, $5)`,
@@ -64,6 +64,13 @@ describe('Portal RBAC & Admin/Super-Admin API Suite', () => {
         `INSERT INTO "session" (id, "expiresAt", token, "createdAt", "updatedAt", "userId") VALUES ($1, $2, $3, $4, $4, $5)`,
         [u.sid, exp, u.tok, now, u.id]
       );
+      if (u.role === 'super_admin') {
+        await pool.query(
+          `INSERT INTO session_mfa_assurance (session_id, user_id, mfa_verified_at, reauthenticated_at, created_at, updated_at)
+           VALUES ($1, $2, NOW(), NOW(), NOW(), NOW())`,
+          [u.sid, u.id]
+        );
+      }
     }
 
     server = createApp().listen(0);

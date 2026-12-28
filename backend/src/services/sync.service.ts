@@ -1,10 +1,40 @@
 import { getDb } from '../db/database.js';
 import { getCollector } from '../collectors/index.js';
-import { PlatformType, PlatformAccount, NormalizedProfileData, StatSnapshot } from '../types/index.js';
+import { classifyCollectorError } from '../collectors/base.collector.js';
+import { platformCircuitBreaker } from '../collectors/circuit-breaker.js';
+import { ALL_SUPPORTED_PLATFORMS, PlatformType, PlatformAccount, NormalizedProfileData, StatSnapshot } from '../types/index.js';
 import { LeaderboardService } from './leaderboard.service.js';
 import crypto from 'crypto';
 import { isPostgresEnabled, withAuthoritativeTransaction } from '../db/postgres-fencing.js';
 import { postgresAdapter } from '../db/adapter/postgres.adapter.js';
+import { layeredCache } from '../cache/layered-cache.js';
+import { runtimeCounters } from '../utils/runtimeMetrics.js';
+import { normalizeCanonicalProblemId } from './evaluation.service.js';
+
+function computeSnapshotContentHash(s: {
+  total_solved?: number | null;
+  easy_solved?: number | null;
+  medium_solved?: number | null;
+  hard_solved?: number | null;
+  rating?: number | null;
+  current_streak?: number | null;
+  longest_streak?: number | null;
+  active_days?: number | null;
+  total_submissions?: number | null;
+}): string {
+  const canonical = JSON.stringify([
+    Number(s.total_solved ?? 0),
+    Number(s.easy_solved ?? 0),
+    Number(s.medium_solved ?? 0),
+    Number(s.hard_solved ?? 0),
+    s.rating ?? null,
+    Number(s.current_streak ?? 0),
+    Number(s.longest_streak ?? 0),
+    Number(s.active_days ?? 0),
+    Number(s.total_submissions ?? 0)
+  ]);
+  return crypto.createHash('sha256').update(canonical).digest('hex').slice(0, 24);
+}
 
 const leaderboardService = new LeaderboardService();
 
@@ -14,7 +44,14 @@ export class SyncService {
   /**
    * Sync a single platform account for a user
    */
-  async syncPlatform(userId: string, platform: PlatformType): Promise<{ success: boolean; error?: string; data?: NormalizedProfileData }> {
+  async syncPlatform(
+    userId: string,
+    platform: PlatformType,
+    options?: {
+      allowUnverified?: boolean;
+      claim?: { jobId: string; claimToken: string; claimGeneration: number; workerNodeId: string };
+    }
+  ): Promise<{ success: boolean; error?: string; data?: NormalizedProfileData; snapshotChanged?: boolean }> {
     const lockKey = `${userId}:${platform}`;
     if (SyncService.activeSyncLocks.has(lockKey)) {
       return { success: false, error: 'Sync already in progress for this platform' };
@@ -24,6 +61,8 @@ export class SyncService {
     const db = isPostgresEnabled() ? (null as any) : getDb();
     const syncLogId = crypto.randomUUID();
     const startTime = new Date().toISOString();
+    const platformStartMs = Date.now();
+    let snapshotChanged = false;
 
     // Create in-progress sync log
     await withAuthoritativeTransaction(
@@ -50,11 +89,11 @@ export class SyncService {
             SELECT * FROM platform_accounts WHERE user_id = ? AND platform = ?
           `).get(userId, platform) as PlatformAccount | undefined;
 
-      if (!account) {
+      if (!account || account.connection_status === 'disconnected') {
         throw new Error(`Platform account for ${platform} is not connected.`);
       }
 
-      if (account.is_verified !== 1) {
+      if (account.is_verified !== 1 && !options?.allowUnverified) {
         throw new Error(`Platform profile for ${platform} is not verified. Complete ownership verification before synchronizing.`);
       }
 
@@ -69,18 +108,49 @@ export class SyncService {
         WHERE id = ?
       `).run(startTime, account.id));
 
+      const cbCheck = await platformCircuitBreaker.canExecute(platform);
+      if (!cbCheck.allowed) {
+        const cbErr: any = new Error(
+          `${platform} collector is temporarily paused by circuit breaker (retry in ${cbCheck.retryAfterSeconds ?? 60}s).`
+        );
+        cbErr.httpStatus = 429;
+        cbErr.retryAfterSeconds = cbCheck.retryAfterSeconds;
+        throw cbErr;
+      }
+
       const collector = getCollector(platform);
       const isIncremental = Boolean(account.sync_cursor);
-      const profileData = await collector.fetchProfile(account.username, {
-        syncCursor: account.sync_cursor || null
-      });
+      let profileData: NormalizedProfileData;
+      try {
+        profileData = await collector.fetchProfile(account.username, {
+          syncCursor: account.sync_cursor || null
+        });
+        await platformCircuitBreaker.recordSuccess(platform);
+      } catch (collectErr: any) {
+        const classified = classifyCollectorError(collectErr);
+        await platformCircuitBreaker.recordFailure(platform, {
+          retryAfterSeconds: classified.retryAfterSeconds,
+          transient: classified.retryable
+        });
+        throw collectErr;
+      }
 
-      const prevSnapshot = db.prepare(`
-        SELECT * FROM stat_snapshots
-        WHERE platform_account_id = ?
-        ORDER BY recorded_at DESC
-        LIMIT 1
-      `).get(account.id) as StatSnapshot | undefined;
+      const prevSnapshot = isPostgresEnabled()
+        ? ((
+            await postgresAdapter.query<StatSnapshot>(
+              `SELECT * FROM stat_snapshots
+               WHERE platform_account_id = $1
+               ORDER BY recorded_at DESC
+               LIMIT 1`,
+              [account.id]
+            )
+          ).rows[0] as StatSnapshot | undefined)
+        : (db.prepare(`
+            SELECT * FROM stat_snapshots
+            WHERE platform_account_id = ?
+            ORDER BY recorded_at DESC
+            LIMIT 1
+          `).get(account.id) as StatSnapshot | undefined);
 
       // Save everything in an atomic database transaction
       const now = new Date().toISOString();
@@ -107,9 +177,217 @@ export class SyncService {
             schemaVersion: 1
           },
           async (client) => {
+            if (options?.claim) {
+              const fenceRes = await client.query(
+                `SELECT status, claim_token, claim_generation, worker_node_id FROM sync_jobs WHERE id = $1 FOR UPDATE`,
+                [options.claim.jobId]
+              );
+              const fRow = fenceRes.rows[0];
+              if (
+                !fRow ||
+                fRow.status !== 'running' ||
+                fRow.claim_token !== options.claim.claimToken ||
+                Number(fRow.claim_generation) !== options.claim.claimGeneration ||
+                (fRow.worker_node_id && fRow.worker_node_id !== options.claim.workerNodeId)
+              ) {
+                runtimeCounters.staleWorkerRejections++;
+                throw new Error('STALE_WORKER_FENCED');
+              }
+            }
+            let pgProcessed = 0;
+            for (const p of profileData.recent_problems) {
+              const problemId = `${platform}_${p.external_id || p.title}`;
+              await client.query(
+                `INSERT INTO problems (id, platform, platform_problem_id, external_problem_id, title, slug, url, difficulty, topic, created_at)
+                 VALUES ($1, $2, $3, $3, $4, $5, $6, $7, $8, $9)
+                 ON CONFLICT (id) DO UPDATE SET
+                   title = EXCLUDED.title,
+                   slug = EXCLUDED.slug,
+                   url = EXCLUDED.url,
+                   difficulty = EXCLUDED.difficulty,
+                   topic = COALESCE(EXCLUDED.topic, problems.topic)`,
+                [problemId, platform, p.external_id || p.title, p.title, p.slug || null, p.url || null, p.difficulty || 'medium', p.topic || null, now]
+              );
+              await client.query(
+                `INSERT INTO user_problems (id, user_id, problem_id, solved_at, first_seen_at)
+                 VALUES ($1, $2, $3, $4, $5)
+                 ON CONFLICT (user_id, problem_id) DO NOTHING`,
+                [`${userId}_${problemId}`, userId, problemId, p.solved_at || now, now]
+              );
+              if (platform !== 'github') {
+                const canonicalId = normalizeCanonicalProblemId(platform, p.slug || p.url || p.external_id || p.title);
+                if (canonicalId) {
+                  await client.query(
+                    `INSERT INTO submission_evidence (
+                       id, user_id, platform, platform_account_id, external_submission_id, canonical_problem_id,
+                       submission_verdict, submitted_at, collected_at, evidence_source, verification_status, evidence_version
+                     ) VALUES ($1, $2, $3, $4, $5, $6, 'AC', $7, $8, $9, 'verified', 1)
+                     ON CONFLICT (platform, platform_account_id, external_submission_id) DO NOTHING`,
+                    [
+                      crypto.randomUUID(),
+                      userId,
+                      platform,
+                      account.id,
+                      String(p.external_id || canonicalId),
+                      canonicalId,
+                      p.solved_at || null,
+                      now,
+                      `${platform}_collector`
+                    ]
+                  );
+                }
+              }
+              pgProcessed++;
+            }
+
+            // Persist daily activity records for heatmap and insights.
+            // Full syncs replace with authoritative platform counts so legitimate historical corrections take effect;
+            // incremental syncs preserve higher same-day totals with GREATEST.
+            for (const act of profileData.activities) {
+              const actId = `${userId}_${platform}_${act.activity_date}`;
+              const solvedCount = Number(act.problems_solved || 0);
+              const subCount = Number(act.submissions || 0);
+              const conflictUpdate = isIncremental
+                ? `submission_count = GREATEST(activity_records.submission_count, EXCLUDED.submission_count),
+                   solved_count = GREATEST(activity_records.solved_count, EXCLUDED.solved_count),
+                   problems_solved = GREATEST(activity_records.problems_solved, EXCLUDED.problems_solved),
+                   submissions = GREATEST(activity_records.submissions, EXCLUDED.submissions),`
+                : `submission_count = EXCLUDED.submission_count,
+                   solved_count = EXCLUDED.solved_count,
+                   problems_solved = EXCLUDED.problems_solved,
+                   submissions = EXCLUDED.submissions,`;
+              await client.query(
+                `INSERT INTO activity_records (
+                   id, user_id, platform, activity_date,
+                   submission_count, solved_count,
+                   problems_solved, submissions, rating_change, metadata
+                 ) VALUES ($1, $2, $3, $4, $5, $6, $6, $5, $7, $8)
+                 ON CONFLICT (user_id, platform, activity_date) DO UPDATE SET
+                   ${conflictUpdate}
+                   rating_change = COALESCE(EXCLUDED.rating_change, activity_records.rating_change),
+                   metadata = COALESCE(EXCLUDED.metadata, activity_records.metadata)`,
+                [
+                  actId,
+                  userId,
+                  platform,
+                  act.activity_date,
+                  subCount,
+                  solvedCount,
+                  act.rating_change || 0,
+                  act.metadata ? JSON.stringify(act.metadata) : null
+                ]
+              );
+              pgProcessed++;
+            }
+
+            // Persist contests and user contest results
+            for (const c of profileData.contests) {
+              const contestId = `${platform}_${c.external_contest_id}`;
+              await client.query(
+                `INSERT INTO contests (
+                   id, platform, platform_contest_id, external_contest_id, title, name, contest_date, url
+                 ) VALUES ($1, $2, $3, $3, $4, $4, $5, $6)
+                 ON CONFLICT (platform, platform_contest_id) DO UPDATE SET
+                   external_contest_id = EXCLUDED.external_contest_id,
+                   title = EXCLUDED.title,
+                   name = EXCLUDED.name,
+                   contest_date = EXCLUDED.contest_date,
+                   url = COALESCE(EXCLUDED.url, contests.url)`,
+                [contestId, platform, c.external_contest_id, c.name, c.contest_date, c.url || null]
+              );
+
+              const contestResultId = `${userId}_${contestId}`;
+              await client.query(
+                `INSERT INTO contest_results (
+                   id, user_id, contest_id, rank, problems_solved,
+                   rating_before, rating_after, rating_change, performance, recorded_at
+                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                 ON CONFLICT (user_id, contest_id) DO UPDATE SET
+                   rank = EXCLUDED.rank,
+                   problems_solved = EXCLUDED.problems_solved,
+                   rating_before = EXCLUDED.rating_before,
+                   rating_after = EXCLUDED.rating_after,
+                   rating_change = EXCLUDED.rating_change,
+                   performance = COALESCE(EXCLUDED.performance, contest_results.performance),
+                   recorded_at = EXCLUDED.recorded_at`,
+                [
+                  contestResultId,
+                  userId,
+                  contestId,
+                  c.rank ?? null,
+                  c.problems_solved ?? null,
+                  c.rating_before ?? null,
+                  c.rating_after ?? null,
+                  c.rating_change ?? null,
+                  c.performance ?? null,
+                  now
+                ]
+              );
+              pgProcessed++;
+            }
+
             await client.query(
-              `UPDATE platform_accounts SET sync_status = 'completed', last_synced_at = $1, updated_at = $2 WHERE id = $3`,
-              [now, now, account.id]
+              `UPDATE platform_accounts
+               SET connection_status = 'connected',
+                   sync_status = 'synced',
+                   last_synced_at = $1,
+                   last_error = NULL,
+                   highest_rating = COALESCE($2, highest_rating),
+                   contest_count = $3,
+                   updated_at = $1
+               WHERE id = $4`,
+              [
+                now,
+                profileData.highest_rating ?? account.highest_rating ?? null,
+                Math.max(profileData.contest_count ?? profileData.contests.length, account.contest_count ?? 0),
+                account.id
+              ]
+            );
+
+            const newHash = computeSnapshotContentHash(profileData);
+            const prevHash = prevSnapshot
+              ? (prevSnapshot as any).content_hash || computeSnapshotContentHash(prevSnapshot)
+              : null;
+
+            if (prevHash && prevHash === newHash) {
+              runtimeCounters.skippedUnchangedSnapshots++;
+              if (profileData.activities.length > 0 || profileData.contests.length > 0) {
+                await layeredCache.bumpScopeVersion(`student:${userId}`, client);
+                await layeredCache.bumpScopeVersion(`public_profile:${userId}`, client);
+              }
+            } else {
+              snapshotChanged = true;
+              await client.query(
+                `INSERT INTO stat_snapshots (
+                   id, platform_account_id, user_id, platform, total_solved, easy_solved, medium_solved, hard_solved,
+                   rating, current_streak, longest_streak, active_days, total_submissions, content_hash, recorded_at
+                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+                [
+                  crypto.randomUUID(),
+                  account.id,
+                  userId,
+                  platform,
+                  profileData.total_solved,
+                  profileData.easy_solved,
+                  profileData.medium_solved,
+                  profileData.hard_solved,
+                  profileData.rating ?? null,
+                  profileData.current_streak ?? 0,
+                  profileData.longest_streak ?? 0,
+                  profileData.active_days ?? 0,
+                  profileData.total_submissions ?? 0,
+                  newHash,
+                  now
+                ]
+              );
+              await layeredCache.bumpScopeVersion(`student:${userId}`, client);
+              await layeredCache.bumpScopeVersion(`public_profile:${userId}`, client);
+              await layeredCache.bumpScopeVersion(`leaderboard:global`, client);
+            }
+
+            await client.query(
+              `UPDATE sync_logs SET status = 'success', completed_at = $1 WHERE id = $2`,
+              [now, syncLogId]
             );
           },
           (syncLocalReadCache = () => {
@@ -327,19 +605,27 @@ export class SyncService {
         if (process.env.DATABASE_URL) {
           try { syncLocalReadCache(); } catch { /* non-fatal read cache */ }
         }
-        try {
-          leaderboardService.recalculateUserScore(userId);
-        } catch {
-          // Non-fatal: background job will also recalculate
+        if (snapshotChanged || !isPostgresEnabled()) {
+          try {
+            leaderboardService.recalculateUserScore(userId);
+          } catch {
+            // Non-fatal: background job will also recalculate
+          }
         }
       } catch (dbError) {
         throw dbError;
       }
 
-      return { success: true, data: profileData };
+      runtimeCounters.syncPlatformSuccesses++;
+      runtimeCounters.syncPlatformDurationTotalMs += Date.now() - platformStartMs;
+      runtimeCounters.syncPlatformDurationCount++;
+      return { success: true, data: profileData, snapshotChanged };
     } catch (err: any) {
       const finishTime = new Date().toISOString();
       const errorMessage = err?.message || 'Unknown sync error';
+      runtimeCounters.syncPlatformFailures++;
+      runtimeCounters.syncPlatformDurationTotalMs += Date.now() - platformStartMs;
+      runtimeCounters.syncPlatformDurationCount++;
 
       // Update log with error
       await withAuthoritativeTransaction(
@@ -355,20 +641,22 @@ export class SyncService {
         WHERE id = ?
       `).run(finishTime, errorMessage, syncLogId));
 
-      // Update account status to error without deleting or overwriting previous valid statistics
-      await withAuthoritativeTransaction(
-        { operationType: 'update', entityType: 'platform-sync-state', entityId: `${userId}:${platform}`, payload: { userId, platform, status: 'error', error: errorMessage }, schemaVersion: 1 },
-        async (client) => {
-          await client.query(`UPDATE platform_accounts SET sync_status = 'error', last_error = $1, updated_at = $2 WHERE user_id = $3 AND platform = $4`, [errorMessage, new Date().toISOString(), userId, platform]);
-        },
-        () => db.prepare(`
-        UPDATE platform_accounts
-        SET connection_status = 'error',
-            sync_status = 'error',
-            last_error = ?,
-            updated_at = ?
-        WHERE user_id = ? AND platform = ?
-      `).run(errorMessage, finishTime, userId, platform));
+      if (errorMessage !== 'STALE_WORKER_FENCED') {
+        // Update account status to error without deleting or overwriting previous valid statistics
+        await withAuthoritativeTransaction(
+          { operationType: 'update', entityType: 'platform-sync-state', entityId: `${userId}:${platform}`, payload: { userId, platform, status: 'error', error: errorMessage }, schemaVersion: 1 },
+          async (client) => {
+            await client.query(`UPDATE platform_accounts SET sync_status = 'error', last_error = $1, updated_at = $2 WHERE user_id = $3 AND platform = $4`, [errorMessage, new Date().toISOString(), userId, platform]);
+          },
+          () => db.prepare(`
+          UPDATE platform_accounts
+          SET connection_status = 'error',
+              sync_status = 'error',
+              last_error = ?,
+              updated_at = ?
+          WHERE user_id = ? AND platform = ?
+        `).run(errorMessage, finishTime, userId, platform));
+      }
 
       return { success: false, error: errorMessage };
     } finally {
@@ -380,16 +668,18 @@ export class SyncService {
    * Sync all connected platforms for a user sequentially, isolating failures
    */
   async syncAll(userId: string): Promise<Record<PlatformType, { success: boolean; error?: string }>> {
+    const placeholders = ALL_SUPPORTED_PLATFORMS.map((_, i) => `$${i + 2}`).join(', ');
+    const sqlitePlaceholders = ALL_SUPPORTED_PLATFORMS.map(() => '?').join(', ');
     const accounts = isPostgresEnabled()
       ? (await postgresAdapter.query(
           `SELECT platform FROM platform_accounts
-           WHERE user_id = $1 AND verification_status = 'verified' AND platform IN ('leetcode', 'codechef', 'geeksforgeeks', 'codeforces', 'atcoder')`,
-          [userId]
+           WHERE user_id = $1 AND connection_status = 'connected' AND is_verified = 1 AND platform IN (${placeholders})`,
+          [userId, ...ALL_SUPPORTED_PLATFORMS]
         )).rows as unknown as { platform: PlatformType }[]
       : getDb().prepare(`
           SELECT platform FROM platform_accounts 
-          WHERE user_id = ? AND is_verified = 1 AND platform IN ('leetcode', 'codechef', 'geeksforgeeks', 'codeforces', 'atcoder')
-        `).all(userId) as { platform: PlatformType }[];
+          WHERE user_id = ? AND connection_status = 'connected' AND is_verified = 1 AND platform IN (${sqlitePlaceholders})
+        `).all(userId, ...ALL_SUPPORTED_PLATFORMS) as { platform: PlatformType }[];
 
     const results: Partial<Record<PlatformType, { success: boolean; error?: string }>> = {};
 

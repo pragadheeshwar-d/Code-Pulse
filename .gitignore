@@ -28,6 +28,11 @@ out/
 *.pem
 *.key
 *.cert
+Server SSH.txt
+*SSH*.txt
+*.dump
+*.dump.gpg
+*.sql.gz
 
 # Database Storage & Local Files
 /data/

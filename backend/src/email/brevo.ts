@@ -57,7 +57,10 @@ async function sendViaBrevo(params: {
   logLabel: string;
   urlForMock: string;
 }): Promise<{ success: boolean; id?: string }> {
-  const apiKey = process.env.BREVO_API_KEY?.trim();
+  const isTestEnv = process.env.VITEST === 'true' || process.env.NODE_ENV === 'test';
+  const apiKey = isTestEnv && process.env.ALLOW_LIVE_EMAIL_IN_TESTS !== 'true'
+    ? ''
+    : process.env.BREVO_API_KEY?.trim();
   const sender = parseSender(
     process.env.BREVO_FROM_EMAIL,
     process.env.BREVO_FROM_NAME?.trim() || 'CodePulse'
@@ -87,7 +90,8 @@ async function sendViaBrevo(params: {
         subject: params.subject,
         htmlContent: params.html,
         textContent: params.text
-      })
+      }),
+      signal: AbortSignal.timeout(8000)
     });
 
     const data: any = await res.json().catch(() => ({}));

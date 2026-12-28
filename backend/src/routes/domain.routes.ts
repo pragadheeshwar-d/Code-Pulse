@@ -1,5 +1,6 @@
 import { Router, Response } from 'express';
-import { AuthenticatedRequest, resolveAuth, requireAuth, DEFAULT_USER_ID } from '../middleware/auth.middleware.js';
+import { AuthenticatedRequest, resolveAuth, requireAuth } from '../middleware/auth.middleware.js';
+import { sendSanitizedError } from '../middleware/error.middleware.js';
 import { AnalyticsService } from '../services/analytics.service.js';
 import { PlatformService } from '../services/platform.service.js';
 import { getDb } from '../db/database.js';
@@ -12,12 +13,17 @@ const analyticsService = new AnalyticsService();
 const platformService = new PlatformService();
 
 router.use(resolveAuth);
-const getUserId = (req: AuthenticatedRequest): string => req.userId || DEFAULT_USER_ID;
+const getUserId = (req: AuthenticatedRequest): string => {
+  if (!req.userId) {
+    throw Object.assign(new Error('Authentication required'), { statusCode: 401 });
+  }
+  return req.userId;
+};
 
 /**
  * GET /api/users - Get current user profile and settings
  */
-router.get('/users', async (req: AuthenticatedRequest, res: Response) => {
+router.get('/users', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   const userId = getUserId(req);
   if (isPostgresEnabled()) {
     const user = (await postgresAdapter.query(
@@ -40,7 +46,7 @@ router.get('/users', async (req: AuthenticatedRequest, res: Response) => {
 /**
  * GET /api/users/profile - Alias for profile
  */
-router.get('/users/profile', async (req: AuthenticatedRequest, res: Response) => {
+router.get('/users/profile', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   const userId = getUserId(req);
   if (isPostgresEnabled()) {
     const user = (await postgresAdapter.query(
@@ -63,7 +69,7 @@ router.get('/users/profile', async (req: AuthenticatedRequest, res: Response) =>
 /**
  * GET /api/streaks - Dedicated streak & consistency metrics
  */
-router.get('/streaks', async (req: AuthenticatedRequest, res: Response) => {
+router.get('/streaks', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const userId = getUserId(req);
     const overview = await analyticsService.getDashboardOverview(userId);
@@ -79,14 +85,14 @@ router.get('/streaks', async (req: AuthenticatedRequest, res: Response) => {
       }
     });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendSanitizedError(res, req, err, 500);
   }
 });
 
 /**
  * GET /api/progress - Dedicated progress timeline & cumulative growth
  */
-router.get('/progress', async (req: AuthenticatedRequest, res: Response) => {
+router.get('/progress', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const userId = getUserId(req);
     const period = (req.query.period as string) || '30d';
@@ -101,77 +107,77 @@ router.get('/progress', async (req: AuthenticatedRequest, res: Response) => {
       }
     });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendSanitizedError(res, req, err, 500);
   }
 });
 
 /**
  * GET /api/leetcode - Direct LeetCode platform metrics
  */
-router.get('/leetcode', async (req: AuthenticatedRequest, res: Response) => {
+router.get('/leetcode', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const userId = getUserId(req);
     const platforms = await platformService.getPlatformAccountsWithStats(userId);
     const leetcode = platforms.find(p => p.platform === 'leetcode') || null;
     res.json({ success: true, data: leetcode });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendSanitizedError(res, req, err, 500);
   }
 });
 
 /**
  * GET /api/codechef - Direct CodeChef platform metrics
  */
-router.get('/codechef', async (req: AuthenticatedRequest, res: Response) => {
+router.get('/codechef', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const userId = getUserId(req);
     const platforms = await platformService.getPlatformAccountsWithStats(userId);
     const codechef = platforms.find(p => p.platform === 'codechef') || null;
     res.json({ success: true, data: codechef });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendSanitizedError(res, req, err, 500);
   }
 });
 
 /**
  * GET /api/gfg - Direct GeeksforGeeks platform metrics
  */
-router.get('/gfg', async (req: AuthenticatedRequest, res: Response) => {
+router.get('/gfg', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const userId = getUserId(req);
     const platforms = await platformService.getPlatformAccountsWithStats(userId);
     const gfg = platforms.find(p => p.platform === 'geeksforgeeks') || null;
     res.json({ success: true, data: gfg });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendSanitizedError(res, req, err, 500);
   }
 });
 
 /**
  * GET /api/codeforces - Direct Codeforces platform metrics
  */
-router.get('/codeforces', async (req: AuthenticatedRequest, res: Response) => {
+router.get('/codeforces', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const userId = getUserId(req);
     const platforms = await platformService.getPlatformAccountsWithStats(userId);
     const codeforces = platforms.find(p => p.platform === 'codeforces') || null;
     res.json({ success: true, data: codeforces });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendSanitizedError(res, req, err, 500);
   }
 });
 
 /**
  * GET /api/atcoder - Direct AtCoder platform metrics
  */
-router.get('/atcoder', async (req: AuthenticatedRequest, res: Response) => {
+router.get('/atcoder', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const userId = getUserId(req);
     const platforms = await platformService.getPlatformAccountsWithStats(userId);
     const atcoder = platforms.find(p => p.platform === 'atcoder') || null;
     res.json({ success: true, data: atcoder });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendSanitizedError(res, req, err, 500);
   }
 });
 
@@ -179,7 +185,7 @@ router.get('/atcoder', async (req: AuthenticatedRequest, res: Response) => {
  * GET /api/github - GitHub integration & status
  * Queries public GitHub user events or OAuth credentials if configured
  */
-router.get('/github', async (req: AuthenticatedRequest, res: Response) => {
+router.get('/github', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const userId = getUserId(req);
     let username = (req.query.username as string)?.trim();
@@ -265,7 +271,7 @@ router.get('/github', async (req: AuthenticatedRequest, res: Response) => {
       }
     });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendSanitizedError(res, req, err, 500);
   }
 });
 
@@ -347,7 +353,7 @@ router.post('/github/connect', requireAuth, async (req: AuthenticatedRequest, re
       }
     });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendSanitizedError(res, req, err, 500);
   }
 });
 
@@ -367,7 +373,7 @@ router.delete('/github', requireAuth, async (req: AuthenticatedRequest, res: Res
     );
     res.json({ success: true, data: { disconnected: true } });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendSanitizedError(res, req, err, 500);
   }
 });
 

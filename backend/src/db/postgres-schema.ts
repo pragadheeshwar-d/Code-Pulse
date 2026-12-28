@@ -833,5 +833,423 @@ export const POSTGRES_MIGRATIONS: PostgresMigration[] = [
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
     `
+  },
+  {
+    version: '011_better_auth_indexes',
+    sql: `
+      CREATE INDEX IF NOT EXISTS "session_userId_idx" ON "session" ("userId");
+      CREATE INDEX IF NOT EXISTS "account_userId_idx" ON "account" ("userId");
+      CREATE INDEX IF NOT EXISTS "verification_identifier_idx" ON "verification" ("identifier");
+    `
+  },
+  {
+    version: '012_performance_indexes',
+    sql: `
+      CREATE INDEX IF NOT EXISTS idx_platform_accounts_user_status ON platform_accounts(user_id, connection_status, is_verified);
+      CREATE INDEX IF NOT EXISTS idx_stat_snapshots_account_recorded ON stat_snapshots(platform_account_id, recorded_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_stat_snapshots_user_platform_recorded ON stat_snapshots(user_id, platform, recorded_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_activity_records_user_date ON activity_records(user_id, activity_date DESC);
+      CREATE INDEX IF NOT EXISTS idx_user_problems_user_solved ON user_problems(user_id, solved_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_sync_logs_user_started ON sync_logs(user_id, started_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_goals_user_created ON goals(user_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_leaderboard_scores_total ON leaderboard_scores(total_score DESC);
+      CREATE INDEX IF NOT EXISTS idx_contest_results_user ON contest_results(user_id, contest_id);
+      CREATE INDEX IF NOT EXISTS idx_platform_topics_user_platform ON platform_topics(user_id, platform);
+      CREATE INDEX IF NOT EXISTS idx_sync_jobs_status_lease ON sync_jobs(status, lease_expires_at) WHERE status IN ('pending', 'claimed', 'running');
+      CREATE INDEX IF NOT EXISTS idx_institution_members_user_status ON institution_members(user_id, status);
+      CREATE INDEX IF NOT EXISTS idx_institution_members_inst_role ON institution_members(institution_id, role, status);
+    `
+  },
+  {
+    version: '013_request_idempotency',
+    sql: `
+      CREATE TABLE IF NOT EXISTS request_idempotency (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        method TEXT NOT NULL,
+        path TEXT NOT NULL,
+        idempotency_key TEXT NOT NULL,
+        request_hash TEXT NOT NULL,
+        status_code INTEGER NOT NULL,
+        response_body TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        expires_at TIMESTAMPTZ NOT NULL,
+        UNIQUE(user_id, method, path, idempotency_key)
+      );
+      CREATE INDEX IF NOT EXISTS idx_request_idempotency_expires ON request_idempotency(expires_at);
+    `
+  },
+  {
+    version: '014_identity_and_integrity_constraints',
+    sql: `
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_user_id TEXT;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_users_auth_user_id_unique
+        ON users(auth_user_id) WHERE auth_user_id IS NOT NULL;
+
+      -- Safe non-destructive backfill: only link/create domain users where no email collision exists
+      INSERT INTO users (id, name, email, password_hash, image, role, auth_user_id, created_at, updated_at)
+      SELECT ba.id, COALESCE(NULLIF(TRIM(ba.name), ''), 'CodePulse User'), ba.email, '', ba.image, 'student', ba.id, ba."createdAt", ba."updatedAt"
+      FROM "user" ba
+      WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id = ba.id)
+        AND NOT EXISTS (SELECT 1 FROM users u2 WHERE LOWER(u2.email) = LOWER(ba.email));
+
+      UPDATE users u
+      SET auth_user_id = ba.id
+      FROM "user" ba
+      WHERE u.id = ba.id AND u.auth_user_id IS NULL;
+
+      INSERT INTO user_settings (id, user_id, auto_sync_interval, theme, notifications_enabled, updated_at)
+      SELECT 'set_' || u.id, u.id, '12h', 'dark', 1, NOW()
+      FROM users u
+      WHERE NOT EXISTS (SELECT 1 FROM user_settings s WHERE s.user_id = u.id)
+      ON CONFLICT (user_id) DO NOTHING;
+
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_join_requests_pending_unique
+        ON join_requests(institution_id, user_id) WHERE status = 'pending';
+
+      CREATE INDEX IF NOT EXISTS idx_users_email_lower ON users(LOWER(email));
+    `
+  },
+  {
+    version: '015_cache_versions_and_retention',
+    sql: `
+      CREATE TABLE IF NOT EXISTS cache_versions (
+        scope_key TEXT PRIMARY KEY,
+        version BIGINT NOT NULL DEFAULT 1,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS weekly_stat_aggregates (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        platform TEXT NOT NULL,
+        week_start DATE NOT NULL,
+        problems_solved INTEGER NOT NULL DEFAULT 0,
+        rating_open INTEGER,
+        rating_close INTEGER,
+        rating_min INTEGER,
+        rating_max INTEGER,
+        active_days INTEGER NOT NULL DEFAULT 0,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE(user_id, platform, week_start)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_weekly_stat_aggregates_user_week
+        ON weekly_stat_aggregates(user_id, week_start DESC);
+
+      ALTER TABLE stat_snapshots ADD COLUMN IF NOT EXISTS content_hash TEXT;
+    `
+  },
+  {
+    version: '016_sync_quotas_and_circuit_breakers',
+    sql: `
+      ALTER TABLE sync_jobs ADD COLUMN IF NOT EXISTS request_type TEXT NOT NULL DEFAULT 'regular';
+      ALTER TABLE sync_jobs ADD COLUMN IF NOT EXISTS triggered_platform TEXT;
+
+      CREATE TABLE IF NOT EXISTS sync_admissions (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        job_id TEXT NOT NULL REFERENCES sync_jobs(id) ON DELETE CASCADE,
+        request_type TEXT NOT NULL DEFAULT 'regular',
+        platform TEXT,
+        admitted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_sync_admissions_user_type_admitted
+        ON sync_admissions(user_id, request_type, admitted_at DESC);
+
+      CREATE TABLE IF NOT EXISTS initial_sync_history (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        platform TEXT NOT NULL,
+        last_username TEXT NOT NULL,
+        last_initial_sync_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        sync_count INTEGER NOT NULL DEFAULT 1,
+        UNIQUE(user_id, platform)
+      );
+
+      CREATE TABLE IF NOT EXISTS platform_circuit_breakers (
+        platform TEXT PRIMARY KEY,
+        state TEXT NOT NULL DEFAULT 'closed',
+        failure_count INTEGER NOT NULL DEFAULT 0,
+        retry_after_until TIMESTAMPTZ,
+        opened_at TIMESTAMPTZ,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `
+  },
+  {
+    version: '017_student_portal_onboarding_notifications',
+    sql: `
+      ALTER TABLE institutions ADD COLUMN IF NOT EXISTS join_code_expires_at TIMESTAMPTZ;
+      ALTER TABLE institutions ADD COLUMN IF NOT EXISTS join_code_revoked BOOLEAN NOT NULL DEFAULT FALSE;
+      ALTER TABLE institutions ADD COLUMN IF NOT EXISTS join_code_max_uses INTEGER;
+      ALTER TABLE institutions ADD COLUMN IF NOT EXISTS join_code_used_count INTEGER NOT NULL DEFAULT 0;
+
+      CREATE TABLE IF NOT EXISTS user_onboarding (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        current_step TEXT NOT NULL DEFAULT 'profile',
+        completed_steps TEXT NOT NULL DEFAULT '[]',
+        skipped_institution BOOLEAN NOT NULL DEFAULT FALSE,
+        is_completed BOOLEAN NOT NULL DEFAULT FALSE,
+        completed_at TIMESTAMPTZ,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS notifications (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        category TEXT NOT NULL,
+        title TEXT NOT NULL,
+        message TEXT NOT NULL,
+        link TEXT,
+        is_read BOOLEAN NOT NULL DEFAULT FALSE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        read_at TIMESTAMPTZ
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_notifications_user_unread
+        ON notifications(user_id, is_read, created_at DESC);
+    `
+  },
+  {
+    version: '018_phase6_courses_evidence_evaluation',
+    sql: `
+      CREATE TABLE IF NOT EXISTS departments (
+        id TEXT PRIMARY KEY,
+        institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+        code TEXT NOT NULL,
+        name TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE(institution_id, code)
+      );
+
+      CREATE TABLE IF NOT EXISTS sections (
+        id TEXT PRIMARY KEY,
+        institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+        department_id TEXT REFERENCES departments(id) ON DELETE SET NULL,
+        batch_id TEXT REFERENCES batches(id) ON DELETE SET NULL,
+        name TEXT NOT NULL,
+        academic_year TEXT,
+        status TEXT NOT NULL DEFAULT 'active',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE(institution_id, name)
+      );
+
+      CREATE TABLE IF NOT EXISTS professor_scopes (
+        id TEXT PRIMARY KEY,
+        institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+        professor_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        scope_type TEXT NOT NULL,
+        scope_id TEXT NOT NULL,
+        created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE(institution_id, professor_user_id, scope_type, scope_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS courses (
+        id TEXT PRIMARY KEY,
+        institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+        owner_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+        department_id TEXT REFERENCES departments(id) ON DELETE SET NULL,
+        batch_id TEXT REFERENCES batches(id) ON DELETE SET NULL,
+        title TEXT NOT NULL,
+        description TEXT,
+        audience_type TEXT NOT NULL DEFAULT 'institution',
+        audience_id TEXT,
+        status TEXT NOT NULL DEFAULT 'draft',
+        published_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_courses_institution_status ON courses(institution_id, status);
+
+      CREATE TABLE IF NOT EXISTS course_instructors (
+        course_id TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        role TEXT NOT NULL DEFAULT 'instructor',
+        PRIMARY KEY (course_id, user_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS course_modules (
+        id TEXT PRIMARY KEY,
+        course_id TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        description TEXT,
+        module_type TEXT NOT NULL DEFAULT 'reading',
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'published',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS course_resources (
+        id TEXT PRIMARY KEY,
+        module_id TEXT NOT NULL REFERENCES course_modules(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        resource_type TEXT NOT NULL DEFAULT 'link',
+        url TEXT NOT NULL,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS course_enrollments (
+        id TEXT PRIMARY KEY,
+        course_id TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+        student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        status TEXT NOT NULL DEFAULT 'active',
+        enrolled_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE(course_id, student_id)
+      );
+
+      ALTER TABLE assignments ADD COLUMN IF NOT EXISTS course_id TEXT REFERENCES courses(id) ON DELETE SET NULL;
+      ALTER TABLE assignments ADD COLUMN IF NOT EXISTS start_at TIMESTAMPTZ;
+      ALTER TABLE assignments ADD COLUMN IF NOT EXISTS evaluation_method TEXT NOT NULL DEFAULT 'auto_with_manual_fallback';
+      ALTER TABLE assignments ADD COLUMN IF NOT EXISTS max_marks INTEGER NOT NULL DEFAULT 100;
+      ALTER TABLE assignments ADD COLUMN IF NOT EXISTS policy_version INTEGER NOT NULL DEFAULT 1;
+
+      ALTER TABLE assignment_problems ADD COLUMN IF NOT EXISTS canonical_problem_id TEXT;
+      ALTER TABLE assignment_problems ADD COLUMN IF NOT EXISTS marks INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE assignment_problems ADD COLUMN IF NOT EXISTS evidence_supported BOOLEAN NOT NULL DEFAULT TRUE;
+
+      CREATE TABLE IF NOT EXISTS submission_evidence (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        platform TEXT NOT NULL,
+        platform_account_id TEXT NOT NULL,
+        external_submission_id TEXT NOT NULL,
+        canonical_problem_id TEXT NOT NULL,
+        submission_verdict TEXT NOT NULL,
+        submitted_at TIMESTAMPTZ,
+        collected_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        evidence_source TEXT NOT NULL,
+        verification_status TEXT NOT NULL DEFAULT 'verified',
+        evidence_version INTEGER NOT NULL DEFAULT 1,
+        UNIQUE(platform, platform_account_id, external_submission_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_submission_evidence_lookup
+        ON submission_evidence(user_id, platform, canonical_problem_id, submission_verdict);
+
+      CREATE TABLE IF NOT EXISTS assignment_evaluations (
+        id TEXT PRIMARY KEY,
+        assignment_id TEXT NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+        assignment_problem_id TEXT NOT NULL REFERENCES assignment_problems(id) ON DELETE CASCADE,
+        student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+        status TEXT NOT NULL DEFAULT 'NOT_STARTED',
+        evaluation_method TEXT NOT NULL DEFAULT 'auto',
+        evidence_id TEXT REFERENCES submission_evidence(id) ON DELETE SET NULL,
+        marks_awarded INTEGER NOT NULL DEFAULT 0,
+        max_marks INTEGER NOT NULL DEFAULT 0,
+        feedback TEXT,
+        evaluated_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+        policy_version INTEGER NOT NULL DEFAULT 1,
+        submitted_at TIMESTAMPTZ,
+        evaluated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE(assignment_problem_id, student_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_assignment_eval_inst_status
+        ON assignment_evaluations(institution_id, status);
+
+      CREATE TABLE IF NOT EXISTS assignment_evaluation_audit (
+        id TEXT PRIMARY KEY,
+        evaluation_id TEXT REFERENCES assignment_evaluations(id) ON DELETE SET NULL,
+        assignment_id TEXT NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+        student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+        actor_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        previous_status TEXT,
+        new_status TEXT NOT NULL,
+        previous_marks INTEGER,
+        new_marks INTEGER NOT NULL,
+        reason TEXT,
+        evaluation_method TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS announcements (
+        id TEXT PRIMARY KEY,
+        institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+        author_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+        title TEXT NOT NULL,
+        body TEXT NOT NULL,
+        audience_type TEXT NOT NULL DEFAULT 'institution',
+        audience_id TEXT,
+        status TEXT NOT NULL DEFAULT 'draft',
+        published_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_announcements_inst_status ON announcements(institution_id, status, created_at DESC);
+    `
+  },
+  {
+    version: '019_phase7_super_admin_and_audit',
+    sql: `
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS account_status TEXT NOT NULL DEFAULT 'active';
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS suspended_reason TEXT;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS suspended_at TIMESTAMPTZ;
+
+      ALTER TABLE institutions ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active';
+      ALTER TABLE institutions ADD COLUMN IF NOT EXISTS suspended_reason TEXT;
+
+      ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS actor_role TEXT;
+      ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS reason TEXT;
+      ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS outcome TEXT NOT NULL DEFAULT 'success';
+
+      CREATE TABLE IF NOT EXISTS security_events (
+        id TEXT PRIMARY KEY,
+        event_type TEXT NOT NULL,
+        severity TEXT NOT NULL DEFAULT 'medium',
+        actor_user_id TEXT,
+        target_user_id TEXT,
+        institution_id TEXT,
+        ip_address TEXT,
+        details TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_security_events_created ON security_events(created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS platform_configurations (
+        config_key TEXT PRIMARY KEY,
+        config_value TEXT NOT NULL,
+        value_type TEXT NOT NULL DEFAULT 'string',
+        description TEXT,
+        version INTEGER NOT NULL DEFAULT 1,
+        updated_by TEXT,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `
+  },
+  {
+    version: '020_phase7_2_super_admin_mfa',
+    sql: `
+      ALTER TABLE "user" ADD COLUMN IF NOT EXISTS "twoFactorEnabled" BOOLEAN DEFAULT FALSE;
+
+      CREATE TABLE IF NOT EXISTS "twoFactor" (
+        id TEXT PRIMARY KEY,
+        secret TEXT NOT NULL,
+        "backupCodes" TEXT NOT NULL,
+        "userId" TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+        verified BOOLEAN DEFAULT TRUE,
+        "failedVerificationCount" INTEGER DEFAULT 0,
+        "lockedUntil" TIMESTAMPTZ
+      );
+      CREATE INDEX IF NOT EXISTS "idx_twoFactor_userId" ON "twoFactor"("userId");
+      CREATE INDEX IF NOT EXISTS "idx_twoFactor_secret" ON "twoFactor"(secret);
+
+      CREATE TABLE IF NOT EXISTS session_mfa_assurance (
+        session_id TEXT PRIMARY KEY REFERENCES "session"(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+        mfa_verified_at TIMESTAMPTZ,
+        reauthenticated_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_session_mfa_user ON session_mfa_assurance(user_id);
+    `
   }
 ];

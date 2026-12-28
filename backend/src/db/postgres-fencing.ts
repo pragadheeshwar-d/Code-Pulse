@@ -290,23 +290,26 @@ export async function withAuthoritativeTransaction<T = void>(
   pgWork: (client: PoolClient) => Promise<T>,
   sqliteWork: () => T | unknown
 ): Promise<T> {
-  const ctx = getReplicationContext();
   const isSqliteTestFixture =
     (process.env.VITEST === 'true' || process.env.NODE_ENV === 'test') &&
     Boolean(process.env.DATABASE_PATH) &&
     process.env.DB_DIALECT !== 'postgres';
-  if (isActiveActiveMode()) {
-    if (process.env.NODE_ROLE === 'standby') {
-      throw new Error('STANDBY_READ_ONLY');
-    }
-    return withPostgresFencedTransaction(postgresAdapter.getPool(), ctx, event, pgWork);
-  }
   if (!isSqliteTestFixture && (process.env.DATABASE_URL || process.env.DB_DIALECT === 'postgres')) {
-    if (!primaryWriteEnabled) {
-      throw new Error('WRITE_AUTHORITY_UNAVAILABLE');
+    const pool = postgresAdapter.getPool();
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await pgWork(client);
+      await client.query('COMMIT');
+      return result;
+    } catch (err) {
+      try { await client.query('ROLLBACK'); } catch { /* ignore */ }
+      throw err;
+    } finally {
+      client.release();
     }
-    return withPostgresFencedTransaction(postgresAdapter.getPool(), ctx, event, pgWork);
   }
+  const ctx = getReplicationContext();
   return withReplicatedTransaction(getDb(), ctx, event, sqliteWork) as T;
 }
 

@@ -19,7 +19,7 @@ export class CodeChefCollector extends BaseCollector {
 
   async fetchProfile(username: string): Promise<NormalizedProfileData> {
     const url = `https://www.codechef.com/users/${encodeURIComponent(username)}`;
-    const res = await this.fetchWithTimeout(url);
+    const res = await this.fetchWithRetry(url);
 
     if (!res.ok) {
       throw new Error(`CodeChef request failed with status: ${res.status}`);

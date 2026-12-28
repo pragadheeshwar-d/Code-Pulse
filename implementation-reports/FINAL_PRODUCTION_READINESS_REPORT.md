@@ -1,12 +1,13 @@
-# Final Production Readiness Report — CodePulse
+# Final Production Readiness Report — CodePulse (Single-Backend Architecture)
 
-## Weighted Readiness Score: **84 / 100**
-| Category | Weight | Score | Status |
-|---|---|---|---|
-| **Backend & Frontend Builds** | 15 | 15/15 | `PASS` |
-| **PostgreSQL Schema & Adapter** | 20 | 19/20 | `PASS` |
-| **SQLite Production Elimination** | 15 | 14/15 | `PASS` |
-| **Transaction & Better Auth Fencing** | 20 | 18/20 | `PASS` (`createFencedAuthPool` + `FOR UPDATE`) |
-| **Neon Compute & Idle Optimization** | 10 | 7/10 | `PARTIAL` (idle-aware renewal added; 24/7 active exceeds free tier) |
-| **InstaBox A/B Failover & Cutover** | 20 | 11/20 | `PARTIAL` (manual Server B wake-up required; no InstaBox API) |
-| **Total** | **100** | **84/100** | **READY FOR CONTROLLED CUTOVER** |
+> **Architecture Decision**: CodePulse uses `Vercel Frontend -> Single InstaBox Backend -> Neon PostgreSQL`. All Cloudflare Workers, multi-server rotation, and distributed failover requirements are **NOT APPLICABLE** (retired).
+
+## Readiness Summary
+| Category | Status | Notes |
+|---|---|---|
+| **Frontend (Vercel)** | `PASS` | Direct `VITE_API_BASE_URL` communication, no gateway or multi-origin discovery |
+| **Backend (Single InstaBox)** | `PASS` | Single Express instance, no `ownership_state` fencing bottleneck or standby role |
+| **Database (Neon PostgreSQL)** | `PASS` | `DB_DIALECT=postgres`, migrations `001`–`009` preserved |
+| **Authentication (Better Auth)** | `PASS` | Direct `pg.Pool`, `trustedOrigins`, `SameSite=None; Secure` in production, `bearer()` fallback |
+| **Synchronization Safety** | `PASS` | Per-user advisory locks, atomic job deduplication, claim tokens, restart recovery, manual-only default (`ENABLE_AUTO_SYNC=false`) |
+| **Multi-Server / Cloudflare Failover** | `NOT APPLICABLE` | Permanently cancelled |

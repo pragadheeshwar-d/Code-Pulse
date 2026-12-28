@@ -10,34 +10,48 @@ import apiRouter from './routes/api.routes.js';
 import authRouter from './routes/auth.routes.js';
 import domainRouter from './routes/domain.routes.js';
 import portalRouter from './routes/portal.routes.js';
+import phase6Router from './routes/phase6.routes.js';
+import phase7Router from './routes/phase7.routes.js';
+import mfaRouter from './routes/mfa.routes.js';
 import { errorHandler, notFoundHandler } from './middleware/error.middleware.js';
-import { writeAdmissionMiddleware } from './middleware/write-admission.middleware.js';
-import { initializeOwnershipSchema, isPromotionEligible, readOwnership } from './db/ownership.js';
-import { getReplicationStatus } from './db/replication.js';
-import { hasIncompleteRecoveryMarker } from './db/snapshot.js';
-import { getDb } from './db/database.js';
-import { isActiveActiveMode, isPostgresEnabled } from './db/postgres-fencing.js';
-import { createReplicationTransport } from './replication/transport.js';
-import { createReplicationHandlers } from './replication/handlers.js';
-import { standbyLifecycle } from './replication/standby-lifecycle.js';
-import { syncManager } from './replication/sync-manager.js';
+import { isPostgresEnabled } from './db/postgres-fencing.js';
 import { sqliteAdapter } from './db/adapter/index.js';
+import { randomUUID } from 'node:crypto';
+import { getRuntimeMetrics, logStructured, recordRequestMetric } from './utils/runtimeMetrics.js';
+import { requireAuth, requireRole, resolveAuth } from './middleware/auth.middleware.js';
+import { isServerDraining, setServerDraining, verifyGatewayOrigin } from './middleware/gatewayOrigin.middleware.js';
+import { idempotencyMiddleware } from './middleware/idempotency.middleware.js';
 
 export function createApp() {
   const app = express();
-  if (!isPostgresEnabled()) {
-    sqliteAdapter.connect();
-    initializeOwnershipSchema();
-  }
   const isProduction = process.env.NODE_ENV === 'production';
+  const isSqliteTestFixture =
+    (process.env.VITEST === 'true' || process.env.NODE_ENV === 'test') &&
+    Boolean(process.env.DATABASE_PATH) &&
+    process.env.DB_DIALECT !== 'postgres';
 
-  // Enable trust proxy for reverse proxies & Cloudflare CDN
+  if (isProduction && !process.env.DATABASE_URL) {
+    throw new Error('POSTGRES_REQUIRED_IN_PRODUCTION: DATABASE_URL is required; SQLite fallback is disabled.');
+  }
+  if (!isPostgresEnabled() && !isProduction) {
+    sqliteAdapter.connect();
+  }
+
+  // Enable trust proxy for reverse proxies (e.g. InstaBox / Nginx)
   app.set('trust proxy', 1);
 
   // 1. Security Headers via Helmet
   app.use(
     helmet({
-      contentSecurityPolicy: false, // Managed by reverse proxy / CDN headers in production
+      contentSecurityPolicy:
+        isProduction && process.env.SERVE_FRONTEND !== 'true'
+          ? {
+              directives: {
+                defaultSrc: ["'none'"],
+                frameAncestors: ["'none'"]
+              }
+            }
+          : false,
       crossOriginEmbedderPolicy: false,
       crossOriginResourcePolicy: { policy: 'cross-origin' }
     })
@@ -49,15 +63,21 @@ export function createApp() {
     .map((o) => o.trim())
     .filter(Boolean);
 
+  const devOrigins = isProduction
+    ? []
+    : [
+        'http://localhost:5173',
+        'http://localhost:3000',
+        'http://127.0.0.1:5173',
+        'http://127.0.0.1:3000'
+      ];
+
   const allowedOrigins = Array.from(
     new Set([
       process.env.FRONTEND_URL,
       process.env.BETTER_AUTH_URL,
       ...extraCorsOrigins,
-      'http://localhost:5173',
-      'http://localhost:3000',
-      'http://127.0.0.1:5173',
-      'http://127.0.0.1:3000'
+      ...devOrigins
     ].filter(Boolean) as string[])
   );
 
@@ -66,7 +86,7 @@ export function createApp() {
       origin: (origin, callback) => {
         // Allow requests with no origin (e.g. mobile apps, curl, server-to-server)
         if (!origin) return callback(null, true);
-        if (!isProduction || allowedOrigins.includes(origin) || allowedOrigins.includes('*')) {
+        if (!isProduction || allowedOrigins.includes(origin)) {
           return callback(null, true);
         }
         return callback(new Error(`CORS blocked for origin: ${origin}`));
@@ -81,15 +101,36 @@ export function createApp() {
   // 3. Rate Limiting for Security
   const generalLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
-    max: 600, // Limit each IP to 600 requests per 15 minutes
+    max: Math.max(60, Number(process.env.RATE_LIMIT_MAX || 600)), // Limit each IP to 600 requests per 15 minutes
     standardHeaders: true,
     legacyHeaders: false,
     message: { success: false, error: 'Too many requests, please try again later.' }
   });
 
+  // Request ID + lightweight latency metrics
+  app.use((req, res, next) => {
+    const requestId = (req.headers['x-request-id'] as string) || randomUUID().slice(0, 12);
+    res.setHeader('X-Request-Id', requestId);
+    const startNs = process.hrtime.bigint();
+    res.on('finish', () => {
+      const durationMs = Number(process.hrtime.bigint() - startNs) / 1e6;
+      recordRequestMetric(durationMs, res.statusCode);
+      if (res.statusCode >= 500) {
+        logStructured('error', 'http.request.error', {
+          requestId,
+          method: req.method,
+          path: req.path,
+          statusCode: res.statusCode,
+          durationMs: Number(durationMs.toFixed(2))
+        });
+      }
+    });
+    next();
+  });
+
   const authLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
-    max: 30, // Limit sensitive auth operations to 30 per 15 minutes per IP
+    max: process.env.VITEST === 'true' ? 120 : 30, // Limit sensitive auth operations to 30 per 15 minutes per IP in production
     standardHeaders: true,
     legacyHeaders: false,
     message: { success: false, error: 'Too many authentication attempts, please try again later.' }
@@ -109,7 +150,16 @@ export function createApp() {
     message: { success: false, error: 'Too many profile verification requests, please try again in a few minutes.' }
   });
 
+  const metricsLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 30,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { success: false, error: 'Too many metrics requests, please slow down.' }
+  });
+
   app.use('/api/', generalLimiter);
+  app.use(verifyGatewayOrigin);
   app.use('/api/auth/sign-in', authLimiter);
   app.use('/api/auth/sign-up', authLimiter);
   app.use('/api/auth/forget-password', authLimiter);
@@ -117,26 +167,40 @@ export function createApp() {
   app.use('/api/auth/send-verification-email', authLimiter);
   app.use('/api/auth/login', authLimiter);
   app.use('/api/auth/register', authLimiter);
+  app.use('/api/auth/two-factor', authLimiter);
+  app.use('/api/admin/mfa/enroll', authLimiter);
+  app.use('/api/admin/mfa/verify', authLimiter);
+  app.use('/api/admin/mfa/reauth', authLimiter);
   app.use('/api/profiles/verification', verificationLimiter);
   app.use('/api/platforms/verification', verificationLimiter);
-
-  // Protect custom auth and Better Auth mutations as well as application APIs.
-  app.use('/api', writeAdmissionMiddleware);
 
   // 4. Custom Auth helper endpoints (mounted before catch-all Better Auth handler)
   app.use('/api/auth', authRouter);
 
   // 5. Better Auth Central Handler
   // Note: Better Auth must be mounted BEFORE body-parsing middleware to handle its own request streams
-  app.all('/api/auth/*', toNodeHandler(auth));
+  const betterAuthHandler = toNodeHandler(auth);
+  app.all('/api/auth/*', (req, res, next) => {
+    Promise.resolve(betterAuthHandler(req, res)).catch((err) => {
+      console.error('[BetterAuth] Handler error:', err?.message || err);
+      if (!res.headersSent) {
+        res.status(503).json({
+          success: false,
+          error: 'Authentication service is temporarily unavailable. Please try again.'
+        });
+        return;
+      }
+      next(err);
+    });
+  });
 
   // 6. Request Body Parsing for standard API and domain endpoints
   app.use(express.json({ limit: '1mb' }));
   app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
   // 7. Health Endpoints
-  const healthResponse = (req: express.Request, res: express.Response) => {
-    const autoSyncEnabled = process.env.ENABLE_AUTO_SYNC !== 'false';
+  const healthResponse = (_req: express.Request, res: express.Response) => {
+    const autoSyncEnabled = process.env.ENABLE_AUTO_SYNC === 'true';
     const isSqliteTestFixture =
       (process.env.VITEST === 'true' || process.env.NODE_ENV === 'test') &&
       Boolean(process.env.DATABASE_PATH) &&
@@ -153,10 +217,8 @@ export function createApp() {
       timestamp: new Date().toISOString(),
       uptime: Math.floor(process.uptime()),
       version: process.env.APP_VERSION || process.env.GIT_SHA || '1.0.0',
-      nodeRole: isActiveActiveMode() ? 'active' : (process.env.NODE_ROLE || 'primary'),
-      deploymentMode: isActiveActiveMode() ? 'active-active' : 'active-passive',
-      nodeId: process.env.NODE_ID || process.env.SERVER_ID || 'codepulse',
-      autoSyncEnabled: isActiveActiveMode() ? process.env.ENABLE_AUTO_SYNC === 'true' : autoSyncEnabled,
+      deploymentMode: 'single-instance',
+      autoSyncEnabled,
       dbMode,
       auth: 'better-auth',
       environment: process.env.NODE_ENV || 'development'
@@ -166,54 +228,96 @@ export function createApp() {
   app.get('/health', healthResponse);
   app.get('/api/health', healthResponse);
 
-  app.get('/health/live', (_req, res) => res.json({ status: 'ok', role: process.env.NODE_ROLE || 'primary' }));
+  let lastSchemaCheckAt = 0;
+  let lastSchemaOk = false;
+  let lastMissingTables: string[] = [];
+
+  app.get('/health/live', (_req, res) => res.json({ status: 'ok', deploymentMode: 'active-standby' }));
   app.get('/health/ready', async (_req, res) => {
-    const role = (process.env.NODE_ROLE || 'primary').toLowerCase();
-    const isSqliteTestFixture =
+    if (isServerDraining()) {
+      return res.status(503).json({ ready: false, draining: true, mode: process.env.DEPLOYMENT_MODE || 'active-standby' });
+    }
+    const isSqliteFixture =
       (process.env.VITEST === 'true' || process.env.NODE_ENV === 'test') &&
       Boolean(process.env.DATABASE_PATH) &&
       process.env.DB_DIALECT !== 'postgres';
-    if (!process.env.DATABASE_URL || isSqliteTestFixture) {
+    if (isSqliteFixture && !isProduction) {
       const dbHealth = sqliteAdapter.healthCheck();
-      return res.status(dbHealth.ok ? 200 : 503).json({ ready: dbHealth.ok, role, source: 'sqlite-local' });
+      return res.status(dbHealth.ok ? 200 : 503).json({ ready: dbHealth.ok, mode: 'test-sqlite', source: 'sqlite-local' });
+    }
+    if (!process.env.DATABASE_URL) {
+      if (!isProduction && process.env.ALLOW_DEV_SQLITE === 'true') {
+        const dbHealth = sqliteAdapter.healthCheck();
+        return res.status(dbHealth.ok ? 200 : 503).json({ ready: dbHealth.ok, mode: 'dev-sqlite', source: 'sqlite-local' });
+      }
+      return res.status(503).json({ ready: false, mode: 'postgresql', error: 'POSTGRES_CONFIGURATION_MISSING' });
     }
     try {
       const { postgresAdapter } = await import('./db/adapter/postgres.adapter.js');
-      const pool = postgresAdapter.getPool();
-      if (isActiveActiveMode()) {
-        await pool.query('SELECT 1');
-        return res.status(200).json({
-          ready: true,
-          mode: 'active-active',
-          role: 'active',
-          nodeId: process.env.NODE_ID || process.env.SERVER_ID || 'codepulse',
-          source: 'postgresql'
+      await postgresAdapter.getPool().query('SELECT 1');
+      if (!lastSchemaOk || Date.now() - lastSchemaCheckAt > 30_000) {
+        const schema = await postgresAdapter.verifyRequiredSchema();
+        lastSchemaOk = schema.ok;
+        lastMissingTables = schema.missingTables;
+        lastSchemaCheckAt = Date.now();
+      }
+      if (!lastSchemaOk) {
+        return res.status(503).json({
+          ready: false,
+          mode: 'postgresql',
+          source: 'postgresql',
+          error: 'AUTH_OR_APP_SCHEMA_UNAVAILABLE',
+          missingTables: lastMissingTables
         });
       }
-      const { isPrimaryWriteEnabled } = await import('./db/postgres-fencing.js');
-      const { rows } = await pool.query(
-        'SELECT holder_node_id, leadership_epoch, lease_expires_at FROM ownership_state WHERE id = 1'
-      );
-      const row = rows[0];
-      const leaseValid = Boolean(row?.lease_expires_at && new Date(row.lease_expires_at).getTime() > Date.now());
-      if (role === 'primary') {
-        const nodeId = process.env.NODE_ID || process.env.REPLICATION_NODE_ID || 'codepulse';
-        const ready = Boolean(row && row.holder_node_id === nodeId && leaseValid && isPrimaryWriteEnabled());
-        return res.status(ready ? 200 : 503).json({ ready, role, source: 'postgresql', leaseValid, epoch: row?.leadership_epoch ?? 0 });
-      }
-      return res.status(200).json({ ready: true, role, source: 'postgresql', leaseValid, epoch: row?.leadership_epoch ?? 0 });
+      return res.status(200).json({
+        ready: true,
+        dbConnected: true,
+        nodeId: process.env.NODE_ID || process.env.SERVER_ID || 'codepulse',
+        version: process.env.APP_VERSION || process.env.GIT_SHA || '1.0.0',
+        mode: 'postgresql',
+        source: 'postgresql'
+      });
     } catch {
-      return res.status(503).json({ ready: false, role, source: 'postgresql', error: 'DATABASE_UNAVAILABLE' });
+      lastSchemaOk = false;
+      return res.status(503).json({ ready: false, dbConnected: false, mode: 'postgresql', source: 'postgresql', error: 'DATABASE_UNAVAILABLE' });
     }
   });
+
+  app.post('/_internal/quiesce', async (req, res) => {
+    const opsSecret = process.env.OPS_AUTH_SECRET || process.env.GATEWAY_ORIGIN_SECRET;
+    const provided = req.headers['x-ops-secret'] as string | undefined;
+    if (!opsSecret || !provided || provided !== opsSecret) {
+      return res.status(401).json({ success: false, error: 'Unauthorized internal lifecycle call' });
+    }
+    const { syncJobService } = await import('./services/syncJob.service.js');
+    syncJobService.stopRecoveryLoop();
+    return res.json({ success: true, quiesced: true, nodeId: process.env.NODE_ID || process.env.SERVER_ID || 'codepulse' });
+  });
+
+  app.post('/_internal/drain', async (req, res) => {
+    const opsSecret = process.env.OPS_AUTH_SECRET || process.env.GATEWAY_ORIGIN_SECRET;
+    const provided = req.headers['x-ops-secret'] as string | undefined;
+    if (!opsSecret || !provided || provided !== opsSecret) {
+      return res.status(401).json({ success: false, error: 'Unauthorized internal lifecycle call' });
+    }
+    setServerDraining(true);
+    const { syncJobService } = await import('./services/syncJob.service.js');
+    syncJobService.stopRecoveryLoop();
+    await syncJobService.drain(4000);
+    return res.json({ success: true, draining: true, nodeId: process.env.NODE_ID || process.env.SERVER_ID || 'codepulse' });
+  });
   app.get('/health/database', async (_req, res) => {
-    const isSqliteTestFixture =
+    const isSqliteFixture =
       (process.env.VITEST === 'true' || process.env.NODE_ENV === 'test') &&
       Boolean(process.env.DATABASE_PATH) &&
       process.env.DB_DIALECT !== 'postgres';
-    if (!process.env.DATABASE_URL || isSqliteTestFixture) {
+    if (isSqliteFixture && !isProduction) {
       const health = sqliteAdapter.healthCheck();
       return res.status(health.ok ? 200 : 503).json(health);
+    }
+    if (!process.env.DATABASE_URL) {
+      return res.status(503).json({ ok: false, mode: 'postgresql', error: 'POSTGRES_CONFIGURATION_MISSING' });
     }
     try {
       const { postgresAdapter } = await import('./db/adapter/postgres.adapter.js');
@@ -227,133 +331,24 @@ export function createApp() {
     const { readCache } = await import('./db/read-cache.js');
     res.json(readCache.getHealth());
   });
-  app.get('/health/ownership', async (_req, res) => {
-    const role = (process.env.NODE_ROLE || 'primary').toLowerCase();
-    const required = process.env.WRITE_AUTHORITY_REQUIRED === 'true' || process.env.NODE_ENV === 'production';
-    const dbPath = process.env.DATABASE_PATH || '';
-    const promotion = isPromotionEligible(dbPath);
-    if (process.env.DATABASE_URL) {
-      try {
-        const { postgresAdapter } = await import('./db/adapter/postgres.adapter.js');
-        const { isPrimaryWriteEnabled } = await import('./db/postgres-fencing.js');
-        const { rows } = await postgresAdapter.getPool().query(
-          'SELECT holder_node_id, leadership_epoch, lease_expires_at FROM ownership_state WHERE id = 1'
-        );
-        const row = rows[0];
-        const leaseValid = Boolean(row?.lease_expires_at && new Date(row.lease_expires_at).getTime() > Date.now());
-        const status = !row ? 'unavailable' : leaseValid ? 'present' : 'expired';
-        return res.status(role === 'primary' && !leaseValid ? 503 : 200).json({
-          source: 'postgresql',
-          status,
-          role,
-          holderNodeId: row?.holder_node_id || null,
-          leadershipEpoch: Number(row?.leadership_epoch ?? 0),
-          expiresAt: row?.lease_expires_at || null,
-          leaseValid,
-          fencingActive: isPrimaryWriteEnabled(),
-          promotionEligible: promotion.eligible,
-          promotionBlockedReason: promotion.eligible ? null : promotion.reason
-        });
-      } catch {
-        return res.status(503).json({
-          source: 'postgresql',
-          status: 'unavailable',
-          role,
-          holderNodeId: null,
-          leadershipEpoch: 0,
-          expiresAt: null,
-          leaseValid: false,
-          fencingActive: false,
-          promotionEligible: false,
-          promotionBlockedReason: 'DATABASE_UNAVAILABLE'
-        });
-      }
-    }
-    const lease = readOwnership();
-    res.json({
-      source: 'sqlite-local',
-      status: required ? (lease ? 'present' : 'unavailable') : 'not_required',
-      role,
-      holderNodeId: lease?.holderNodeId || null,
-      leadershipEpoch: lease?.leadershipEpoch ?? 0,
-      expiresAt: lease?.expiresAt || null,
-      promotionEligible: promotion.eligible,
-      promotionBlockedReason: promotion.eligible ? null : promotion.reason
-    });
-  });
-  app.get('/health/replication', async (_req, res) => {
-    const dbStatus = getReplicationStatus(getDb());
-    const syncHealth = syncManager.getSyncHealth();
-    let postgresLeadershipEpoch: number | null = null;
-    if (process.env.DATABASE_URL) {
-      try {
-        const { postgresAdapter } = await import('./db/adapter/postgres.adapter.js');
-        const { rows } = await postgresAdapter.getPool().query('SELECT leadership_epoch FROM ownership_state WHERE id = 1');
-        postgresLeadershipEpoch = rows[0] ? Number(rows[0].leadership_epoch) : null;
-      } catch {
-        postgresLeadershipEpoch = null;
-      }
-    }
-    res.json({
-      ...dbStatus,
-      ...syncHealth,
-      postgresLeadershipEpoch
-    });
-  });
-  app.get('/health/memory', (_req, res) => {
-    const dbHealth = sqliteAdapter.healthCheck();
-    const syncHealth = syncManager.getSyncHealth();
-    const repStatus = getReplicationStatus(getDb());
-    const lease = readOwnership();
-    res.status(dbHealth.ok ? 200 : 503).json({
-      status: dbHealth.ok ? 'ok' : 'degraded',
-      role: syncHealth.role,
-      peerConnected: syncHealth.peerConnected,
-      lastSuccessfulSyncAt: syncHealth.lastSuccessfulSyncAt,
-      localSequence: syncHealth.localSequence,
-      peerSequence: syncHealth.peerSequence,
-      replicationLag: syncHealth.replicationLag,
-      pendingEventCount: syncHealth.pendingEventCount,
-      lastCheckpointAt: syncHealth.lastCheckpointAt,
-      stateChecksum: repStatus.stateChecksum,
-      leadershipEpoch: lease?.leadershipEpoch ?? repStatus.leadershipEpoch ?? 0
-    });
-  });
-  app.get('/health/recovery', (_req, res) => {
-    const dbPath = process.env.DATABASE_PATH || '';
-    const incomplete = hasIncompleteRecoveryMarker(dbPath);
-    const syncHealth = syncManager.getSyncHealth();
-    const promotion = isPromotionEligible(dbPath, incomplete);
-    res.status(incomplete ? 503 : 200).json({
-      status: incomplete ? 'incomplete_recovery' : syncHealth.recoveryStatus,
-      incompleteRecoveryMarker: incomplete,
-      snapshotStatus: syncHealth.snapshotStatus,
-      recoveryStatus: syncHealth.recoveryStatus,
-      promotionEligible: promotion.eligible,
-      promotionBlockedReason: promotion.eligible ? null : promotion.reason,
-      lastError: syncHealth.lastError
-    });
-  });
-  app.get('/health/standby', (_req, res) => {
-    const syncHealth = syncManager.getSyncHealth();
-    const standbyHealth = standbyLifecycle.getStandbyHealth();
-    res.json({
-      ...standbyHealth,
-      peerConnected: syncHealth.peerConnected,
-      lastSuccessfulSyncAt: syncHealth.lastSuccessfulSyncAt,
-      pendingEventCount: syncHealth.pendingEventCount,
-      localSequence: syncHealth.localSequence,
-      peerSequence: syncHealth.peerSequence,
-      replicationLag: syncHealth.replicationLag
-    });
-  });
-  // Intentionally unconfigured unless both peer secret and node identity are
-  // supplied. This is an internal peer endpoint, not a public API.
-  app.use('/internal/replication', createReplicationTransport(createReplicationHandlers()));
 
   // 8. Domain & Application API Routers
+  // Default sensitive/authenticated API responses to private, no-store for CDN/Cloudflare safety
+  app.use('/api', (req, res, next) => {
+    if (req.method !== 'GET' || req.headers.authorization || req.headers.cookie) {
+      res.setHeader('Cache-Control', 'private, no-store');
+    }
+    next();
+  });
+  app.get('/api/admin/metrics', metricsLimiter, requireAuth, requireRole('super_admin'), (_req, res) => {
+    res.json({ success: true, data: getRuntimeMetrics() });
+  });
+  app.use('/api', resolveAuth, idempotencyMiddleware);
   app.use('/api', domainRouter);
   app.use('/api', portalRouter);
+  app.use('/api/admin/mfa', mfaRouter);
+  app.use('/api', phase6Router);
+  app.use('/api', phase7Router);
   app.use('/api', apiRouter);
 
   // 8b. Optional Single-Port Static Frontend Serving (for InstaBox / VPS / Docker)

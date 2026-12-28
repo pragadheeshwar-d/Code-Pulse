@@ -68,7 +68,17 @@ describe('Real PostgreSQL Integration, FOR UPDATE Fencing & Migration Suite', ()
       '007_leaderboard_full_columns',
       '008_settings_full_columns',
       '009_active_active_sync_leases',
-      '010_portals_and_rbac'
+      '010_portals_and_rbac',
+      '011_better_auth_indexes',
+      '012_performance_indexes',
+      '013_request_idempotency',
+      '014_identity_and_integrity_constraints',
+      '015_cache_versions_and_retention',
+      '016_sync_quotas_and_circuit_breakers',
+      '017_student_portal_onboarding_notifications',
+      '018_phase6_courses_evidence_evaluation',
+      '019_phase7_super_admin_and_audit',
+      '020_phase7_2_super_admin_mfa'
     ]);
 
     // Idempotent second run

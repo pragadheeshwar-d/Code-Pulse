@@ -1,4 +1,25 @@
-export type PlatformType = 'leetcode' | 'codechef' | 'geeksforgeeks' | 'codeforces' | 'atcoder';
+export type PlatformType = 'leetcode' | 'codechef' | 'geeksforgeeks' | 'codeforces' | 'atcoder' | 'github';
+
+export const ALL_SUPPORTED_PLATFORMS: readonly PlatformType[] = [
+  'leetcode',
+  'codechef',
+  'codeforces',
+  'geeksforgeeks',
+  'atcoder',
+  'github'
+] as const;
+
+export type CollectorOutcome =
+  | 'SUCCESS'
+  | 'PARTIAL_SUCCESS'
+  | 'RATE_LIMITED'
+  | 'TIMEOUT'
+  | 'ACCOUNT_NOT_FOUND'
+  | 'ACCOUNT_RESTRICTED'
+  | 'UPSTREAM_UNAVAILABLE'
+  | 'UNSUPPORTED_METRIC'
+  | 'INVALID_RESPONSE'
+  | 'PERMANENT_FAILURE';
 
 export interface User {
   id: string;

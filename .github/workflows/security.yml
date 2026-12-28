@@ -6,6 +6,11 @@ on:
   workflow_dispatch:
   push:
     branches: [ master, main ]
+  pull_request:
+    branches: [ master, main ]
+
+permissions:
+  contents: read
 
 jobs:
   security-audit:
@@ -21,19 +26,22 @@ jobs:
         with:
           node-version: 22
 
-      - name: Audit Backend Dependencies
+      - name: Audit Backend Production Dependencies
         working-directory: backend
-        run: |
-          npm audit --audit-level=high || echo "Check vulnerabilities report"
+        run: npm audit --omit=dev --audit-level=high
 
-      - name: Audit Frontend Dependencies
+      - name: Audit Frontend Production Dependencies
         working-directory: frontend
-        run: |
-          npm audit --audit-level=high || echo "Check vulnerabilities report"
+        run: npm audit --omit=dev --audit-level=high
 
-      - name: Check for Uncommitted Secrets
+      - name: Audit AtCoder Verifier Production Dependencies
+        working-directory: services/atcoder-verifier
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Check for Committed Secrets
         run: |
           echo "Scanning for accidental token or key exposures..."
-          ! grep -rn "CLOUDFLARE_API_TOKEN=" . --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=.github --exclude-dir=tests --exclude="*.example" --exclude="*.md" || exit 1
-          ! grep -rn "JWT_SECRET=" . --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=.github --exclude-dir=tests --exclude="*.example" --exclude="*.md" || exit 1
+          ! grep -rnE "(JWT_SECRET|BETTER_AUTH_SECRET|GOOGLE_CLIENT_SECRET|BREVO_API_KEY|DATABASE_URL=postgres|BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY)" . \
+            --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=.github --exclude-dir=tests --exclude-dir=dist \
+            --exclude="*.example" --exclude="*.md" || exit 1
           echo "Secret check passed: No plaintext production secrets committed."

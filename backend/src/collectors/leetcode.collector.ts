@@ -4,11 +4,23 @@ import { NormalizedProfileData, NormalizedProblem, NormalizedContest, Normalized
 export class LeetCodeCollector extends BaseCollector {
   readonly platform = 'leetcode' as const;
   private readonly graphqlEndpoint = 'https://leetcode.com/graphql';
-  private static readonly questionMetaCache = new Map<string, { difficulty: 'Easy' | 'Medium' | 'Hard' | 'Other'; topic?: string }>();
+  private static readonly QUESTION_CACHE_MAX_ENTRIES = 2000;
+  private static readonly QUESTION_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+  private static readonly questionMetaCache = new Map<
+    string,
+    { difficulty: 'Easy' | 'Medium' | 'Hard' | 'Other'; topic?: string; cachedAt: number }
+  >();
 
   private async getQuestionMeta(titleSlug: string): Promise<{ difficulty: 'Easy' | 'Medium' | 'Hard' | 'Other'; topic?: string }> {
-    if (LeetCodeCollector.questionMetaCache.has(titleSlug)) {
-      return LeetCodeCollector.questionMetaCache.get(titleSlug)!;
+    const cached = LeetCodeCollector.questionMetaCache.get(titleSlug);
+    if (cached) {
+      if (Date.now() - cached.cachedAt < LeetCodeCollector.QUESTION_CACHE_TTL_MS) {
+        // LRU touch
+        LeetCodeCollector.questionMetaCache.delete(titleSlug);
+        LeetCodeCollector.questionMetaCache.set(titleSlug, cached);
+        return { difficulty: cached.difficulty, topic: cached.topic };
+      }
+      LeetCodeCollector.questionMetaCache.delete(titleSlug);
     }
 
     try {
@@ -20,14 +32,14 @@ export class LeetCodeCollector extends BaseCollector {
           }
         }
       `;
-      const res = await this.fetchWithTimeout(this.graphqlEndpoint, {
+      const res = await this.fetchWithRetry(this.graphqlEndpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'Referer': 'https://leetcode.com'
         },
         body: JSON.stringify({ query, variables: { titleSlug } })
-      }, 5000);
+      }, 5000, 1);
 
       if (res.ok) {
         const data: any = await res.json();
@@ -37,7 +49,11 @@ export class LeetCodeCollector extends BaseCollector {
           : 'Other';
         const topic = q?.topicTags?.[0]?.name;
         const result = { difficulty: diff as 'Easy' | 'Medium' | 'Hard' | 'Other', topic };
-        LeetCodeCollector.questionMetaCache.set(titleSlug, result);
+        if (LeetCodeCollector.questionMetaCache.size >= LeetCodeCollector.QUESTION_CACHE_MAX_ENTRIES) {
+          const oldestKey = LeetCodeCollector.questionMetaCache.keys().next().value;
+          if (oldestKey) LeetCodeCollector.questionMetaCache.delete(oldestKey);
+        }
+        LeetCodeCollector.questionMetaCache.set(titleSlug, { ...result, cachedAt: Date.now() });
         return result;
       }
     } catch {
@@ -125,7 +141,7 @@ export class LeetCodeCollector extends BaseCollector {
       }
     `;
 
-    const res = await this.fetchWithTimeout(this.graphqlEndpoint, {
+    const res = await this.fetchWithRetry(this.graphqlEndpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

@@ -48,6 +48,8 @@ export type NavItem =
   | 'platforms'
   | 'problems'
   | 'assignments'
+  | 'courses'
+  | 'notifications'
   | 'campus-dashboard'
   | 'campus-leaderboard'
   | 'analytics'
@@ -63,12 +65,21 @@ export type NavItem =
   | 'prof-students'
   | 'prof-batches'
   | 'prof-assignments'
+  | 'prof-courses'
+  | 'prof-evaluations'
+  | 'prof-announcements'
+  | 'prof-departments'
   | 'prof-analytics'
   | 'prof-leaderboard'
   | 'prof-reports'
   | 'prof-settings'
   | 'admin-institutions'
-  | 'admin-health';
+  | 'admin-health'
+  | 'admin-dashboard'
+  | 'admin-users'
+  | 'admin-operations'
+  | 'admin-security'
+  | 'admin-config';
 
 interface NavSection {
   title: string;
@@ -171,8 +182,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       items: [
         { id: 'prof-overview', label: 'Overview', icon: LayoutDashboard },
         { id: 'prof-students', label: 'Student Management', icon: Users },
+        { id: 'prof-departments', label: 'Departments', icon: Building2 },
         { id: 'prof-batches', label: 'Batch Management', icon: FolderKanban },
-        { id: 'prof-assignments', label: 'Problem Assignment', icon: ClipboardList }
+        { id: 'prof-courses', label: 'Courses', icon: BookOpen },
+        { id: 'prof-assignments', label: 'Problem Assignment', icon: ClipboardList },
+        { id: 'prof-evaluations', label: 'Evaluations', icon: ShieldCheck },
+        { id: 'prof-announcements', label: 'Announcements', icon: HelpCircle }
       ]
     },
     {
@@ -237,7 +252,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {
             title: 'SUPER ADMIN',
             items: [
+              { id: 'admin-dashboard', label: 'Admin Overview', icon: LayoutDashboard },
               { id: 'admin-institutions', label: 'Institutions & Roles', icon: Building2 },
+              { id: 'admin-users', label: 'User Directory', icon: Users },
+              { id: 'admin-operations', label: 'Sync & Operations', icon: Activity },
+              { id: 'admin-security', label: 'Security & Audit', icon: ShieldCheck },
+              { id: 'admin-config', label: 'Configuration', icon: Settings },
               { id: 'admin-health', label: 'System Health & Catalog', icon: Activity }
             ]
           },
@@ -385,7 +405,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         {section.title}
                       </span>
                     )}
-                    <nav className="space-y-0.5">
+                    <nav aria-label={section.title} className="space-y-0.5">
                       {section.items.map(item => {
                         const Icon = item.icon;
                         const isActive = currentTab === item.id;
@@ -398,6 +418,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               }}
                               onClick={() => handleNavClick(item.id)}
                               title={item.label}
+                              aria-current={isActive ? 'page' : undefined}
                               className={`relative w-full flex items-center ${
                                 collapsed ? 'justify-center px-2 py-2' : 'gap-2.5 px-2.5 py-1.5'
                               } rounded-xl text-xs font-medium transition-colors duration-200 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] ${

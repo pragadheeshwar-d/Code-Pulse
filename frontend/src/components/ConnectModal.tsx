@@ -15,7 +15,7 @@ import {
   ArrowLeft,
   KeyRound
 } from 'lucide-react';
-import { PlatformType, VerificationChallengeData } from '../types';
+import { PlatformCardData, PlatformType, VerificationChallengeData } from '../types';
 import { extractUsername, detectPlatformFromUrl, PLATFORM_CONFIGS } from '../utils/platform';
 import { api } from '../services/api';
 
@@ -23,6 +23,7 @@ interface ConnectModalProps {
   isOpen: boolean;
   onClose: () => void;
   defaultPlatform?: PlatformType;
+  platforms?: PlatformCardData[];
   onConnect?: (platform: PlatformType, username: string) => Promise<void>;
   onSuccess?: () => void;
 }
@@ -33,6 +34,7 @@ export const ConnectModal: React.FC<ConnectModalProps> = ({
   isOpen,
   onClose,
   defaultPlatform = 'leetcode',
+  platforms = [],
   onConnect,
   onSuccess
 }) => {
@@ -63,9 +65,14 @@ export const ConnectModal: React.FC<ConnectModalProps> = ({
     setError(null);
     setCopied(false);
 
+    const existing = platforms.find((p) => p.platform === defaultPlatform && p.connected);
+    if (existing?.username) {
+      setInputValue(existing.username);
+    }
+
     // Check if there is already an active challenge for this platform
     checkExistingChallenge(defaultPlatform);
-  }, [isOpen, defaultPlatform]);
+  }, [isOpen, defaultPlatform, platforms]);
 
   const checkExistingChallenge = async (platform: PlatformType) => {
     try {
@@ -114,6 +121,8 @@ export const ConnectModal: React.FC<ConnectModalProps> = ({
   if (!isOpen) return null;
 
   const currentConfig = PLATFORM_CONFIGS.find(p => p.id === selectedPlatform) || PLATFORM_CONFIGS[0];
+  const existingLinked = platforms.find((p) => p.platform === selectedPlatform && p.connected);
+  const isVerifyMode = Boolean(existingLinked && !existingLinked.is_verified);
   const detectedUsername = extractUsername(selectedPlatform, inputValue);
   const isUrlInput = inputValue.trim().includes('/') || inputValue.trim().includes('.');
 
@@ -126,6 +135,27 @@ export const ConnectModal: React.FC<ConnectModalProps> = ({
     const detected = detectPlatformFromUrl(val);
     if (detected && detected !== selectedPlatform) {
       setSelectedPlatform(detected);
+    }
+  };
+
+  // Step 1b: Link Immediately as Unverified (Option B — Verify Later)
+  const handleLinkNow = async () => {
+    const cleanUsername = extractUsername(selectedPlatform, inputValue);
+    if (!cleanUsername) {
+      setError(`Please enter a valid ${currentConfig.name} profile link or username`);
+      return;
+    }
+
+    setLoading(true);
+    setError(null);
+    try {
+      await api.linkPlatform(selectedPlatform, cleanUsername);
+      if (onSuccess) await onSuccess();
+      onClose();
+    } catch (err: any) {
+      setError(err?.message || `Failed to link ${currentConfig.name} account`);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -245,10 +275,14 @@ export const ConnectModal: React.FC<ConnectModalProps> = ({
           <div>
             <div className="flex items-center gap-2 mb-1">
               <ShieldCheck className="w-5 h-5 text-[var(--accent)]" />
-              <h3 className="text-lg font-bold text-[var(--text)] tracking-tight">Connect & Verify Profile</h3>
+              <h3 className="text-lg font-bold text-[var(--text)] tracking-tight">
+                {isVerifyMode ? `Verify ${currentConfig.name} Ownership` : 'Connect Coding Profile'}
+              </h3>
             </div>
             <p className="text-xs text-[var(--muted)]">
-              CodePulse uses cryptographic challenge-response verification to ensure you genuinely own the external coding account.
+              {isVerifyMode
+                ? 'Verify ownership with a one-time profile code to include this account in leaderboards and evaluations.'
+                : 'Link your profile handle to view your personal coding stats immediately. You can verify ownership anytime.'}
             </p>
 
             {/* Platform Selection */}
@@ -274,7 +308,17 @@ export const ConnectModal: React.FC<ConnectModalProps> = ({
             </div>
 
             {/* Input Form */}
-            <form onSubmit={handleStartVerification} className="mt-4 sm:mt-5 space-y-4">
+            <form
+              onSubmit={(e) => {
+                if (isVerifyMode) {
+                  handleStartVerification(e);
+                } else {
+                  e.preventDefault();
+                  handleLinkNow();
+                }
+              }}
+              className="mt-4 sm:mt-5 space-y-4"
+            >
               <div>
                 <label className="block text-xs font-medium text-[var(--text)] mb-1.5">
                   {currentConfig.name} Profile Link or Username
@@ -341,7 +385,15 @@ export const ConnectModal: React.FC<ConnectModalProps> = ({
                   className="liquid-btn flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-gradient-to-r from-[var(--accent)] to-[var(--neon-violet)] hover:opacity-95 disabled:opacity-45 text-white transition-all shadow-[0_4px_16px_rgba(124,58,237,0.3)] min-h-[44px] active:scale-[0.98]"
                 >
                   {loading && <Loader2 className="w-4 h-4 animate-spin text-white" />}
-                  <span>{loading ? 'Checking Profile...' : 'Get Verification Code →'}</span>
+                  <span>
+                    {loading
+                      ? isVerifyMode
+                        ? 'Checking Profile...'
+                        : 'Connecting...'
+                      : isVerifyMode
+                      ? 'Get Verification Code →'
+                      : 'Connect Account →'}
+                  </span>
                 </button>
               </div>
             </form>

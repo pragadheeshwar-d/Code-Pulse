@@ -311,7 +311,7 @@ describe('Profile Settings: 9-Section API, Privacy & Security Suite', () => {
     const badPwd = await fetch(`http://localhost:${port}/api/settings/security/change-password`, {
       method: 'POST',
       headers: alice.headers,
-      body: JSON.stringify({ current_password: 'WrongPassword!', new_password: 'NewStrongPassword1!' })
+      body: JSON.stringify({ current_password: 'WrongPassword!Secure15', new_password: 'NewStrongPassword1!' })
     });
     expect(badPwd.status).toBe(401);
 

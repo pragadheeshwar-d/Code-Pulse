@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { AuthenticatedRequest, resolveAuth, requireAuth } from '../middleware/auth.middleware.js';
+import { sendSanitizedError } from '../middleware/error.middleware.js';
 import { LeaderboardCategory, LeaderboardPeriod, LeaderboardService } from '../services/leaderboard.service.js';
 
 const router = Router();
@@ -50,7 +51,7 @@ function handleCategory(category: LeaderboardCategory) {
 
       res.json({ success: true, data });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err.message || 'Failed to load leaderboard' });
+      sendSanitizedError(res, req, err, 500);
     }
   };
 }
@@ -60,7 +61,7 @@ router.get('/overview', async (req: Request, res: Response) => {
     const data = await leaderboardService.getOverview(getViewerId(req));
     res.json({ success: true, data });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendSanitizedError(res, req, err, 500);
   }
 });
 
@@ -79,7 +80,7 @@ router.get('/me', requireAuth, async (req: Request, res: Response) => {
     const data = await leaderboardService.getMyRanking(userId);
     res.json({ success: true, data });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendSanitizedError(res, req, err, 500);
   }
 });
 
@@ -92,7 +93,7 @@ router.get('/developer/:username', async (req: Request, res: Response) => {
     }
     res.json({ success: true, data });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendSanitizedError(res, req, err, 500);
   }
 });
 
@@ -111,7 +112,7 @@ router.get('/history/:username', async (req: Request, res: Response) => {
     }
     res.json({ success: true, data });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendSanitizedError(res, req, err, 500);
   }
 });
 
@@ -153,16 +154,16 @@ router.patch('/preferences', requireAuth, async (req: Request, res: Response) =>
     const data = await leaderboardService.updatePreferences(getViewerId(req)!, parsed.data);
     res.json({ success: true, data });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendSanitizedError(res, req, err, 500);
   }
 });
 
-router.post('/refresh', requireAuth, async (_req: Request, res: Response) => {
+router.post('/refresh', requireAuth, async (req: Request, res: Response) => {
   try {
     const result = await leaderboardService.recalculateAll();
     res.json({ success: true, data: result });
   } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
+    sendSanitizedError(res, req, err, 500);
   }
 });
 

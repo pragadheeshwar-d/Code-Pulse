@@ -1,186 +1,129 @@
-export interface GatewayEnv {
-  BACKEND_ORIGINS?: string;
-  ALLOWED_ORIGINS?: string;
-  GATEWAY_SHARED_SECRET?: string;
-  UNHEALTHY_TTL_SECONDS?: string;
-  REQUEST_TIMEOUT_MS?: string;
-}
+import type { GatewayEnv, ServerId } from './types.js';
+import { parseGatewayConfig } from './config.js';
+import { buildStrictCorsHeaders, isOpsAuthorized } from './security.js';
+import { proxyRequestWithFailover, type CoordinatorClient } from './request-proxy.js';
+import { RoutingCoordinatorDO } from './coordinator.js';
 
-const IDEMPOTENT_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+export { RoutingCoordinatorDO };
+export { parseGatewayConfig } from './config.js';
+export { RoutingCoordinator } from './coordinator.js';
 
-export function parseOrigins(raw?: string): string[] {
-  if (!raw) return [];
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const part of raw.split(',')) {
-    const trimmed = part.trim().replace(/\/+$/, '');
-    if (!trimmed) continue;
-    try {
-      const u = new URL(trimmed);
-      if (u.protocol === 'https:' || (u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1'))) {
-        if (!seen.has(trimmed)) {
-          seen.add(trimmed);
-          out.push(trimmed);
-        }
-      }
-    } catch {
-      // ignore invalid URL
+function createDurableCoordinatorClient(stub: DurableObjectStub): CoordinatorClient {
+  return {
+    async selectTarget() {
+      const res = await stub.fetch('https://coordinator.internal/internal/select');
+      return res.json();
+    },
+    async reportSuccess(serverId: ServerId) {
+      await stub.fetch('https://coordinator.internal/internal/success', {
+        method: 'POST',
+        body: JSON.stringify({ serverId })
+      });
+    },
+    async reportFailure(serverId: ServerId, epoch: number, reason: string) {
+      const res = await stub.fetch('https://coordinator.internal/internal/failure', {
+        method: 'POST',
+        body: JSON.stringify({ serverId, epoch, reason })
+      });
+      return res.json();
     }
-  }
-  return out;
+  };
 }
 
-export function shuffleOrigins(origins: string[]): string[] {
-  const arr = [...origins];
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
-  return arr;
-}
-
-function buildCorsHeaders(origin: string | null, allowedRaw?: string): Headers {
-  const headers = new Headers();
-  const allowed = (allowedRaw || '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
-  if (origin && (allowed.includes('*') || allowed.includes(origin))) {
-    headers.set('Access-Control-Allow-Origin', origin);
-    headers.set('Vary', 'Origin');
-  }
-  headers.set('Access-Control-Allow-Credentials', 'true');
-  headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-  headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Request-Id, X-Idempotency-Key, Cookie');
-  headers.set('Access-Control-Expose-Headers', 'Set-Cookie, X-Request-Id, X-Gateway-Backend');
-  return headers;
-}
-
-async function isOriginMarkedUnhealthy(origin: string): Promise<boolean> {
-  try {
-    const cache = (caches as unknown as { default?: Cache }).default;
-    if (!cache) return false;
-    const hit = await cache.match(new Request(`https://gateway-health.internal/${encodeURIComponent(origin)}`));
-    return Boolean(hit);
-  } catch {
-    return false;
-  }
-}
-
-async function markOriginUnhealthy(origin: string, ttlSeconds: number): Promise<void> {
-  try {
-    const cache = (caches as unknown as { default?: Cache }).default;
-    if (!cache) return;
-    await cache.put(
-      new Request(`https://gateway-health.internal/${encodeURIComponent(origin)}`),
-      new Response('unhealthy', {
-        headers: { 'Cache-Control': `public, max-age=${Math.max(5, ttlSeconds)}` }
-      })
-    );
-  } catch {
-    // ignore cache write failure
-  }
-}
-
-export async function handleGatewayRequest(request: Request, env: GatewayEnv): Promise<Response> {
+export async function handleGatewayRequest(
+  request: Request,
+  env: GatewayEnv,
+  coordinatorOverride?: CoordinatorClient
+): Promise<Response> {
+  const config = parseGatewayConfig(env);
   const url = new URL(request.url);
-  const reqOrigin = request.headers.get('Origin');
-  const corsHeaders = buildCorsHeaders(reqOrigin, env.ALLOWED_ORIGINS);
+  const corsHeaders = buildStrictCorsHeaders(request.headers.get('Origin'), config.allowedOrigins);
 
   if (request.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: corsHeaders });
   }
 
   if (url.pathname === '/gateway/health') {
-    const origins = parseOrigins(env.BACKEND_ORIGINS);
-    return new Response(
-      JSON.stringify({ status: 'ok', service: 'codepulse-api-gateway', configuredBackends: origins.length }),
-      { status: 200, headers: { 'Content-Type': 'application/json', ...Object.fromEntries(corsHeaders) } }
+    return Response.json(
+      {
+        status: 'ok',
+        service: 'codepulse-api-gateway',
+        configuredBackends: [config.serverAOrigin, config.serverBOrigin].filter(Boolean).length,
+        rotationMode: config.rotationMode
+      },
+      { headers: corsHeaders }
     );
   }
 
-  const origins = parseOrigins(env.BACKEND_ORIGINS);
-  if (origins.length === 0) {
-    return new Response(
-      JSON.stringify({ success: false, error: 'Gateway BACKEND_ORIGINS not configured.', code: 'GATEWAY_UNCONFIGURED' }),
-      { status: 503, headers: { 'Content-Type': 'application/json', ...Object.fromEntries(corsHeaders) } }
+  if (!config.serverAOrigin || !config.serverBOrigin) {
+    return Response.json(
+      { success: false, error: 'Gateway BACKEND_A_ORIGIN and BACKEND_B_ORIGIN must be configured.', code: 'GATEWAY_UNCONFIGURED' },
+      { status: 503, headers: corsHeaders }
     );
   }
 
-  const unhealthyFlags = await Promise.all(origins.map((o) => isOriginMarkedUnhealthy(o)));
-  const healthy = origins.filter((_, idx) => !unhealthyFlags[idx]);
-  const candidates = healthy.length > 0 ? shuffleOrigins(healthy) : shuffleOrigins(origins);
+  const stub = env.ROUTING_COORDINATOR
+    ? env.ROUTING_COORDINATOR.get(env.ROUTING_COORDINATOR.idFromName('global-coordinator'))
+    : null;
 
-  const isIdempotent = IDEMPOTENT_METHODS.has(request.method.toUpperCase());
-  const maxAttempts = isIdempotent ? candidates.length : 1;
-  const timeoutMs = Math.max(3000, Number(env.REQUEST_TIMEOUT_MS || 25000));
-  const unhealthyTtl = Math.max(5, Number(env.UNHEALTHY_TTL_SECONDS || 30));
-  const requestId = request.headers.get('X-Request-Id') || crypto.randomUUID();
-
-  let bodyBuffer: ArrayBuffer | null = null;
-  if (request.body && request.method !== 'GET' && request.method !== 'HEAD') {
-    bodyBuffer = await request.arrayBuffer();
+  if (url.pathname.startsWith('/_ops/')) {
+    if (!isOpsAuthorized(request, config)) {
+      return Response.json({ success: false, error: 'Unauthorized' }, { status: 401, headers: corsHeaders });
+    }
+    if (!stub) {
+      return Response.json({ success: false, error: 'Coordinator binding missing' }, { status: 503, headers: corsHeaders });
+    }
+    if (url.pathname === '/_ops/status' || url.pathname === '/_ops/servers' || url.pathname === '/_ops/rotation-history') {
+      const res = await stub.fetch('https://coordinator.internal/internal/status');
+      const data = await res.json();
+      return Response.json({ success: true, data }, { headers: corsHeaders });
+    }
+    if (url.pathname === '/_ops/rotate' && request.method === 'POST') {
+      const body = await request.text();
+      const res = await stub.fetch('https://coordinator.internal/internal/rotate/manual', { method: 'POST', body });
+      return Response.json({ success: res.ok, data: await res.json() }, { status: res.status, headers: corsHeaders });
+    }
+    if (url.pathname === '/_ops/maintenance' && request.method === 'POST') {
+      const body = await request.text();
+      const res = await stub.fetch('https://coordinator.internal/internal/maintenance', { method: 'POST', body });
+      return Response.json({ success: res.ok, data: await res.json() }, { status: res.status, headers: corsHeaders });
+    }
+    if (url.pathname === '/_ops/rotation/pause' && request.method === 'POST') {
+      const res = await stub.fetch('https://coordinator.internal/internal/rotation/pause', {
+        method: 'POST',
+        body: JSON.stringify({ paused: true })
+      });
+      return Response.json({ success: res.ok, data: await res.json() }, { status: res.status, headers: corsHeaders });
+    }
+    if (url.pathname === '/_ops/rotation/resume' && request.method === 'POST') {
+      const res = await stub.fetch('https://coordinator.internal/internal/rotation/pause', {
+        method: 'POST',
+        body: JSON.stringify({ paused: false })
+      });
+      return Response.json({ success: res.ok, data: await res.json() }, { status: res.status, headers: corsHeaders });
+    }
+    if (url.pathname === '/_ops/capabilities') {
+      const res = await stub.fetch('https://coordinator.internal/internal/capabilities');
+      return Response.json({ success: res.ok, data: await res.json() }, { status: res.status, headers: corsHeaders });
+    }
+    return Response.json({ success: false, error: 'Unknown ops endpoint' }, { status: 404, headers: corsHeaders });
   }
 
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const targetOrigin = candidates[attempt];
-    const targetUrl = `${targetOrigin}${url.pathname}${url.search}`;
-    const fwdHeaders = new Headers(request.headers);
-    fwdHeaders.set('X-Request-Id', requestId);
-    fwdHeaders.set('X-Forwarded-Host', url.host);
-    if (env.GATEWAY_SHARED_SECRET) {
-      fwdHeaders.set('X-Gateway-Secret', env.GATEWAY_SHARED_SECRET);
-    }
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const upstream = await fetch(targetUrl, {
-        method: request.method,
-        headers: fwdHeaders,
-        body: bodyBuffer ? bodyBuffer.slice(0) : undefined,
-        redirect: 'manual',
-        signal: controller.signal
-      });
-      clearTimeout(timer);
-
-      if (upstream.status >= 502 && upstream.status <= 504) {
-        await markOriginUnhealthy(targetOrigin, unhealthyTtl);
-        if (attempt + 1 < maxAttempts) continue;
-      }
-
-      const respHeaders = new Headers(upstream.headers);
-      for (const [k, v] of corsHeaders.entries()) {
-        respHeaders.set(k, v);
-      }
-      respHeaders.set('X-Request-Id', requestId);
-      respHeaders.set('X-Gateway-Backend', targetOrigin);
-
-      return new Response(upstream.body, {
-        status: upstream.status,
-        statusText: upstream.statusText,
-        headers: respHeaders
-      });
-    } catch {
-      clearTimeout(timer);
-      await markOriginUnhealthy(targetOrigin, unhealthyTtl);
-    }
+  const client = coordinatorOverride || (stub ? createDurableCoordinatorClient(stub) : null);
+  if (!client) {
+    return Response.json({ success: false, error: 'Durable Object coordinator unavailable' }, { status: 503, headers: corsHeaders });
   }
 
-  return new Response(
-    JSON.stringify({
-      success: false,
-      error: 'All backend servers are temporarily unavailable.',
-      code: 'GATEWAY_ALL_BACKENDS_UNAVAILABLE',
-      requestId
-    }),
-    {
-      status: 503,
-      headers: { 'Content-Type': 'application/json', 'X-Request-Id': requestId, ...Object.fromEntries(corsHeaders) }
-    }
-  );
+  return proxyRequestWithFailover(request, config, corsHeaders, client);
 }
 
 export default {
-  fetch: handleGatewayRequest
+  async fetch(request: Request, env: GatewayEnv): Promise<Response> {
+    return handleGatewayRequest(request, env);
+  },
+  async scheduled(_event: ScheduledEvent, env: GatewayEnv): Promise<void> {
+    if (!env.ROUTING_COORDINATOR) return;
+    const stub = env.ROUTING_COORDINATOR.get(env.ROUTING_COORDINATOR.idFromName('global-coordinator'));
+    await stub.fetch('https://coordinator.internal/internal/rotate/scheduled', { method: 'POST' });
+  }
 };

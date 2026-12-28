@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { RefreshCw, Menu, Search, AlertCircle, Flame } from 'lucide-react';
 import { UserProfile } from '../types';
+import type { SyncEligibility } from '../services/api';
 import { Logo } from './Logo';
 import { NavItem } from './Sidebar';
 import { ThemeToggle } from './ThemeToggle';
@@ -11,8 +12,10 @@ interface HeaderProps {
   lastSyncedText: string;
   isSyncing: boolean;
   syncError?: string | null;
+  syncEligibility?: SyncEligibility | null;
   loginStreak?: number;
   onSync: () => void;
+  onRefreshEligibility?: () => void;
   onOpenMobileMenu?: () => void;
   onOpenProfile?: () => void;
   onOpenCommandPalette?: () => void;
@@ -20,13 +23,28 @@ interface HeaderProps {
   variant?: 'all' | 'mobile' | 'desktop';
 }
 
+function formatCountdown(nextEligibleAt: string | null, nowMs: number): string | null {
+  if (!nextEligibleAt) return null;
+  const diffMs = new Date(nextEligibleAt).getTime() - nowMs;
+  if (diffMs <= 0) return null;
+  const mins = Math.ceil(diffMs / 60000);
+  if (mins >= 60) {
+    const hrs = Math.floor(mins / 60);
+    const remMins = mins % 60;
+    return remMins > 0 ? `${hrs}h ${remMins}m` : `${hrs}h`;
+  }
+  return `${mins}m`;
+}
+
 export const Header: React.FC<HeaderProps> = ({
   user,
   lastSyncedText,
   isSyncing,
   syncError,
+  syncEligibility,
   loginStreak = 0,
   onSync,
+  onRefreshEligibility,
   onOpenMobileMenu,
   onOpenProfile,
   onOpenCommandPalette,
@@ -35,11 +53,40 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const userKey = user?.email || user?.id;
   const [avatarUrl, setAvatarUrl] = useState<string | null>(() => getStoredAvatar(userKey));
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
     setAvatarUrl(getStoredAvatar(userKey));
     return subscribeAvatarChange(() => setAvatarUrl(getStoredAvatar(userKey)));
   }, [userKey]);
+
+  useEffect(() => {
+    if (!syncEligibility?.nextEligibleAt) return;
+    const timer = setInterval(() => {
+      const nextNow = Date.now();
+      setNowMs(nextNow);
+      if (new Date(syncEligibility.nextEligibleAt!).getTime() <= nextNow) {
+        onRefreshEligibility?.();
+      }
+    }, 30000);
+    return () => clearInterval(timer);
+  }, [syncEligibility?.nextEligibleAt, onRefreshEligibility]);
+
+  const cooldownLabel = syncEligibility?.nextEligibleAt ? formatCountdown(syncEligibility.nextEligibleAt, nowMs) : null;
+  const syncDisabled = isSyncing || Boolean(syncEligibility && !syncEligibility.eligible);
+  const syncButtonTitle = syncEligibility && !syncEligibility.eligible
+    ? syncEligibility.reason === 'COOLDOWN_ACTIVE'
+      ? `Cooldown active — next sync in ${cooldownLabel || 'a moment'} (${syncEligibility.remainingDailyQuota}/${syncEligibility.dailyQuotaLimit} left today)`
+      : syncEligibility.reason === 'DAILY_QUOTA_EXHAUSTED'
+      ? `Daily quota exhausted (0/${syncEligibility.dailyQuotaLimit} remaining)`
+      : syncEligibility.reason === 'NO_VERIFIED_PLATFORMS'
+      ? 'Connect and verify at least one platform to sync'
+      : syncEligibility.reason === 'SYNC_ALREADY_RUNNING'
+      ? 'Synchronization already in progress'
+      : 'Synchronization temporarily unavailable'
+    : syncEligibility && syncEligibility.dailyQuotaLimit > 0
+    ? `Sync Now (${syncEligibility.remainingDailyQuota} of ${syncEligibility.dailyQuotaLimit} daily syncs remaining)`
+    : 'Sync Now';
   const getTabHeaderInfo = (tab: NavItem) => {
     switch (tab) {
       case 'platforms':
@@ -273,6 +320,7 @@ export const Header: React.FC<HeaderProps> = ({
             {loginStreak > 0 && (
               <span
                 data-testid="header-login-streak"
+                role="status"
                 className="glass-pill inline-flex items-center justify-center w-9 h-9 rounded-full text-[var(--warm)] shadow-sm"
                 title={`${loginStreak}d login streak`}
                 aria-label={`${loginStreak} day login streak`}
@@ -299,11 +347,24 @@ export const Header: React.FC<HeaderProps> = ({
             {/* Sync Now button */}
             <button
               onClick={onSync}
-              disabled={isSyncing}
-              className="liquid-btn flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#00F0FF]/15 to-[#7C3AED]/15 hover:from-[#00F0FF]/25 hover:to-[#7C3AED]/25 border border-[var(--accent)]/35 text-xs font-medium text-[var(--text)] transition-all min-h-[34px] disabled:opacity-50 shadow-[0_0_16px_rgba(0,240,255,0.12)]"
+              disabled={syncDisabled}
+              title={syncButtonTitle}
+              aria-label={syncButtonTitle}
+              className="liquid-btn flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#00F0FF]/15 to-[#7C3AED]/15 hover:from-[#00F0FF]/25 hover:to-[#7C3AED]/25 border border-[var(--accent)]/35 text-xs font-medium text-[var(--text)] transition-all min-h-[34px] disabled:opacity-50 disabled:cursor-not-allowed shadow-[0_0_16px_rgba(0,240,255,0.12)]"
             >
               <RefreshCw className={`w-3.5 h-3.5 text-[var(--accent)] ${isSyncing ? 'animate-spin' : ''}`} />
-              <span>{isSyncing ? 'Syncing...' : 'Sync Now'}</span>
+              <span>
+                {isSyncing
+                  ? 'Syncing...'
+                  : cooldownLabel && syncEligibility?.reason === 'COOLDOWN_ACTIVE'
+                  ? `Next in ${cooldownLabel}`
+                  : 'Sync Now'}
+              </span>
+              {syncEligibility && syncEligibility.dailyQuotaLimit > 0 && (
+                <span className="hidden md:inline text-[10px] font-mono text-[var(--muted)] ml-0.5">
+                  ({syncEligibility.remainingDailyQuota}/{syncEligibility.dailyQuotaLimit})
+                </span>
+              )}
             </button>
 
             {/* User Avatar */}

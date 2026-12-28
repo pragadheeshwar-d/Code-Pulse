@@ -243,6 +243,55 @@ export class ReadCacheManager {
     }
   }
 
+  invalidateByPrefix(prefix: string): number {
+    if (!this.isEnabled()) return 0;
+    try {
+      const db = this.ensureDb();
+      const info = db.prepare(`DELETE FROM cache_entries WHERE cache_key LIKE ?`).run(`${prefix}%`);
+      const changes = Number(info.changes ?? 0);
+      this.invalidations += changes;
+      return changes;
+    } catch {
+      return 0;
+    }
+  }
+
+  invalidateAll(): void {
+    if (!this.isEnabled()) return;
+    try {
+      const db = this.ensureDb();
+      db.prepare(`DELETE FROM cache_entries`).run();
+      this.invalidations++;
+    } catch {
+      // ignore
+    }
+  }
+
+  pruneExpiredAndBounded(maxEntries = 10_000): number {
+    if (!this.isEnabled()) return 0;
+    try {
+      const db = this.ensureDb();
+      const now = Date.now();
+      const expired = db.prepare(`DELETE FROM cache_entries WHERE expires_at <= ?`).run(now);
+      let removed = Number(expired.changes ?? 0);
+      const countRow = db.prepare(`SELECT COUNT(*) AS c FROM cache_entries`).get() as { c: number } | undefined;
+      const total = Number(countRow?.c ?? 0);
+      if (total > maxEntries) {
+        const extra = db
+          .prepare(
+            `DELETE FROM cache_entries WHERE cache_key IN (
+               SELECT cache_key FROM cache_entries ORDER BY updated_at ASC LIMIT ?
+             )`
+          )
+          .run(total - maxEntries);
+        removed += Number(extra.changes ?? 0);
+      }
+      return removed;
+    } catch {
+      return 0;
+    }
+  }
+
   close(): void {
     if (this.db) {
       this.db.close();

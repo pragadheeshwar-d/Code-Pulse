@@ -166,14 +166,33 @@ export async function resolveAuth(req: AuthenticatedRequest, res: Response, next
     }
   }
 
-  // 3. Fallback to active single-user / default profile for backward compatibility
-  req.userId = DEFAULT_USER_ID;
+  // 3. Unauthenticated request remains explicitly anonymous (no default user fallback)
+  req.userId = undefined;
   next();
+}
+
+async function assertUserNotSuspended(userId: string): Promise<boolean> {
+  const isSqliteTestFixture =
+    (process.env.VITEST === 'true' || process.env.NODE_ENV === 'test') &&
+    Boolean(process.env.DATABASE_PATH) &&
+    process.env.DB_DIALECT !== 'postgres';
+  if (isSqliteTestFixture || (!process.env.DATABASE_URL && process.env.DB_DIALECT !== 'postgres')) {
+    return true;
+  }
+  try {
+    const res = await postgresAdapter.query<{ account_status: string }>(
+      `SELECT COALESCE(account_status, 'active') AS account_status FROM users WHERE id = $1`,
+      [userId]
+    );
+    return res.rows[0]?.account_status !== 'suspended';
+  } catch {
+    return true;
+  }
 }
 
 /**
  * Enforces strict authentication for protected endpoints.
- * Requires a valid Better Auth session (or valid bearer token) AND a verified email.
+ * Requires a valid Better Auth session (or valid bearer token), a verified email, and non-suspended status.
  */
 export async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
   try {
@@ -187,6 +206,14 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
           success: false,
           error: 'Please verify your email before continuing.',
           code: 'EMAIL_NOT_VERIFIED'
+        });
+        return;
+      }
+      if (!(await assertUserNotSuspended(session.user.id))) {
+        res.status(403).json({
+          success: false,
+          error: 'Your account has been suspended. Contact an administrator.',
+          code: 'ACCOUNT_SUSPENDED'
         });
         return;
       }
@@ -219,6 +246,14 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
         });
         return;
       }
+      if (!(await assertUserNotSuspended(dbResult.user.userId))) {
+        res.status(403).json({
+          success: false,
+          error: 'Your account has been suspended. Contact an administrator.',
+          code: 'ACCOUNT_SUSPENDED'
+        });
+        return;
+      }
       req.userId = dbResult.user.userId;
       req.user = dbResult.user;
       req.session = dbResult.session;
@@ -233,6 +268,14 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
     if (token) {
       try {
         const decoded = jwt.verify(token, JWT_SECRET) as { userId: string; email?: string; name?: string };
+        if (!(await assertUserNotSuspended(decoded.userId))) {
+          res.status(403).json({
+            success: false,
+            error: 'Your account has been suspended. Contact an administrator.',
+            code: 'ACCOUNT_SUSPENDED'
+          });
+          return;
+        }
         req.userId = decoded.userId;
         req.user = {
           userId: decoded.userId,
@@ -249,6 +292,14 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
               success: false,
               error: 'Please verify your email before continuing.',
               code: 'EMAIL_NOT_VERIFIED'
+            });
+            return;
+          }
+          if (!(await assertUserNotSuspended(dbResult.user.userId))) {
+            res.status(403).json({
+              success: false,
+              error: 'Your account has been suspended. Contact an administrator.',
+              code: 'ACCOUNT_SUSPENDED'
             });
             return;
           }
@@ -283,6 +334,59 @@ export async function getUserRole(userId: string): Promise<string> {
   return row?.role || 'student';
 }
 
+export function getAdminReauthTtlSeconds(): number {
+  const raw = Number(process.env.ADMIN_REAUTH_TTL_SECONDS || 900);
+  if (!Number.isFinite(raw) || raw < 30 || raw > 86400) return 900;
+  return Math.floor(raw);
+}
+
+export async function getSuperAdminMfaState(userId: string, sessionId?: string | null): Promise<{
+  mfaEnrolled: boolean;
+  mfaVerified: boolean;
+  reauthenticated: boolean;
+  reauthExpiresInSeconds: number;
+}> {
+  const isSqliteTestFixture =
+    (process.env.VITEST === 'true' || process.env.NODE_ENV === 'test') &&
+    Boolean(process.env.DATABASE_PATH) &&
+    process.env.DB_DIALECT !== 'postgres';
+  if (isSqliteTestFixture || (!process.env.DATABASE_URL && process.env.DB_DIALECT !== 'postgres')) {
+    return { mfaEnrolled: false, mfaVerified: false, reauthenticated: false, reauthExpiresInSeconds: 0 };
+  }
+  const ttl = getAdminReauthTtlSeconds();
+  const userRes = await postgresAdapter.query<{ twoFactorEnabled: boolean | null }>(
+    `SELECT COALESCE("twoFactorEnabled", FALSE) AS "twoFactorEnabled" FROM "user" WHERE id = $1`,
+    [userId]
+  );
+  const mfaEnrolled = Boolean(userRes.rows[0]?.twoFactorEnabled);
+  if (!sessionId) {
+    return { mfaEnrolled, mfaVerified: false, reauthenticated: false, reauthExpiresInSeconds: 0 };
+  }
+  const sessRes = await postgresAdapter.query<{
+    mfa_verified_at: string | null;
+    reauth_remaining: number | null;
+  }>(
+    `SELECT mfa_verified_at,
+            CASE
+              WHEN reauthenticated_at IS NOT NULL
+              THEN GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (reauthenticated_at + ($3 * INTERVAL '1 second') - NOW())))::int)
+              ELSE 0
+            END AS reauth_remaining
+     FROM session_mfa_assurance
+     WHERE session_id = $1 AND user_id = $2`,
+    [sessionId, userId, ttl]
+  );
+  const row = sessRes.rows[0];
+  const mfaVerified = Boolean(row?.mfa_verified_at);
+  const reauthRemaining = Number(row?.reauth_remaining || 0);
+  return {
+    mfaEnrolled,
+    mfaVerified,
+    reauthenticated: mfaVerified && reauthRemaining > 0,
+    reauthExpiresInSeconds: mfaVerified ? reauthRemaining : 0
+  };
+}
+
 export function requireRole(...allowedRoles: string[]) {
   return async (req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> => {
     if (!req.userId) {
@@ -303,9 +407,61 @@ export function requireRole(...allowedRoles: string[]) {
         });
         return;
       }
+      const isSqliteTestFixture =
+        (process.env.VITEST === 'true' || process.env.NODE_ENV === 'test') &&
+        Boolean(process.env.DATABASE_PATH) &&
+        process.env.DB_DIALECT !== 'postgres';
+      if (role === 'super_admin' && !isSqliteTestFixture && (process.env.DATABASE_URL || process.env.DB_DIALECT === 'postgres')) {
+        const mfa = await getSuperAdminMfaState(req.userId, req.session?.id);
+        if (!mfa.mfaEnrolled) {
+          res.status(403).json({
+            success: false,
+            error: 'Super Admin accounts must enroll in two-factor authentication before accessing privileged resources.',
+            code: 'MFA_ENROLLMENT_REQUIRED'
+          });
+          return;
+        }
+        if (!mfa.mfaVerified) {
+          res.status(403).json({
+            success: false,
+            error: 'Two-factor authentication verification is required for this Super Admin session.',
+            code: 'MFA_VERIFICATION_REQUIRED'
+          });
+          return;
+        }
+      }
       next();
     } catch (err: any) {
       res.status(500).json({ success: false, error: err?.message || 'Role check failed' });
     }
   };
+}
+
+export async function requireRecentReauth(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
+  if (!req.userId) {
+    res.status(401).json({ success: false, error: 'Authentication required.', code: 'UNAUTHENTICATED' });
+    return;
+  }
+  try {
+    const mfa = await getSuperAdminMfaState(req.userId, req.session?.id);
+    if (!mfa.mfaEnrolled) {
+      res.status(403).json({ success: false, error: 'MFA enrollment required.', code: 'MFA_ENROLLMENT_REQUIRED' });
+      return;
+    }
+    if (!mfa.mfaVerified) {
+      res.status(403).json({ success: false, error: 'MFA verification required.', code: 'MFA_VERIFICATION_REQUIRED' });
+      return;
+    }
+    if (!mfa.reauthenticated) {
+      res.status(403).json({
+        success: false,
+        error: 'Recent reauthentication is required for this sensitive administrative action.',
+        code: 'REAUTHENTICATION_REQUIRED'
+      });
+      return;
+    }
+    next();
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || 'Reauthentication check failed' });
+  }
 }

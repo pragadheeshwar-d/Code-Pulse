@@ -135,7 +135,7 @@ describe('CodePulse Production Authentication System', () => {
       body: {
         name: 'Alex Developer',
         email: 'alex@codepulse.dev',
-        password: 'Password123!'
+        password: 'Password123!Secure15'
       }
     });
 
@@ -163,7 +163,7 @@ describe('CodePulse Production Authentication System', () => {
       await auth.api.signInEmail({
         body: {
           email: 'alex@codepulse.dev',
-          password: 'Password123!'
+          password: 'Password123!Secure15'
         }
       });
       // Should not reach here if requireEmailVerification is enforced
@@ -192,7 +192,7 @@ describe('CodePulse Production Authentication System', () => {
     const signInRes = await auth.api.signInEmail({
       body: {
         email: 'alex@codepulse.dev',
-        password: 'Password123!'
+        password: 'Password123!Secure15'
       }
     });
 
@@ -233,7 +233,7 @@ describe('CodePulse Production Authentication System', () => {
       await auth.api.signInEmail({
         body: {
           email: 'alex@codepulse.dev',
-          password: 'Password123!'
+          password: 'Password123!Secure15'
         }
       });
       expect(true).toBe(false);

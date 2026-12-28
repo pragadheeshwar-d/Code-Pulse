@@ -57,7 +57,7 @@ export class AnalyticsService {
   async getDashboardOverview(userId: string) {
     // Check connected accounts
     const accounts = await this.queryAll<{ id: string; platform: PlatformType }>(`
-      SELECT id, platform FROM platform_accounts WHERE user_id = ? AND connection_status = 'connected' AND is_verified = 1
+      SELECT id, platform FROM platform_accounts WHERE user_id = ? AND connection_status = 'connected' AND is_verified = 1 AND platform != 'github'
     `, [userId]);
 
     if (accounts.length === 0) {
@@ -72,7 +72,7 @@ export class AnalyticsService {
       };
     }
 
-    // Get latest snapshot per platform account
+    // Fetch latest snapshot per connected account in a single query instead of N+1
     let totalSolved = 0;
     let totalSubmissions = 0;
     let latestRecordedAt: string | null = null;
@@ -80,14 +80,30 @@ export class AnalyticsService {
     let maxSnapshotCurrentStreak = 0;
     let maxSnapshotActiveDays = 0;
 
-    for (const acc of accounts) {
-      const snap = await this.queryOne<StatSnapshot>(`
-        SELECT * FROM stat_snapshots
-        WHERE platform_account_id = ? OR (user_id = ? AND platform = ?)
-        ORDER BY recorded_at DESC
-        LIMIT 1
-      `, [acc.id, userId, acc.platform]);
+    const latestSnapshots = isPostgresEnabled()
+      ? (await postgresAdapter.query(
+          `SELECT DISTINCT ON (pa.id)
+             ss.total_solved, ss.total_submissions, ss.longest_streak, ss.current_streak, ss.active_days, ss.recorded_at
+           FROM platform_accounts pa
+           JOIN stat_snapshots ss
+             ON ss.platform_account_id = pa.id OR (ss.user_id = pa.user_id AND ss.platform = pa.platform)
+           WHERE pa.user_id = $1 AND pa.connection_status = 'connected' AND pa.is_verified = 1 AND pa.platform != 'github'
+           ORDER BY pa.id, ss.recorded_at DESC`,
+          [userId]
+        )).rows as unknown as StatSnapshot[]
+      : await Promise.all(
+          accounts.map((acc) =>
+            this.queryOne<StatSnapshot>(`
+              SELECT total_solved, total_submissions, longest_streak, current_streak, active_days, recorded_at
+              FROM stat_snapshots
+              WHERE platform_account_id = ? OR (user_id = ? AND platform = ?)
+              ORDER BY recorded_at DESC
+              LIMIT 1
+            `, [acc.id, userId, acc.platform])
+          )
+        );
 
+    for (const snap of latestSnapshots) {
       if (snap) {
         totalSolved += snap.total_solved || 0;
         totalSubmissions += snap.total_submissions || 0;
@@ -138,9 +154,9 @@ export class AnalyticsService {
    * (supports periods: 7d, 30d, 3m, 6m, 1y, all)
    */
   async getProblemsSolvedHistory(userId: string, period: string = '30d') {
-    // 1. Get total solved problems across connected accounts
+    // 1. Get total solved problems across connected coding accounts (excludes GitHub contributions)
     const accounts = await this.queryAll<{ id: string }>(`
-      SELECT id FROM platform_accounts WHERE user_id = ? AND connection_status = 'connected' AND is_verified = 1
+      SELECT id FROM platform_accounts WHERE user_id = ? AND connection_status = 'connected' AND is_verified = 1 AND platform != 'github'
     `, [userId]);
 
     if (accounts.length === 0) {
@@ -148,14 +164,29 @@ export class AnalyticsService {
     }
 
     let totalSolved = 0;
-    for (const acc of accounts) {
-      const snap = await this.queryOne<{ total_solved: number }>(`
-        SELECT total_solved FROM stat_snapshots
-        WHERE platform_account_id = ?
-        ORDER BY recorded_at DESC
-        LIMIT 1
-      `, [acc.id]);
-      if (snap) totalSolved += (snap.total_solved || 0);
+    if (isPostgresEnabled()) {
+      const sumRes = await postgresAdapter.query(
+        `SELECT COALESCE(SUM(latest.total_solved), 0)::int AS total_solved
+         FROM (
+           SELECT DISTINCT ON (ss.platform_account_id) ss.total_solved
+           FROM stat_snapshots ss
+           JOIN platform_accounts pa ON pa.id = ss.platform_account_id
+           WHERE pa.user_id = $1 AND pa.connection_status = 'connected' AND pa.is_verified = 1 AND pa.platform != 'github'
+           ORDER BY ss.platform_account_id, ss.recorded_at DESC
+         ) latest`,
+        [userId]
+      );
+      totalSolved = Number(sumRes.rows[0]?.total_solved || 0);
+    } else {
+      for (const acc of accounts) {
+        const snap = await this.queryOne<{ total_solved: number }>(`
+          SELECT total_solved FROM stat_snapshots
+          WHERE platform_account_id = ?
+          ORDER BY recorded_at DESC
+          LIMIT 1
+        `, [acc.id]);
+        if (snap) totalSolved += (snap.total_solved || 0);
+      }
     }
 
     const daysLimit = this.parsePeriodToDays(period);
@@ -233,7 +264,7 @@ export class AnalyticsService {
    */
   async getCodingActivity(userId: string, platformFilter?: string) {
     const oneYearAgo = new Date();
-    oneYearAgo.setDate(oneYearAgo.getDate() - 365);
+    oneYearAgo.setDate(oneYearAgo.getDate() - 366);
     const oneYearAgoStr = oneYearAgo.toISOString().split('T')[0];
 
     let query = `
@@ -252,23 +283,29 @@ export class AnalyticsService {
     query += ' ORDER BY ar.activity_date ASC';
 
     const rows = await this.queryAll<{
-      activity_date: string;
+      activity_date: string | Date;
       platform: string;
       problems_solved: number;
       submissions: number;
     }>(query, params);
 
-    // Group by activity_date
+    // Group by normalized YYYY-MM-DD activity_date
     const dateMap: Record<string, { count: number; problems: number; submissions: number; platforms: string[] }> = {};
     for (const r of rows) {
-      if (!dateMap[r.activity_date]) {
-        dateMap[r.activity_date] = { count: 0, problems: 0, submissions: 0, platforms: [] };
+      const dateKey = r.activity_date instanceof Date
+        ? r.activity_date.toISOString().split('T')[0]
+        : String(r.activity_date || '').split('T')[0];
+      if (!dateKey) continue;
+      if (!dateMap[dateKey]) {
+        dateMap[dateKey] = { count: 0, problems: 0, submissions: 0, platforms: [] };
       }
-      dateMap[r.activity_date].problems += r.problems_solved;
-      dateMap[r.activity_date].submissions += r.submissions;
-      dateMap[r.activity_date].count += (r.problems_solved || r.submissions || 1);
-      if (!dateMap[r.activity_date].platforms.includes(r.platform)) {
-        dateMap[r.activity_date].platforms.push(r.platform);
+      const solved = Number(r.problems_solved || 0);
+      const subs = Number(r.submissions || 0);
+      dateMap[dateKey].problems += solved;
+      dateMap[dateKey].submissions += subs;
+      dateMap[dateKey].count += (solved > 0 ? solved : subs);
+      if (!dateMap[dateKey].platforms.includes(r.platform)) {
+        dateMap[dateKey].platforms.push(r.platform);
       }
     }
 

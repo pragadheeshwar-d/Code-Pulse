@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { UserProfile, PlatformCardData, DashboardOverview } from '../types';
 import { LoginStreakState } from '../utils/loginStreak';
-import { deriveUsernameHandle } from './ProfilePage';
+import { deriveUsernameHandle } from '../utils/profile';
 import { PlatformIcon } from '../components/PlatformIcon';
 import { AntigravityCard } from '../components/AntigravityCard';
 import { useToast } from '../components/Toast';
